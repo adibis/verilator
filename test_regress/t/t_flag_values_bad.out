@@ -1,5 +1,10 @@
-%Error: --output-split-cfuncs must be >= 0: -1
+%Error: --constraint-unique-limit requires an integer from 0 to 4294967295, but '-1' was passed
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: --constraint-unique-limit requires an integer from 0 to 4294967295, but '-4294967296' was passed
+%Error: --constraint-unique-limit requires an integer from 0 to 4294967295, but '4294967296' was passed
+%Error: --constraint-unique-limit requires an integer from 0 to 4294967295, but '2tail' was passed
+%Error: --constraint-unique-limit requires an integer from 0 to 4294967295, but 'garbage' was passed
+%Error: --output-split-cfuncs must be >= 0: -1
 %Error: --output-split-rtmd must be >= 0: -1
 %Error: --preproc-token-limit must be > 0: 0
 %Error: --reloop-limit must be >= 2: -1
