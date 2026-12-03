@@ -4096,12 +4096,14 @@ void AstSFormatF::dump(std::ostream& str) const {
     if (exprFormat()) str << " [EXPRFMT]";
     if (hidden()) str << " [HID]";
     if (optionalFormat()) str << " [OPTFMT]";
+    if (solverIndex()) str << " [SOLVERIDX]";
 }
 void AstSFormatF::dumpJson(std::ostream& str) const {
     dumpJsonGen(str);
     dumpJsonBoolFuncIf(str, exprFormat);
     dumpJsonBoolFuncIf(str, hidden);
     dumpJsonBoolFuncIf(str, optionalFormat);
+    dumpJsonBoolFuncIf(str, solverIndex);
     if (missingArgChar() != 'd')
         dumpJsonStr(str, "missingArgChar", std::to_string(missingArgChar()));
 }

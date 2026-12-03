@@ -534,6 +534,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return new AstSFormatF{nodep->fileline(), (nodep->width() & 3) ? "#b%b" : "#x%x", false,
                                nodep};
     }
+    // Replace a select the solver reads with its value when the program runs. Under a member
+    // select the select reads the solver, so that value is not known, which emit reports.
+    void editRuntimeFormat(AstNodeExpr* nodep) {
+        VNRelinker handle;
+        nodep->unlinkFrBack(&handle);
+        AstSFormatF* const formatp = getConstFormat(nodep);
+        formatp->solverIndex(m_structSel);
+        handle.relink(formatp);
+    }
     bool editFormat(AstNodeExpr* nodep) {
         if (nodep->user1()) return false;
         // Replace computable expression with SMT constant
@@ -1238,21 +1247,27 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                    VCMethod::DYN_SIZE}
                               : nullptr;
             AstNodeExpr* const originalBitp = nodep->bitp();
+            const bool solverIndex = originalBitp->user1();
+            // Before the index is converted, which takes an expression index apart
+            AstLogAnd* const condp
+                = m_structSel
+                      ? new AstLogAnd{fl,
+                                      new AstLteS{fl,
+                                                  new AstConst{fl, AstConst::WidthedValue{},
+                                                               originalBitp->width(), 0},
+                                                  originalBitp->cloneTreePure(false)},
+                                      new AstLtS{fl, originalBitp->cloneTreePure(false), sizep}}
+                      : nullptr;
             iterateChildren(nodep);
             AstNodeExpr* const bitp = nodep->bitp()->unlinkFrBack();
             AstSFormatF* newp;
             if (m_structSel) {
                 if (AstSFormatF* const sformatfp = VN_CAST(bitp, SFormatF)) {
+                    sformatfp->solverIndex(solverIndex);
                     sformatfp->name("%x");
                 }
                 AstNodeExpr* const argsp = AstNode::addNext(nodep->fromp()->unlinkFrBack(), bitp);
                 sizep->dtypeSetInt();
-                AstLogAnd* const condp = new AstLogAnd{
-                    fl,
-                    new AstLteS{
-                        fl, new AstConst{fl, AstConst::WidthedValue{}, originalBitp->width(), 0},
-                        originalBitp->cloneTreePure(false)},
-                    new AstLtS{fl, originalBitp->cloneTreePure(false), sizep}};
                 m_conditionp = m_conditionp ? new AstLogAnd{fl, m_conditionp, condp} : condp;
                 newp = new AstSFormatF{fl, "%s.%s", false, argsp};
             } else {
@@ -1264,14 +1279,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                 VL_DO_DANGLING(origp->deleteTree(), origp);
             }
 
-        } else if (indexIsRand) {
-            nodep->v3warn(E_UNSUPPORTED,
-                          "Unsupported: Randomization of an index to a non-random variable");
-
         } else {
-            nodep->user1(false);
-            UASSERT_OBJ(editFormat(nodep), nodep,
-                        "editFormat should return true when user1 is false");
+            if (indexIsRand) {
+                nodep->v3warn(E_UNSUPPORTED,
+                              "Unsupported: Randomization of an index to a non-random variable");
+            }
+            editRuntimeFormat(nodep);
         }
     }
 
@@ -1886,6 +1899,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 newp->exprsp()->nextp()->name("%x");  //  for #x%x to %x
         } else {
             newp = new AstSFormatF{fl, frompFmtp->name() + "." + nodep->name(), false, nullptr};
+            newp->solverIndex(frompFmtp->solverIndex());
         }
         nodep->replaceWith(newp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
@@ -2606,7 +2620,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                           "Unsupported: randomizing this expression, treating as state");
             nodep->user1(false);
         }
-        editFormat(nodep);
+        editRuntimeFormat(nodep);
     }
     void visit(AstCMethodHard* nodep) override {
         if (editFormat(nodep)) return;

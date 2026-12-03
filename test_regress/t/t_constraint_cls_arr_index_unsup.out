@@ -1,0 +1,34 @@
+%Warning-CONSTRAINTIGN: t/t_constraint_cls_arr_index_unsup.v:24:33: Unsupported: randomizing this expression, treating as state
+   24 |   constraint c_back {probe == sq[$].x;}
+      |                                 ^
+                        ... For warning description see https://verilator.org/warn/CONSTRAINTIGN?v=latest
+                        ... Use "/* verilator lint_off CONSTRAINTIGN */" and lint_on around source to disable this message.
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:37:61: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+   37 |     void'(std::randomize(idx, probe) with {probe == st[idx].x;});
+      |                                                             ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:19:33: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   19 |   constraint c_dyn {probe == dh[idx].x;}
+      |                                 ^~~
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:20:35: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   20 |   constraint c_queue {probe == qh[idx].x;}
+      |                                   ^~~
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:21:36: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   21 |   constraint c_struct {probe == sq[idx].x;}
+      |                                    ^~~
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:22:45: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   22 |   constraint c_struct_expr {probe == sq[idx + 1].x;}
+      |                                             ^
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:23:42: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   23 |   constraint c_dyn_expr {probe == dh[idx * 2].x;}
+      |                                          ^
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:24:37: Unsupported: Member of dynamic array or queue element at random or '$' index in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   24 |   constraint c_back {probe == sq[$].x;}
+      |                                     ^
+%Error: Exiting due to

@@ -2,4 +2,7 @@
    30 |             x == arr[bit'(foo)];
       |                     ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_randomize_with_dyn_arr_unsup.v:45:28: Unsupported: Randomization of an index to a non-random variable
+   45 |   constraint c {probe == st[idx].x;}
+      |                            ^
 %Error: Exiting due to
