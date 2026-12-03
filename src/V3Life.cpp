@@ -45,6 +45,7 @@ public:
     VDouble0 m_statAssnDel;  // Statistic tracking
     VDouble0 m_statAssnCon;  // Statistic tracking
     uint64_t m_lastGeneration = 0;  // Generation of the last LifeBlock made
+    std::unordered_map<const AstVar*, AstVarScope*> m_memberVscps;  // Scope of class members seen
 
     // CONSTRUCTORS
     LifeState() = default;
@@ -158,6 +159,7 @@ public:
 
     // METHODS
     LifeVarEntry& entry(AstVarScope* const vscp) {
+        if (vscp->varp()->isClassMember()) m_statep->m_memberVscps.emplace(vscp->varp(), vscp);
         LifeVarEntry& entr = m_map[vscp];
         entr.update(m_generation);
         return entr;
@@ -371,6 +373,18 @@ class LifeVisitor final : public VNVisitor {
         } else {
             VL_DO_DANGLING(m_lifep->varUsageReplace(vscp, nodep), nodep);
         }
+    }
+    void visit(AstMemberRef* nodep) override {
+        // The handle may be this object, so this also accesses the member variable itself
+        const auto it = m_statep->m_memberVscps.find(nodep->varp());
+        if (it != m_statep->m_memberVscps.end()) {
+            if (nodep->access().isWriteOrRW()) {
+                m_lifep->complexAssign(it->second);
+            } else {
+                m_lifep->consumedFind(it->second);
+            }
+        }
+        iterateChildren(nodep);
     }
     void visit(AstNodeAssign* nodep) override {
         if (nodep->isTimingControl() || VN_IS(nodep, AssignForce)) {
