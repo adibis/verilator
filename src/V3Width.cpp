@@ -400,6 +400,8 @@ class WidthVisitor final : public VNVisitor {
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
+    bool m_randomizeWith
+        = false;  // Under a randomize() call, its arguments and 'with' constraints
     const bool m_paramsOnly;  // Computing parameter value; limit operation
     const bool m_doGenerate;  // Do errors later inside generate statement
     bool m_streamConcat = false;  // True if visiting arguments of stream concatenation
@@ -3013,7 +3015,23 @@ class WidthVisitor final : public VNVisitor {
                 }
             }
 
-            if (VN_IS(dtypep, QueueDType) || VN_IS(dtypep, DynArrayDType)) {
+            // A size read in a constraint makes the array's size a solver variable
+            const AstNodeDType* skipDtp = dtypep;
+            if (nodep->attrType() == VAttrType::DIM_BITS && !m_constraintp && !m_randomizeWith) {
+                const AstNodeDType* const bitsDtp = dtypep->skipRefp();
+                if (bitsDtp->subDTypep() && bitsDtp->subDTypep()->isStreamableFixedAggregate()) {
+                    skipDtp = bitsDtp;
+                }
+            }
+            if (VN_IS(skipDtp, QueueDType) || VN_IS(skipDtp, DynArrayDType)) {
+                if (AstMemberDType* const memberp = VN_CAST(dtypep, MemberDType)) {
+                    AstMemberRef* const refp = VN_AS(nodep->fromp(), MemberRef);
+                    AstNodeExpr* const newp = new AstStructSel{
+                        refp->fileline(), refp->fromp()->unlinkFrBack(), memberp};
+                    newp->didWidth(true);
+                    refp->replaceWith(newp);
+                    VL_DO_DANGLING(pushDeletep(refp), refp);
+                }
                 switch (nodep->attrType()) {
                 case VAttrType::DIM_SIZE: {
                     AstNodeExpr* const fromp = VN_AS(nodep->fromp()->unlinkFrBack(), NodeExpr);
@@ -3056,11 +3074,34 @@ class WidthVisitor final : public VNVisitor {
                     break;
                 }
                 case VAttrType::DIM_BITS: {
-                    if (VN_IS(dtypep, DynArrayDType)) {
-                        nodep->v3warn(E_UNSUPPORTED, "Unsupported: $bits for dynamic array");
+                    AstNodeDType* const subDTypep = skipDtp->subDTypep();
+                    AstNode* newp;
+                    if (!VN_IS(nodep->fromp(), NodeExpr)) {
+                        if (VN_IS(skipDtp, DynArrayDType)) {
+                            nodep->v3warn(E_UNSUPPORTED, "Unsupported: $bits for dynamic array");
+                        } else {
+                            nodep->v3warn(E_UNSUPPORTED, "Unsupported: $bits for queue");
+                        }
+                        newp = new AstConst{nodep->fileline(), AstConst::Signed32{}, 0};
+                    } else if (!subDTypep->isStreamableFixedAggregate()) {
+                        nodep->v3warn(E_UNSUPPORTED,
+                                      "Unsupported: $bits for dynamic array or queue with"
+                                      " element type "
+                                          << subDTypep->prettyDTypeNameQ());
+                        newp = new AstConst{nodep->fileline(), AstConst::Signed32{}, 0};
                     } else {
-                        nodep->v3warn(E_UNSUPPORTED, "Unsupported: $bits for queue");
+                        AstNodeExpr* const fromp = VN_AS(nodep->fromp()->unlinkFrBack(), NodeExpr);
+                        AstNodeExpr* const sizep
+                            = new AstCMethodHard{nodep->fileline(), fromp, VCMethod::DYN_SIZE};
+                        sizep->dtypeSetInt();
+                        sizep->didWidth(true);
+                        sizep->protect(false);
+                        newp = new AstMul{nodep->fileline(), sizep,
+                                          new AstConst{nodep->fileline(), AstConst::Signed32{},
+                                                       subDTypep->widthStream()}};
                     }
+                    nodep->replaceWith(newp);
+                    VL_DO_DANGLING(pushDeletep(nodep), nodep);
                     break;
                 }
                 default: nodep->v3fatalSrc("Unhandled attribute type");
@@ -5406,7 +5447,7 @@ class WidthVisitor final : public VNVisitor {
         // Returns true if ok
         if (AstMemberDType* const memberp
             = VN_CAST(m_memberMap.findMember(adtypep, nodep->name()), MemberDType)) {
-            if (m_attrp) {  // Looking for the base of the attribute
+            if (m_attrp && m_attrp->fromp() == nodep) {  // Looking for the base of the attribute
                 nodep->dtypep(memberp);
                 UINFO(9, "   MEMBERREF(attr) -> " << nodep);
                 UINFO(9, "           dt-> " << nodep->dtypep());
@@ -6241,6 +6282,8 @@ class WidthVisitor final : public VNVisitor {
         if (nodep->name() == "randomize") {
             VL_RESTORER(m_randomizeFromp);
             m_randomizeFromp = nodep->fromp();
+            VL_RESTORER(m_randomizeWith);
+            m_randomizeWith = true;
             withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
                                      adtypep->findBitDType(), adtypep);
             for (AstArg* const argp : nodep->argspList()) {
@@ -9257,6 +9300,8 @@ class WidthVisitor final : public VNVisitor {
             // TODO perhaps this should move to V3LinkDot
             AstClass* const classp = VN_CAST(nodep->classOrPackagep(), Class);
             if (nodep->classOrPackagep() && nodep->classOrPackagep()->name() == "std") {
+                VL_RESTORER(m_randomizeWith);
+                m_randomizeWith = true;
                 v3Global.useRandomizeMethods(true);
                 AstNodeDType* const adtypep = nodep->findBitDType();
                 withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
@@ -9272,6 +9317,8 @@ class WidthVisitor final : public VNVisitor {
             }
             UASSERT_OBJ(classp, nodep, "Classless rand-thing should have failed in V3LinkDot");
             if (nodep->name() == "randomize") {
+                VL_RESTORER(m_randomizeWith);
+                m_randomizeWith = true;
                 AstClassRefDType* const adtypep
                     = new AstClassRefDType{nodep->fileline(), classp, nullptr};
                 v3Global.rootp()->typeTablep()->addTypesp(adtypep);

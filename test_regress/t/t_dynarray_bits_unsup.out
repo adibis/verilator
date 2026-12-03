@@ -1,0 +1,22 @@
+%Error-UNSUPPORTED: t/t_dynarray_bits_unsup.v:21:9: Unsupported: $bits for dynamic array
+                                                  : ... note: In instance 't'
+   21 |     x = $bits(da_t);
+      |         ^~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_dynarray_bits_unsup.v:22:9: Unsupported: $bits for queue
+                                                  : ... note: In instance 't'
+   22 |     x = $bits(q_t);
+      |         ^~~~~
+%Error-UNSUPPORTED: t/t_dynarray_bits_unsup.v:23:9: Unsupported: $bits for dynamic array or queue with element type 'string'
+                                                  : ... note: In instance 't'
+   23 |     x = $bits(s);
+      |         ^~~~~
+%Error-UNSUPPORTED: t/t_dynarray_bits_unsup.v:24:9: Unsupported: $bits for dynamic array or queue with element type 'int$[]'
+                                                  : ... note: In instance 't'
+   24 |     x = $bits(dd);
+      |         ^~~~~
+%Error-UNSUPPORTED: t/t_dynarray_bits_unsup.v:25:9: Unsupported: $bits for dynamic array or queue with element type 'struct t.ss_t'
+                                                  : ... note: In instance 't'
+   25 |     x = $bits(ss);
+      |         ^~~~~
+%Error: Exiting due to
