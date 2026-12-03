@@ -2394,10 +2394,10 @@ class ConstraintExprVisitor final : public VNVisitor {
                                     && VN_IS(rangep->rightp(), Const),
                                 nodep, "Unpack array does not have a constant range");
                     staticSize = up->elementsConst();
-                    if (staticSize > 100) {
-                        nodep->v3warn(
-                            CONSTRAINTIGN,
-                            "Unsupported: Unique constraint on static arrays of size > 100");
+                    if (staticSize > v3Global.opt.constraintUniqueLimit()) {
+                        nodep->v3warn(CONSTRAINTIGN,
+                                      "Unsupported: Unique constraint on static arrays of size > "
+                                          << v3Global.opt.constraintUniqueLimit());
                         continue;
                     }
                     elemWidth = static_cast<uint64_t>(varp->dtypep()->width());

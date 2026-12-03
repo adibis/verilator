@@ -1,0 +1,9 @@
+// DESCRIPTION: Verilator: Verilog Test module
+//
+// This file ONLY is placed under the Creative Commons Public Domain.
+// SPDX-FileCopyrightText: 2026 Aditya Shevade
+// SPDX-License-Identifier: CC0-1.0
+
+`verilator_config
+
+lint_off -rule CONSTRAINTIGN -file "*/t_constraint_unique_limit_waiver.v" -match "Unsupported: Unique constraint on static arrays of size > 100?    9 |   constraint*"

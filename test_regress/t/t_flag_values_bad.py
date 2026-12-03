@@ -12,8 +12,10 @@ import vltest_bootstrap
 test.scenarios('vlt')
 
 test.lint(verilator_flags2=[
-    "--output-split-cfuncs -1", "--output-split-rtmd -1", "--preproc-token-limit 0",
-    "--reloop-limit -1", "--replication-limit -1"
+    "--constraint-unique-limit -1", "--constraint-unique-limit -4294967296",
+    "--constraint-unique-limit 4294967296", "--constraint-unique-limit 2tail",
+    "--constraint-unique-limit garbage", "--output-split-cfuncs -1", "--output-split-rtmd -1",
+    "--preproc-token-limit 0", "--reloop-limit -1", "--replication-limit -1"
 ],
           fails=True,
           expect_filename=test.golden_filename)
