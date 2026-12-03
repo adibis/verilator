@@ -45,4 +45,11 @@
            a = ?32?h3
    51 |   localparam BFATAL = f_bad_fatal(3);
       |                       ^~~~~~~~~~~
+%Error: t/t_func_const_bad.v:62:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_nonparam_index'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:64:32: ... Location of non-constant VARREF 'modvar': Language violation: reference to non-function-local variable
+        t/t_func_const_bad.v:62:19: ... Called from 'f_bad_nonparam_index()' with parameters:
+           a = ?32?h3
+   62 |   localparam B5 = f_bad_nonparam_index(3);
+      |                   ^~~~~~~~~~~~~~~~~~~~
 %Error: Exiting due to

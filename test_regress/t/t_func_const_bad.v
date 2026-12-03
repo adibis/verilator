@@ -56,4 +56,11 @@ module t;
     $fatal(2, "%s", $sformatf("Fatal Error"));
     return 0;
   endfunction
+
+  // Speced Illegal: ref to non-local var as an array index
+  localparam integer TBL[3] = '{2, 5, 9};
+  localparam B5 = f_bad_nonparam_index(3);
+  function integer f_bad_nonparam_index(input [31:0] a);
+    f_bad_nonparam_index = TBL[modvar];
+  endfunction
 endmodule
