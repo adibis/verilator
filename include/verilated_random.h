@@ -286,6 +286,16 @@ class VlRandomizer VL_NOT_FINAL {
     bool isFrozenVar(const std::string& name,
                      const VlRandomVar& var) const;  // true if this var is currently frozen
     bool hasFrozenVar() const;  // true if any var is currently rand_mode(0)-frozen
+    // Apply to a variable and its unpacked struct members
+    template <typename T_Op>
+    void forVarAndMembers(const std::string& name, T_Op op) {
+        op(name);
+        const std::string prefix = name + ".";
+        for (auto it = m_vars.lower_bound(prefix);
+             it != m_vars.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
+            op(it->first);
+        }
+    }
 
     // PRIVATE METHODS
     void randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
@@ -488,9 +498,15 @@ public:
 
     // Mark a variable as rand_mode-disabled: solver keeps it in m_vars
     // (so constraints still reference it) but skips write-back after solving.
-    void set_var_disabled(const std::string& name) { m_disabledVars.insert(name); }
+    void set_var_disabled(const std::string& name) {
+        forVarAndMembers(name,
+                         [this](const std::string& varName) { m_disabledVars.insert(varName); });
+    }
     // Clear disabled state for a variable
-    void clear_var_disabled(const std::string& name) { m_disabledVars.erase(name); }
+    void clear_var_disabled(const std::string& name) {
+        forVarAndMembers(name,
+                         [this](const std::string& varName) { m_disabledVars.erase(varName); });
+    }
 
     // ---  write_var to register variables  ---
     // Register scalar variable (non-struct, basic type)
