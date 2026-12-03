@@ -62,6 +62,19 @@ class LinkWithVisitor final : public VNVisitor {
         m_randcIllegalp = nodep;
         iterateChildrenConst(nodep);
     }
+    void visit(AstConstraintUnique* nodep) override {
+        iterateChildrenConst(nodep);
+        VL_RESTORER(m_randcIllegalWhyp);
+        VL_RESTORER(m_randcIllegalp);
+        m_randcIllegalWhyp = "'constraint unique' (IEEE 1800-2023 18.5.4)";
+        m_randcIllegalp = nodep;
+        // Only the group members, not their index operands
+        for (AstNodeExpr* const itemp : nodep->rangespList()) {
+            if (AstNodeVarRef* const refp = VN_CAST(itemp->baseFromp(false), NodeVarRef)) {
+                iterateConst(refp);
+            }
+        }
+    }
     void visit(AstConstraintExpr* nodep) override {
         VL_RESTORER(m_randcIllegalWhyp);
         VL_RESTORER(m_randcIllegalp);

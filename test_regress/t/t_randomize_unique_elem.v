@@ -58,10 +58,19 @@ class UniqueElemSingle;
   endfunction
 endclass
 
+class UniqueElemRandcIndex;
+  randc bit [1:0] rc;
+  rand bit [2:0] arr[4];
+  rand bit [2:0] b;
+
+  constraint unique_randc_index_con {unique {arr[rc], b};}
+endclass
+
 module t;
   UniqueElemSubset ues;
   UniqueElemFour uef;
   UniqueElemSingle uesgl;
+  UniqueElemRandcIndex ueri;
 
   initial begin
     int randomize_result;
@@ -83,6 +92,13 @@ module t;
     repeat (5) begin
       randomize_result = uesgl.randomize();
       `checkd(randomize_result, 1);
+    end
+
+    ueri = new();
+    repeat (20) begin
+      randomize_result = ueri.randomize();
+      `checkd(randomize_result, 1);
+      if (ueri.arr[ueri.rc] == ueri.b) `stop;
     end
 
     $write("*-* All Finished *-*\n");
