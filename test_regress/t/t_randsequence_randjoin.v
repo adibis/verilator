@@ -67,6 +67,125 @@ module t;
     `check_within_30_percent(counts[3], COUNT * 1 / 1);
     `check_within_30_percent(counts[4], COUNT * 1 / 1);
 
+    // rand join picks one alternative of a production by weight
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 3 | count_2 := 1 | count_5 := 0;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_5: { ++counts[5]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 3 / 4);
+    `check_within_30_percent(counts[2], COUNT * 1 / 4);
+    `checkd(counts[3], COUNT);
+    `checkd(counts[5], 0);
+
+    // rand join keeps the order of the picked alternative
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      seq = 0;
+      randsequence(main)
+        main: rand join alt count_4;
+        alt: { seq = seq * 10 + 1; } { seq = seq * 10 + 2; } | { seq = seq * 10 + 3; };
+        count_4: { ++counts[4]; };
+      endsequence
+      if (seq == 12) ++counts[6];
+      else if (seq == 3) ++counts[7];
+      else `stop;
+    end
+    `checkd(counts[4], COUNT);
+    `check_within_30_percent(counts[6], COUNT * 1 / 2);
+    `check_within_30_percent(counts[7], COUNT * 1 / 2);
+
+    // rand join runs the code block of the picked alternative before its productions
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      x = 0;
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 1 { x = 1; } | count_2 := 1 { x = 2; };
+        count_1: { if (x == 1) ++counts[1]; };
+        count_2: { if (x == 2) ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `checkd(counts[1] + counts[2], COUNT);
+    `check_within_30_percent(counts[1], COUNT * 1 / 2);
+    `check_within_30_percent(counts[2], COUNT * 1 / 2);
+    `checkd(counts[3], COUNT);
+
+    // rand join runs the code block of the picked alternative once per pick
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 1 { ++counts[5]; } | count_2 := 3 { ++counts[6]; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 4);
+    `check_within_30_percent(counts[2], COUNT * 3 / 4);
+    `checkd(counts[5], counts[1]);
+    `checkd(counts[6], counts[2]);
+    `checkd(counts[3], COUNT);
+
+    // rand join of a production twice generates one alternative for each
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt alt;
+        alt: count_1 | repeat (2) count_2 | count_3 := 1 { int k; k = 3; counts[5] += k; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `checkd(counts[1] + counts[2] / 2 + counts[3], 2 * COUNT);
+    `checkd(counts[5], 3 * counts[3]);
+
+    // rand join runs a production with arguments, a recursive one, one that can return, or one
+    // with a loop, once
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join arg(1) count_7;
+        arg(int k): count_1 := k | count_2 := 1;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_7: { ++counts[7]; };
+      endsequence
+      randsequence(main)
+        main: rand join recur count_7;
+        recur: count_3 | count_4 recur;
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+        count_7: { ++counts[7]; };
+      endsequence
+      randsequence(main)
+        main: rand join leave count_7;
+        leave: leave_now | count_6;
+        leave_now: { ++counts[5]; return; };
+        count_6: { ++counts[6]; };
+        count_7: { ++counts[7]; };
+      endsequence
+      randsequence(main)
+        main: rand join loop count_7;
+        loop: count_1 | { while (1) begin ++counts[0]; break; end };
+        count_1: { ++counts[1]; };
+        count_7: { ++counts[7]; };
+      endsequence
+    end
+    `checkd(counts[0] + counts[1] + counts[2], 2 * COUNT);
+    `checkd(counts[3], COUNT);
+    `checkd(counts[5] + counts[6], COUNT);
+    `checkd(counts[7], 4 * COUNT);
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
