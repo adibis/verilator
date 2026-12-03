@@ -9550,6 +9550,8 @@ class WidthVisitor final : public VNVisitor {
                         nodep->fileline(), VBasicDTypeKwd::PROCESS_REFERENCE, VSigning::UNSIGNED};
                     v3Global.rootp()->typeTablep()->addTypesp(newdtypep);
                     varp->dtypep(newdtypep);
+                    // Raw C++ text refers to this variable by name
+                    varp->protect(false);
                 }
                 // Mark that self requires process instance
                 if (AstNodeFTask* const ftaskp
