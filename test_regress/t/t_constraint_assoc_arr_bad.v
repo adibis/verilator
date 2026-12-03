@@ -4,14 +4,11 @@
 // SPDX-FileCopyrightText: 2024 PlanV GmbH
 // SPDX-License-Identifier: CC0-1.0
 
-// Long String index associative array
+// Long String index of a static associative array
 class AssocArrayString;
-  rand int string_arr[string];
+  static rand int string_arr[string];
 
   constraint c {string_arr["a_very_long_string"] == 65;}
-  function new();
-    string_arr["a_very_long_string"] = 0;
-  endfunction
 endclass
 
 class keyClass;

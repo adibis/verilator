@@ -32,6 +32,7 @@ public:
     std::unique_ptr<V3SolverLowering>
     newLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
                 const std::unordered_set<const AstVar*>& keepTableVars,
+                const std::unordered_set<const AstVar*>& uniqueArrays,
                 VNDeleter& deleter) const override VL_MT_DISABLED;
 };
 

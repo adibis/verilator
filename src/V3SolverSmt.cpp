@@ -189,6 +189,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
     RefreshKeysState* const m_refreshKeysp;  // Arrays recording their current keys
+    const std::unordered_set<const AstVar*>* const m_uniqueArraysp;  // Arrays named in unique{}
+    static constexpr uint64_t NO_RAND_MODE_INDEX
+        = std::numeric_limits<uint32_t>::max();  // write_var's default rand_mode index
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
     std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
@@ -967,6 +970,53 @@ class ConstraintExprVisitor final : public VNVisitor {
         return nullptr;
     }
 
+    // A static array, whose keys added later are not recorded, and an array named in a unique
+    // constraint, whose frozen elements it does not read, keep their string keys unnumbered
+    bool keepsRawKeys(const AstVar* varp) const {
+        return varp->lifetime().isStatic() || m_uniqueArraysp->count(varp);
+    }
+    // The variable an array select is applied to
+    static const AstVar* selectedVarp(const AstNodeExpr* fromp) {
+        while (const AstNodeSel* const selp = VN_CAST(fromp, NodeSel)) fromp = selp->fromp();
+        if (const AstVarRef* const refp = VN_CAST(fromp, VarRef)) return refp->varp();
+        if (const AstMemberRef* const refp = VN_CAST(fromp, MemberRef)) return refp->varp();
+        return nullptr;
+    }
+    // Whether the runtime records the array's string keys unnumbered
+    bool keepsRawStringKeys(const AstVar* varp) const {
+        const AstAssocArrayDType* const adtypep = VN_CAST(varp->dtypeSkipRefp(), AssocArrayDType);
+        return adtypep && adtypep->keyDTypep()->skipRefp()->isString() && keepsRawKeys(varp);
+    }
+    // Tell write_var to record the array's string keys unnumbered, also when registered again
+    void addRawKeysPins(AstCMethodHard* const writep, const AstVar* varp,
+                        const bool hasRandModePin) const {
+        if (!keepsRawStringKeys(varp)) return;
+        FileLine* const fl = writep->fileline();
+        if (!hasRandModePin) {
+            writep->addPinsp(new AstConst{fl, AstConst::Unsized64{}, NO_RAND_MODE_INDEX});
+        }
+        writep->addPinsp(new AstConst{fl, AstConst::BitTrue{}});
+    }
+    // Whether a string literal key is its own 128-bit index, as the runtime encodes it
+    static bool isExactStringKey(const V3Number& num) {
+        static constexpr int INDEX_BITS = 128;  // Width of the solver's string key index
+        if (num.width() > INDEX_BITS) return false;
+        for (int lsb = 0; lsb < num.width(); lsb += 8) {
+            if (!((num.edataWord(lsb / VL_EDATASIZE) >> (lsb % VL_EDATASIZE)) & 0xff)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // Encode a string key as the runtime does
+    AstCMethodHard* newStringKeyp(FileLine* const fl, AstNodeExpr* const keyp) const {
+        AstCMethodHard* const callp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READ},
+            VCMethod::RANDOMIZER_STRING_KEY, keyp};
+        callp->dtypeSetString();
+        return callp;
+    }
+
     void createWriteVarForClassFields(AstClass* const elemClassp, const std::string& smtName,
                                       AstVar* const iterVarp, const bool isUnpackedClassRefArray,
                                       AstNodeModule* const classOrPackagep, AstVar* const varp,
@@ -1000,9 +1050,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                 writeVarp->addPinsp(memberRefp);
                 writeVarp->addPinsp(
                     new AstConst{fl, AstConst::Unsized64{}, static_cast<uint64_t>(memberWidth)});
-                writeVarp->addPinsp(
-                    new AstSFormatF{fl, smtName + "." + idxFmt + "." + memberVarp->name(), false,
-                                    new AstVarRef{fl, iterVarp, VAccess::READ}});
+                AstNodeExpr* keyp = new AstVarRef{fl, iterVarp, VAccess::READ};
+                if (keyp->dtypep()->skipRefp()->isString() && !keepsRawKeys(varp)) {
+                    keyp = newStringKeyp(fl, keyp);
+                }
+                writeVarp->addPinsp(new AstSFormatF{
+                    fl, smtName + "." + idxFmt + "." + memberVarp->name(), false, keyp});
                 writeVarp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, 0ULL});
                 ifNonNullp->addThensp(writeVarp->makeStmt());
             }
@@ -1132,6 +1185,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             methodp->addPinsp(
                 new AstConst{varp->fileline(), AstConst::Unsized64{}, randMode.index});
         }
+        addRawKeysPins(methodp, varp, randMode.usesMode && !foreignMode);
         // A foreignMode variable with rand_mode is always registered (keeps it in the
         // solver for constraint evaluation), with its disabled state toggled so the
         // solver skips write-back when rand_mode is off.
@@ -1955,13 +2009,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (width <= 16) return "%4x";
         return "%" + std::to_string(VL_WORDS_I(width) * 8) + "x";
     }
-    void addStringNamePart(AstNodeExpr* const indexp, const std::string& fmt = "%32x") {
+    // Name the part after the given node, or after the index when none is given
+    void addStringNamePart(AstNodeExpr* const indexp, const std::string& fmt = "%32x",
+                           const AstNode* const namep = nullptr) {
         if (m_nestedAccessp) {
             AstNodeExpr* const bitp = indexp->cloneTreePure(false);
             AstNodeExpr* const bitFormatp = new AstSFormatF{bitp->fileline(), fmt, false, bitp};
             AstSFormatF* const herep
                 = new AstSFormatF{indexp->fileline(), "%s.%s", false, bitFormatp};
-            m_nestedAccessp->addVarNamePart(herep, indexp->name());
+            m_nestedAccessp->addVarNamePart(herep, (namep ? namep : indexp)->name());
         }
     }
     void visit(AstAssocSel* nodep) override {
@@ -1990,26 +2046,43 @@ class ConstraintExprVisitor final : public VNVisitor {
             return;
         }
         AstSFormatF* newp = nullptr;
+        const AstVar* const arrayVarp = selectedVarp(nodep->fromp());
+        const bool rawKeys = arrayVarp && keepsRawKeys(arrayVarp);
         if (keyIsString) {
-            addStringNamePart(bitp);
             VNRelinker handle;
-            AstNodeExpr* const idxp = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false,
-                                                      nodep->bitp()->unlinkFrBack(&handle)};
+            AstNodeExpr* const keyBitp = nodep->bitp()->unlinkFrBack(&handle);
+            AstNodeExpr* keyp = keyBitp;
+            if (rawKeys) {
+                addStringNamePart(keyBitp);
+            } else {
+                keyp = newStringKeyp(fl, keyBitp);
+                addStringNamePart(keyp, "%32x", keyBitp);
+            }
+            AstNodeExpr* const idxp
+                = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false, keyp};
             handle.relink(idxp);
             newp = editSMT(nodep, nodep->fromp(), idxp);
         } else if (keyIsPackedString) {
             AstCvtPackString* const stringp = VN_AS(nodep->bitp(), CvtPackString);
-            const size_t stringSize = VN_AS(stringp->lhsp(), Const)->width();
-            if (stringSize > 128) {
+            VNRelinker handle;
+            AstNodeExpr* keyp;
+            const AstConst* const constp = VN_CAST(stringp->lhsp(), Const);
+            if (rawKeys && constp && constp->width() > 128) {
                 stringp->v3warn(
                     CONSTRAINTIGN,
                     "Unsupported: Constrained randomization of associative array keys of "
-                        << stringSize << "bits, limit is 128 bits");
+                        << constp->width() << "bits, limit is 128 bits");
             }
-            addStringNamePart(nodep->bitp());
-            VNRelinker handle;
-            AstNodeExpr* const idxp = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false,
-                                                      stringp->lhsp()->unlinkFrBack(&handle)};
+            if (rawKeys || (constp && isExactStringKey(constp->num()))) {
+                addStringNamePart(stringp);
+                keyp = stringp->lhsp()->unlinkFrBack(&handle);
+            } else {
+                stringp->unlinkFrBack(&handle);
+                keyp = newStringKeyp(fl, stringp);
+                addStringNamePart(keyp, "%32x", stringp);
+            }
+            AstNodeExpr* const idxp
+                = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false, keyp};
             handle.relink(idxp);
             newp = editSMT(nodep, nodep->fromp(), idxp);
         } else {
@@ -2512,6 +2585,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                         writeVarCallp->addPinsp(
                             new AstConst{fl, AstConst::Unsized64{}, randMode.index});
                     }
+                    addRawKeysPins(writeVarCallp, varp, randMode.usesMode);
                     writeVarCallp->dtypeSetVoid();
                     initp->addStmtsp(new AstStmtExpr{fl, writeVarCallp});
                 }
@@ -3121,7 +3195,9 @@ public:
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
                                    AstNodeFTask* prepareConstrainedArraysp = nullptr,
-                                   RefreshKeysState* refreshKeysp = nullptr)
+                                   RefreshKeysState* refreshKeysp = nullptr,
+                                   const std::unordered_set<const AstVar*>* uniqueArraysp
+                                   = nullptr)
         : m_classp{classp}
         , m_inlineInitBlockp{inlineInitp}
         , m_memberrefInitTaskp{memberrefInitTaskp}
@@ -3132,6 +3208,7 @@ public:
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
         , m_refreshKeysp{refreshKeysp}
+        , m_uniqueArraysp{uniqueArraysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
         , m_uniqueNames{uniqueNames} {
         // Pre-pass before SMT lowering: extract conditional disable-soft
@@ -3156,6 +3233,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
     RefreshKeysState m_refreshKeys;  // Arrays recording their current keys
+    const std::unordered_set<const AstVar*>& m_uniqueArrays;  // Arrays named whole in unique{}
 
     // METHODS
     AstVar* getStaticRandModeVar(AstClass* const classp) {
@@ -4107,9 +4185,11 @@ public:
     // CONSTRUCTORS
     SolverSmtLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames,
                       const RandModeVars& modeVars,
-                      const std::unordered_set<const AstVar*>& keepTableVars, VNDeleter& deleter)
+                      const std::unordered_set<const AstVar*>& keepTableVars,
+                      const std::unordered_set<const AstVar*>& uniqueArrays, VNDeleter& deleter)
         : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter}
-        , m_refreshKeys{keepTableVars, {}} {}
+        , m_refreshKeys{keepTableVars, {}}
+        , m_uniqueArrays{uniqueArrays} {}
     ~SolverSmtLowering() override = default;
 
     // V3SolverLowering
@@ -4212,10 +4292,10 @@ public:
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
                     ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp,
-                        &m_refreshKeys};
+                        classp,         m_memberMap,    holderp->declsp(), nullptr,
+                        genp,           randModeVarp,   m_writtenVars,     &m_uniqueConstraintId,
+                        m_uniqueNames,  randomizep,     &sizeArrays,       prepareArraysTaskp,
+                        &m_refreshKeys, &m_uniqueArrays};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4481,9 +4561,10 @@ public:
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
         ConstraintExprVisitor{
-            classp,        m_memberMap,  holderp->declsp(), setupBlockp,
-            localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+            classp,        m_memberMap,    holderp->declsp(), setupBlockp,
+            localGenp,     randModeVarp,   m_writtenVars,     &m_uniqueConstraintId,
+            m_uniqueNames, nullptr,        &allSizeArrays,    nullptr,
+            nullptr,       &m_uniqueArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -4637,7 +4718,11 @@ public:
                                   m_writtenVars,
                                   &m_uniqueConstraintId,
                                   m_uniqueNames,
-                                  nullptr};
+                                  nullptr,
+                                  nullptr,
+                                  nullptr,
+                                  nullptr,
+                                  &m_uniqueArrays};
             SmtUtil::replaceWithLowered(capturedClonep);
 
             // Pin the sizes so the final solve can't move them
@@ -4685,8 +4770,10 @@ public:
         {
             expandUniqueElementList(holderp->declsp());
             ConstraintExprVisitor{
-                nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+                nullptr,       m_memberMap,    holderp->declsp(), setupBlockp,
+                stdrandp,      nullptr,        m_writtenVars,     &m_uniqueConstraintId,
+                m_uniqueNames, nullptr,        nullptr,           nullptr,
+                nullptr,       &m_uniqueArrays};
             SmtUtil::replaceWithLowered(holderp);
         }
         AstCExpr* const solverCallp = new AstCExpr{fl};
@@ -4717,9 +4804,10 @@ public:
 
 std::unique_ptr<V3SolverLowering> V3SolverSmt::newLowering(
     VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
-    const std::unordered_set<const AstVar*>& keepTableVars, VNDeleter& deleter) const {
-    return std::unique_ptr<V3SolverLowering>{
-        new SolverSmtLowering{memberMap, uniqueNames, modeVars, keepTableVars, deleter}};
+    const std::unordered_set<const AstVar*>& keepTableVars,
+    const std::unordered_set<const AstVar*>& uniqueArrays, VNDeleter& deleter) const {
+    return std::unique_ptr<V3SolverLowering>{new SolverSmtLowering{
+        memberMap, uniqueNames, modeVars, keepTableVars, uniqueArrays, deleter}};
 }
 
 std::vector<std::string> V3SolverSmt::runtimeCFlags() const {

@@ -34,6 +34,7 @@
 #include <ostream>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 //=============================================================================
@@ -66,6 +67,7 @@ class VlRandomVar VL_NOT_FINAL {
     const std::uint32_t m_randModeIdx;  // rand_mode index
 
 public:
+    mutable bool m_rawKeys = false;  // Whether its string keys are recorded unnumbered
     VlRandomVar(const std::string& name, int width, void* datap, int dimension,
                 std::uint32_t randModeIdx)
         : m_name{name}
@@ -277,6 +279,9 @@ class VlRandomizer VL_NOT_FINAL {
     // Elements recorded at construction of arrays since recorded from their current keys
     std::map<std::string, ArrayInfoMap> m_constructedTables;
     static constexpr int MAX_REFRESHED_KEYS = 64;  // Largest array whose keys are recorded
+    static constexpr size_t INDEX_BYTES = 16;  // String key bytes the 128-bit solver index holds
+    mutable std::unordered_map<std::string, uint64_t> m_stringKeyIds;  // Long or NUL key numbers
+    bool m_rawKeys = false;  // Whether the array being recorded keeps its string keys unnumbered
     // Arrays whose elements must be distinct grouped by unique constraint
     std::map<uint32_t, std::unordered_set<std::string>> m_uniqueArrays;
     const VlQueue<CData>* m_randmodep = nullptr;  // rand_mode state;
@@ -399,6 +404,18 @@ public:
 
     // ---  Process the key for associative array  ---
 
+    // Keys the 128-bit index cannot hold one-to-one get a number after a reserved prefix;
+    // numbering a new key changes no other key's encoding, so the call stays pure
+    std::string string_key(const std::string& key) const {
+        static constexpr int ID_DIGITS = 10;  // 7-bit digits of a key number
+        if (exactKey(key)) return key;
+        const uint64_t id = m_stringKeyIds.emplace(key, m_stringKeyIds.size()).first->second;
+        std::string result{"\x01\x00", 2};
+        for (int i = ID_DIGITS - 1; i >= 0; --i)
+            result += static_cast<char>((id >> (7 * i)) & 0x7f);
+        return result;
+    }
+
     // process_key: Handle integral keys (<= 32-bit)
     template <typename T_Key>
     typename std::enable_if<std::is_integral<T_Key>::value && (sizeof(T_Key) <= 4)>::type
@@ -456,9 +473,9 @@ public:
     typename std::enable_if<std::is_same<T_Key, std::string>::value>::type
     process_key(const T_Key& key, std::string& indexed_name, std::vector<size_t>& integral_index,
                 const std::string& base_name, size_t& idx_width) {
-        // Convert the input string to its ASCII hexadecimal representation
+        // Convert the encoded key to its ASCII hexadecimal representation
         std::ostringstream oss;
-        for (unsigned char c : key) {
+        for (unsigned char c : m_rawKeys ? key : string_key(key)) {
             oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c);
         }
         std::string hex_str = oss.str();
@@ -575,7 +592,8 @@ public:
     template <typename T_Key, typename T_Value>
     typename std::enable_if<!VlContainsCustomStruct<T_Value>::value, void>::type
     write_var(VlAssocArray<T_Key, T_Value>& var, int width, const char* name, int dimension,
-              std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max()) {
+              std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max(),
+              bool rawKeys = false) {
         if (m_vars.find(name) == m_vars.end()) {
             std::vector<size_t> keyWidths;
             VlRandomAssocKeyWidths<VlAssocArray<T_Key, T_Value>>::push(keyWidths);
@@ -586,19 +604,29 @@ public:
         if (dimension > 0) {
             m_index = 0;
             clear_arr_table(name);
+            if (rawKeys) m_vars[name]->m_rawKeys = true;
+            m_rawKeys = m_vars[name]->m_rawKeys;
             record_arr_table(var, name, dimension, {}, {});
+            m_rawKeys = false;
             m_vars[name]->clearCountCache();
         }
     }
 
     // Record the elements again from the current keys, so keys added after construction take
-    // part in the solve. A larger array, whose solve costs seconds per call, or one with a key
-    // the solver cannot index exactly gets back the elements recorded at construction.
+    // part in the solve. A larger array, whose solve costs seconds per call, or one keeping its
+    // keys unnumbered with a key the solver cannot index exactly gets back the elements
+    // recorded at construction.
     template <typename T_Key, typename T_Value>
     void refresh_keys(VlAssocArray<T_Key, T_Value>& var, const std::string& name, int dimension) {
         bool refresh = var.size() <= MAX_REFRESHED_KEYS;
-        for (auto it = var.begin(); refresh && it != var.end(); ++it)
-            refresh = exactKey(it->first);
+        if (refresh && m_vars.at(name)->m_rawKeys) {
+            for (const auto& item : var) {
+                if (!exactKey(item.first)) {
+                    refresh = false;
+                    break;
+                }
+            }
+        }
         auto constructedIt = m_constructedTables.find(name);
         if (!refresh && constructedIt == m_constructedTables.end()) return;
         if (constructedIt == m_constructedTables.end()) {
@@ -621,7 +649,7 @@ public:
     }
     // Whether the 128-bit solver index of a string key tells it apart from every other key
     static bool exactKey(const std::string& key) {
-        return key.size() <= 16 && key.find('\0') == std::string::npos;
+        return key.size() <= INDEX_BYTES && key.find('\0') == std::string::npos;
     }
     template <typename T_Key>
     static bool exactKey(const T_Key&) {
@@ -632,8 +660,11 @@ public:
     template <typename T_Key, typename T_Value>
     typename std::enable_if<VlContainsCustomStruct<T_Value>::value, void>::type
     write_var(VlAssocArray<T_Key, T_Value>& var, int /*width*/, const char* name, int dimension,
-              std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max()) {
+              std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max(),
+              bool rawKeys = false) {
+        m_rawKeys = rawKeys;
         record_struct_arr(var, name, dimension, {}, {}, randmodeIdx);
+        m_rawKeys = false;
     }
 
     // ---  Record Arrays: flat and struct  ---
@@ -956,11 +987,14 @@ public:
         const int dimension = it->second->dimension();
         std::vector<size_t> keyWidths;
         VlRandomAssocKeyWidths<VlAssocArray<T_Key, T_Value>>::push(keyWidths);
+        m_rawKeys = it->second->m_rawKeys;
         it->second
             = std::make_shared<const VlRandomArrayVarTemplate<VlAssocArray<T_Key, T_Value>>>(
                 name, it->second->width(), &var, dimension, it->second->randModeIdx(), keyWidths);
+        it->second->m_rawKeys = m_rawKeys;
         m_index = 0;
         update_arr_table(var, name, dimension);
+        m_rawKeys = false;
     }
 
     template <typename T_Key, typename T_Value>
