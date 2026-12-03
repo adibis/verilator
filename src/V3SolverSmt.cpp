@@ -171,7 +171,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
-    std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
+    std::unordered_set<std::string>
+        m_rangeConstrainedEnums;  // Enums with a declared-values constraint
     // First expression found under an inside index
     AstNode* m_firstExpressionInsideIndexp = nullptr;
     AstBegin* m_foreachBodyp = nullptr;  // Holder of the body of the innermost constraint-foreach
@@ -279,7 +280,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         std::string constraint = "(__Vbv (or";
         for (AstEnumItem* const itemp : enumDtp->originalOrThisDTypep()->itemspList()) {
             const AstConst* const vconstp = VN_AS(itemp->valuep(), Const);
-            constraint += " (= " + smtName + " (_ bv" + cvtToStr(vconstp->toUInt()) + " "
+            constraint += " (= " + smtName + " (_ bv" + vconstp->num().toDecimalU() + " "
                           + cvtToStr(width) + "))";
         }
         constraint += "))";
@@ -1354,22 +1355,19 @@ class ConstraintExprVisitor final : public VNVisitor {
         // even when its rand_mode is used
         if ((!randMode.usesMode || foreignStatic) && editFormat(nodep)) return;
 
-        AstEnumDType* enumDtp = VN_CAST(nodep->dtypep()->skipRefToEnump(), EnumDType);
-        if (enumDtp
-            && (std::find(m_rangeConstrainedEnums.begin(), m_rangeConstrainedEnums.end(), varp)
-                == m_rangeConstrainedEnums.end())) {
+        AstEnumDType* enumDtp = VN_CAST(varp->dtypep()->skipRefToEnump(), EnumDType);
+        if (enumDtp && !m_nestedAccessp && m_rangeConstrainedEnums.emplace(smtName).second) {
             AstVar* genVarp = m_genp;
             if (m_classp && m_classp->user3p()) genVarp = VN_AS(m_classp->user3p(), Var);
             UASSERT_OBJ(genVarp, nodep, "No 'randomize' variable in m_genp or m_classp");
             AstNodeExpr* enumRangeExprp
-                = createEnumConstraint(nodep->fileline(), varp->name(), enumDtp, genVarp);
+                = createEnumConstraint(nodep->fileline(), smtName, enumDtp, genVarp);
             AstBegin* targetp = m_inlineInitBlockp;
             if (!targetp) {
                 targetp
                     = newInitBlockp(SmtUtil::getCreateConstraintSetupFunc(m_classp, m_memberMap));
             }
             targetp->addStmtsp(enumRangeExprp->makeStmt());
-            m_rangeConstrainedEnums.push_back(varp);
         }
 
         VNRelinker relinker;

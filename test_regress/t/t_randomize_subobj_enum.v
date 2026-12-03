@@ -66,6 +66,50 @@ module t;
     endfunction
   endclass
 
+  class OuterCons;
+    rand InnerObj inner;
+    constraint c_inner {
+      inner.color != RED;
+      inner.state != IDLE;
+    }
+
+    function new();
+      inner = new();
+    endfunction
+  endclass
+
+  typedef enum bit [32:0] {
+    W0 = 33'h1,
+    W1 = 33'h100000005,
+    W2 = 33'h1fffffffe
+  } wide_e;
+
+  class WideInner;
+    rand wide_e w;
+  endclass
+
+  class WideCons;
+    rand WideInner inner;
+    constraint c_inner {inner.w != W0;}
+
+    function new();
+      inner = new();
+    endfunction
+  endclass
+
+  class TopCons;
+    rand MiddleObj mid;
+    rand bit [3:0] other;
+    constraint c_mid {
+      mid.inner.color != GREEN;
+      other > 2;
+    }
+
+    function new();
+      mid = new();
+    endfunction
+  endclass
+
   initial begin
     int randomize_result;
     OuterObj obj;
@@ -87,6 +131,53 @@ module t;
       `checkd(randomize_result, 1);
       `check_enum_color(top.mid.inner.color)
       `check_enum_state(top.mid.inner.state)
+    end
+
+    begin
+      automatic OuterCons ocons = new();
+      automatic TopCons tcons = new();
+      automatic bit [3:0] seenColor = 0;
+      automatic bit [7:0] seenState = 0;
+      repeat (40) begin
+        randomize_result = ocons.randomize();
+        `checkd(randomize_result, 1);
+        `check_enum_color(ocons.inner.color)
+        `check_enum_state(ocons.inner.state)
+        `checkd(ocons.inner.color == RED, 0);
+        `checkd(ocons.inner.state == IDLE, 0);
+        seenColor[ocons.inner.color] = 1;
+        seenState[ocons.inner.state] = 1;
+      end
+      `checkd(seenColor, 4'b0110);
+      `checkd(seenState, 8'b101000);
+      seenColor = 0;
+      repeat (40) begin
+        randomize_result = tcons.randomize();
+        `checkd(randomize_result, 1);
+        `check_enum_color(tcons.mid.inner.color)
+        `checkd(tcons.mid.inner.color == GREEN, 0);
+        `checkd(tcons.other > 2, 1);
+        seenColor[tcons.mid.inner.color] = 1;
+      end
+      `checkd(seenColor, 4'b0101);
+    end
+
+    begin
+      automatic WideCons wcons = new();
+      automatic bit seenW1 = 0;
+      automatic bit seenW2 = 0;
+      repeat (40) begin
+        randomize_result = wcons.randomize();
+        `checkd(randomize_result, 1);
+        if (wcons.inner.w == W1) seenW1 = 1;
+        else if (wcons.inner.w == W2) seenW2 = 1;
+        else begin
+          $write("%%Error: %s:%0d: invalid wide=%0h\n", `__FILE__, `__LINE__, wcons.inner.w);
+          `stop;
+        end
+      end
+      `checkd(seenW1, 1);
+      `checkd(seenW2, 1);
     end
 
     $write("*-* All Finished *-*\n");
