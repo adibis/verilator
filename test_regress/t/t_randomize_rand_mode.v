@@ -137,6 +137,21 @@ module t;
       `checkh(idxq.size(), 0);
     end
 
+    begin
+      Packet q;
+      int r;
+      p.m_one.rand_mode(1);
+      r = (p.m_one.rand_mode() == 1) ? 11 : 22;
+      `checkh(r, 11);
+      p.m_one.rand_mode(0);
+      r = (p.m_one.rand_mode() == 1) ? 11 : 22;
+      `checkh(r, 22);
+      q = p;
+      q.m_one.rand_mode(1);
+      r = (p.m_one.rand_mode() == 1) ? 11 : 22;
+      `checkh(r, 11);
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

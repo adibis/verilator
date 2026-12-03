@@ -257,6 +257,13 @@ class CodeMotionAnalysisVisitor final : public VNVisitorConst {
             m_propsp->m_explPubRef = true;
         }
     }
+    void analyzeMemberRef(AstMemberRef* nodep) {
+        // A class member may be reached through any handle, so track the member itself
+        const VAccess access = nodep->access();
+        if (access.isReadOrRW()) m_propsp->m_rdVars.insert(nodep->varp());
+        if (access.isWriteOrRW()) m_propsp->m_wrVars.insert(nodep->varp());
+        analyzeNode(nodep);
+    }
 
     void checkProperties(AstNode* nodep) {
         // Ignore StmtExpr. It interferes with special casing DPI calls below,
@@ -310,6 +317,8 @@ class CodeMotionAnalysisVisitor final : public VNVisitorConst {
             analyzeStmt(stmtp, /*tryCondMatch:*/ !singletonListStart);
         } else if (AstVarRef* const vrefp = VN_CAST(nodep, VarRef)) {
             analyzeVarRef(vrefp);
+        } else if (AstMemberRef* const mrefp = VN_CAST(nodep, MemberRef)) {
+            analyzeMemberRef(mrefp);
         } else {
             analyzeNode(nodep);
         }
@@ -470,6 +479,34 @@ public:
         while (nodep->backp()->nextp() == nodep) nodep = nodep->backp();
         return nodep;
     }
+};
+
+//######################################################################
+// Marks the variables a merge condition reads
+
+class MergeCondMarkVisitor final : public VNVisitorConst {
+    // NODE STATE
+    // AstVar::user1        -> bool: See MergeCondVisitor
+
+    // STATE
+    bool m_pubWritable = false;  // A marked variable is public or written by DPI
+
+    // VISITORS
+    void visit(AstVarRef* nodep) override {
+        AstVar* const varp = nodep->varp();
+        varp->user1(1);
+        if (varp->isSigPublic() || varp->isWrittenByDpi()) m_pubWritable = true;
+    }
+    void visit(AstMemberRef* nodep) override {
+        nodep->varp()->user1(1);
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit MergeCondMarkVisitor(AstNodeExpr* condp) { iterateConst(condp); }
+    bool pubWritable() const { return m_pubWritable; }
 };
 
 //######################################################################
@@ -813,11 +850,7 @@ class MergeCondVisitor final : public VNVisitor {
         if (!m_mgFirstp) {
             UASSERT_OBJ(condp, nodep, "Cannot start new list without condition");
             // Mark variable references in the condition, record if a public variable is involved
-            condp->foreach([&](const AstVarRef* nodep) {
-                AstVar* const varp = nodep->varp();
-                varp->user1(1);
-                if (varp->isSigPublic() || varp->isWrittenByDpi()) m_mgCondPubWritable = true;
-            });
+            if (MergeCondMarkVisitor{condp}.pubWritable()) m_mgCondPubWritable = true;
             // Now check again if mergeable. We need this to pick up assignments to conditions,
             // e.g.: 'c = c ? a : b' at the beginning of the list, which is in fact not mergeable
             // because it updates the condition. We simply bail on these.
