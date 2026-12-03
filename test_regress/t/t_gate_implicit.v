@@ -85,6 +85,7 @@ module Test (
   notif1 I7 (n7_out, n7_in, RWL1);
   nmos I8 (n8_out, n8_in, RWL1);
   pmos I9 (n9_out, n9_in, RWL1);
+  cmos I10 (n10_out, n10_in, RWL1, RWL2);
   // verilator lint_on IMPLICIT
 
 endmodule

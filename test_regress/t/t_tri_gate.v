@@ -29,6 +29,8 @@ module tbuf (input A, input OE, output Z);
   notif0 (Z, !A, !OE);
 `elsif T_NOTIF1
   notif1 (Z, !A, OE);
+`elsif T_CMOS
+  cmos (Z, A, OE, !OE);
 `elsif T_PMOS
   pmos (Z, A, !OE);
 `elsif T_NMOS
