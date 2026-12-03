@@ -95,7 +95,39 @@ class UniqueRowStatic;
   constraint c {unique {g[1]}; x == 1;}
 endclass
 
+// Constant slices: '+:', '-:', descending and ascending ranges, and a slice of a row
+class UniqueSlice;
+  rand bit [2:0] a[8];
+  rand bit [2:0] b[7:0];
+  rand bit [2:0] d[1:8];
+  rand bit [2:0] g[3][6];
+  constraint c {
+    unique {a[2+:4]};
+    unique {b[5-:4]};
+    unique {d[3:6]};
+    unique {g[1][1:4]};
+  }
+endclass
+
+class UniqueSlicePigeonhole;
+  rand bit [2:0] a[8];
+  constraint c {
+    foreach (a[i]) a[i] < 3;
+    unique {a[1+:4]};
+  }
+endclass
+
+class UniqueSliceState;
+  rand bit x;
+  bit [1:0] s[4];
+  constraint c {unique {s[0:2]};}
+endclass
+
 module t;
+  function automatic bit distinct4(bit [2:0] e0, bit [2:0] e1, bit [2:0] e2, bit [2:0] e3);
+    return e0 != e1 && e0 != e2 && e0 != e3 && e1 != e2 && e1 != e3 && e2 != e3;
+  endfunction
+
   UniqueElemSubset ues;
   UniqueElemFour uef;
   UniqueElemSingle uesgl;
@@ -184,6 +216,37 @@ module t;
       `checkd(randomize_result, 1);
       `checkd(urs.x, 1);
       `checkd(UniqueRowStatic::g[1][1], 1);
+    end
+
+    begin
+      automatic UniqueSlice usl = new;
+      automatic int dups = 0;
+      repeat (20) begin
+        randomize_result = usl.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(distinct4(usl.a[2], usl.a[3], usl.a[4], usl.a[5]), 1);
+        `checkd(distinct4(usl.b[2], usl.b[3], usl.b[4], usl.b[5]), 1);
+        `checkd(distinct4(usl.d[3], usl.d[4], usl.d[5], usl.d[6]), 1);
+        `checkd(distinct4(usl.g[1][1], usl.g[1][2], usl.g[1][3], usl.g[1][4]), 1);
+        if (usl.a[0] == usl.a[1] || usl.b[6] == usl.b[7] || usl.d[1] == usl.d[2]) dups++;
+      end
+      `checkd(dups > 0, 1);
+    end
+
+    begin
+      automatic UniqueSlicePigeonhole uslp = new;
+      randomize_result = uslp.randomize();
+      `checkd(randomize_result, 0);
+    end
+
+    begin
+      automatic UniqueSliceState uss = new;
+      uss.s = '{0, 1, 2, 2};
+      randomize_result = uss.randomize();
+      `checkd(randomize_result, 1);
+      uss.s[0] = 1;
+      randomize_result = uss.randomize();
+      `checkd(randomize_result, 0);
     end
 
     $write("*-* All Finished *-*\n");
