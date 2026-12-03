@@ -1,0 +1,11 @@
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_struct_unsup.v:26:7: Unsupported: constraint on a member of an unpacked struct whose 'rand_mode()' is used
+   26 |     s.f < 100;
+      |       ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_struct_unsup.v:27:7: Unsupported: constraint on a member of an unpacked struct whose 'rand_mode()' is used
+   27 |     n.in.f < 100;
+      |       ^~
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_struct_unsup.v:28:9: Unsupported: constraint on a member of an unpacked struct whose 'rand_mode()' is used
+   28 |     h.s.f < 100;
+      |         ^
+%Error: Exiting due to
