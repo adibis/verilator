@@ -93,6 +93,15 @@ module t;
     end
     if (ok != 2'b11) $stop;
 
+    begin
+      qux.cons_z.constraint_mode(1);
+      res = (qux.cons_z.constraint_mode() == 1) ? 11 : 22;
+      if (res != 11) $stop;
+      qux.cons_z.constraint_mode(0);
+      res = (qux.cons_z.constraint_mode() == 1) ? 11 : 22;
+      if (res != 22) $stop;
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
