@@ -255,6 +255,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
     AstNodeFTaskRef* m_stdRandCallp = nullptr;  // Current std::randomize() call
     bool m_inStdWith = false;  // True when inside a 'with {}' clause
+    RandModeVars m_modeVars;  // Design-wide facts for the lowering
+    // Class that first declares each rand variable name
+    std::unordered_map<std::string, const AstClass*> m_randNameClasses;
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
@@ -626,6 +629,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 valid = false;
             }
             if (valid) {
+                if (!fromp || VN_IS(fromp->dtypep()->skipRefp(), ClassRefDType)) {
+                    m_modeVars.objectModeCalls(true);
+                }
                 const RandModeTarget randModeTarget = RandModeTarget::get(fromp, m_classp);
                 if ((!randModeTarget.receiverp || !randModeTarget.receiverp->isRand())
                     && !nodep->argsp()) {
@@ -665,6 +671,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
         }
 
         if (nodep->name() == "constraint_mode") {
+            m_modeVars.objectModeCalls(true);
             bool valid = true;
             if (nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr)) {
                 nodep->v3error(
@@ -793,6 +800,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 continue;
             }
             classp->user1(IS_RANDOMIZED_INLINE);
+            m_modeVars.argListCalls(true);
             AstVar* fromVarp = nullptr;  // If nodep is a method call, this is its receiver
             if (AstMethodCall* methodCallp = VN_CAST(nodep, MethodCall)) {
                 if (AstMemberRef* const memberRefp = VN_CAST(methodCallp->fromp(), MemberRef)) {
@@ -815,6 +823,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstConstraintExpr* nodep) override {
         VL_RESTORER(m_constraintExprGenp);
         m_constraintExprGenp = nodep;
+        if (nodep->isDisableSoft()) m_modeVars.disableSofts(true);
         iterateChildrenConst(nodep);
     }
     void visit(AstConstraintIf* nodep) override {
@@ -881,6 +890,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
         nodep->user2p(m_modp);
         if (nodep->rand().isRandomizable()) {
             checkRandTypeEligibility(nodep, nodep->dtypep(), nodep->rand().isRandC());
+            const AstClass* const firstClassp
+                = m_randNameClasses.emplace(nodep->name(), m_classp).first->second;
+            if (firstClassp != m_classp) m_modeVars.addSharedRandName(nodep->name());
         }
         iterateChildrenConst(nodep);
     }
@@ -924,6 +936,7 @@ public:
         setPackageRefs();
     }
     ~RandomizeMarkVisitor() override = default;
+    const RandModeVars& modeVars() const { return m_modeVars; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -2863,10 +2876,11 @@ class RandomizeVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeVisitor(AstNetlist* nodep)
+    explicit RandomizeVisitor(AstNetlist* nodep, const RandomizeMarkVisitor& marks)
         : m_inlineUniqueNames{"__Vrandwith"}
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
                                                            deleter())} {
+        m_modeVars = marks.modeVars();
         createRandomizeClassVars(nodep);
         // Flag local constraint leaves as solver-owned so __VBasicRand skips them.
         // Runs before any class is lowered. Only a randomized class counts, and
@@ -2901,7 +2915,7 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":");
     {
         const RandomizeMarkVisitor markVisitor{nodep};
-        const RandomizeVisitor randomizeVisitor{nodep};
+        const RandomizeVisitor randomizeVisitor{nodep, markVisitor};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }
