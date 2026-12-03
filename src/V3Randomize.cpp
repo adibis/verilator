@@ -258,6 +258,8 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
+    bool m_inDist = false;  // Under a dist expression
+    std::unordered_set<const AstVar*> m_distSizeVars;  // Arrays whose size() a dist reads
 
     // METHODS
     // Mark all rand variables in IS_RANDOMIZED_GLOBAL classes as globalConstrained
@@ -903,6 +905,18 @@ class RandomizeMarkVisitor final : public VNVisitor {
         if (!m_constraintExprGenp && !m_inStdWith) return;
         nodep->user1(nodep->rangep()->user1() || nodep->weightp()->user1());
     }
+    void visit(AstDist* nodep) override {
+        VL_RESTORER(m_inDist);
+        m_inDist = true;
+        visit(static_cast<AstNodeExpr*>(nodep));
+    }
+    void visit(AstCMethodHard* nodep) override {
+        const AstVarRef* const refp = VN_CAST(nodep->fromp(), VarRef);
+        if (m_inDist && refp && nodep->method() == VCMethod::ASSOC_SIZE) {
+            m_distSizeVars.emplace(refp->varp());
+        }
+        visit(static_cast<AstNodeExpr*>(nodep));
+    }
 
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
 
@@ -920,6 +934,7 @@ public:
         setPackageRefs();
     }
     ~RandomizeMarkVisitor() override = default;
+    const std::unordered_set<const AstVar*>& distSizeVars() const { return m_distSizeVars; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -1233,6 +1248,7 @@ class RandomizeVisitor final : public VNVisitor {
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
     std::map<std::string, AstCDType*> m_randcDtypes;  // RandC data type deduplication
     AstConstraint* m_constraintp = nullptr;  // Current constraint
+    const std::unordered_set<const AstVar*>& m_distSizeVars;  // Arrays whose size() a dist reads
     // Per-handle-type pre/post virtual wrapper presence
     std::map<AstClass*, std::pair<bool, bool>> m_prePostWrap;
     ActiveSet m_activeClasses;  // Classes currently building randomize()
@@ -2848,7 +2864,10 @@ class RandomizeVisitor final : public VNVisitor {
     }
     void visit(AstCMethodHard* nodep) override {
         iterateChildren(nodep);
-        if (m_constraintp) m_solverp->lowerConstraintMethod(m_modp, m_constraintp, nodep);
+        if (!m_constraintp) return;
+        const AstVarRef* const refp = VN_CAST(nodep->fromp(), VarRef);
+        const bool distSize = refp && m_distSizeVars.count(refp->varp());
+        m_solverp->lowerConstraintMethod(m_modp, m_constraintp, nodep, distSize);
     }
     void visit(AstNodeStmt* nodep) override {
         VL_RESTORER(m_stmtp);
@@ -2859,8 +2878,9 @@ class RandomizeVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeVisitor(AstNetlist* nodep)
+    RandomizeVisitor(AstNetlist* nodep, const std::unordered_set<const AstVar*>& distSizeVars)
         : m_inlineUniqueNames{"__Vrandwith"}
+        , m_distSizeVars{distSizeVars}
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
                                                            deleter())} {
         createRandomizeClassVars(nodep);
@@ -2897,7 +2917,7 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":");
     {
         const RandomizeMarkVisitor markVisitor{nodep};
-        const RandomizeVisitor randomizeVisitor{nodep};
+        const RandomizeVisitor randomizeVisitor{nodep, markVisitor.distSizeVars()};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }

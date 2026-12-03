@@ -4088,13 +4088,14 @@ public:
     void startClass(AstClass*) override {
         m_writtenVars.clear();  // Each class has its own set of written variables
     }
-    void lowerConstraintMethod(AstNodeModule* modp, AstConstraint* constrp,
-                               AstCMethodHard* nodep) override {
+    void lowerConstraintMethod(AstNodeModule* modp, AstConstraint* constrp, AstCMethodHard* nodep,
+                               bool distSize) override {
         // Replace '.size()' of a constrained array with a solver size variable
         FileLine* const fl = nodep->fileline();
+        // An associative array's size() is its key count, unless a dist reads it
+        const bool assocSize = nodep->method() == VCMethod::ASSOC_SIZE;
         if (nodep->fromp()->user1() && !SmtUtil::isSolveBeforeItem(nodep)
-            && (nodep->method() == VCMethod::ASSOC_SIZE
-                || nodep->method() == VCMethod::DYN_SIZE)) {
+            && ((assocSize && distSize) || nodep->method() == VCMethod::DYN_SIZE)) {
             AstClass* const classp = VN_AS(modp, Class);
             AstVarRef* const queueVarRefp = VN_CAST(nodep->fromp(), VarRef);
             if (!queueVarRefp) {
@@ -4103,12 +4104,13 @@ public:
             }
             AstVar* const queueVarp = queueVarRefp->varp();
             bool wasCreated = false;
+            AstClass* const ownerp = assocSize ? VN_AS(queueVarp->user2p(), Class) : classp;
             AstVar* const sizeVarp
-                = createOrGetSizeVar(classp, queueVarp, fl, nodep->findIntDType(), wasCreated);
+                = createOrGetSizeVar(ownerp, queueVarp, fl, nodep->findIntDType(), wasCreated);
             if (wasCreated) {
                 // Associative arrays have no resize(); only generate resize
                 // for dynamic arrays and queues
-                if (!VN_IS(queueVarp->dtypep()->skipRefp(), AssocArrayDType)) {
+                if (!assocSize) {
                     AstTask* resizerTaskp = VN_AS(constrp->user3p(), Task);
                     if (!resizerTaskp) {
                         resizerTaskp = newResizeConstrainedArrayTask(classp, constrp->name());
@@ -4398,7 +4400,7 @@ public:
                 // Only handle rand-declared dynamic/assoc array variables
                 if (!arrVarp->rand().isRandomizable()) continue;
                 // Do not randomize associative array size (IEEE 18.4)
-                if (VN_IS(arrVarp->dtypep()->skipRefp(), AssocArrayDType)) continue;
+                if (methodp->method() == VCMethod::ASSOC_SIZE) continue;
                 FileLine* const fl = methodp->fileline();
                 bool wasCreated = false;
                 AstClass* const varClassp = VN_AS(arrVarp->user2p(), Class);

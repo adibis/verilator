@@ -118,7 +118,7 @@ public:
     // Called, as the front end walks the class, for each method call in a
     // constraint block of modp, e.g. to rewrite '.size()' in place
     virtual void lowerConstraintMethod(AstNodeModule* modp, AstConstraint* constrp,
-                                       AstCMethodHard* nodep)
+                                       AstCMethodHard* nodep, bool distSize)
         = 0;
 
     // Per site
