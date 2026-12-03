@@ -91,6 +91,7 @@ public:
     // Emit the current runtime value as an SMT bit-vector literal (#b...).
     // Used by randomize(null) to pin a var to its existing value.
     virtual void emitConcreteValue(std::ostream& s) const;
+    static void emitBits(std::ostream& s, int width, const void* datap);
     virtual int totalWidth() const;
     mutable std::shared_ptr<const ArrayInfoMap> m_arrVarsRefp;
     void setArrayInfo(const std::shared_ptr<const ArrayInfoMap>& arrVarsRefp) const {
@@ -959,6 +960,28 @@ public:
         std::string constraint = "(__Vbv (= "s + name + " (_ bv" + std::to_string(value) + " "
                                  + std::to_string(width) + ")))";
         hard(std::move(constraint), {name});
+    }
+    // SMT select of an array element, zero when out of bounds
+    template <typename T_Value, std::size_t N_Depth>
+    static std::string arraySelect(const VlUnpacked<T_Value, N_Depth>& arr, int width,
+                                   const std::string& idx) {
+        const std::string zero = "(_ bv0 " + std::to_string(width) + ")";
+        std::ostringstream os;
+        os << "(let ((__Vidx " << idx << ")) (bvor " << zero;
+        for (std::size_t i = 0; i < N_Depth; ++i) {
+            os << " (ite (= __Vidx (_ bv" << i << " 32)) ";
+            VlRandomVar::emitBits(os, width, &arr[i]);
+            os << ' ' << zero << ')';
+        }
+        os << "))";
+        return os.str();
+    }
+    // The solver's select while the array is random, otherwise its current values
+    template <typename T_Value, std::size_t N_Depth>
+    static std::string arraySelect(const VlUnpacked<T_Value, N_Depth>& arr, int width,
+                                   const std::string& idx, bool random, const std::string& name) {
+        if (random) return "(select " + name + " " + idx + ")";
+        return arraySelect(arr, width, idx);
     }
     void disable_soft(const std::string& varName);
     void clearConstraints();

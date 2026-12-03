@@ -166,6 +166,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                                            // (shared across all constraints)
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
+    const AstNodeExpr* m_randIndexedArrayp = nullptr;  // Array read through a random index
+    AstCMethodHard* m_valuesSelectp = nullptr;  // Current-values select of that array, while built
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
@@ -530,7 +532,25 @@ class ConstraintExprVisitor final : public VNVisitor {
         return nullptr;
     }
 
+    // Integral array variable, directly or through class handles
+    static bool isValueSelectable(const AstNodeExpr* nodep) {
+        if (!nodep->dtypep()->skipRefp()->subDTypep()->skipRefp()->isIntegralOrPacked()) {
+            return false;
+        }
+        while (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) nodep = refp->fromp();
+        return VN_IS(nodep, VarRef);
+    }
     AstSFormatF* getConstFormat(AstNodeExpr* nodep) {
+        if (nodep == m_randIndexedArrayp && isValueSelectable(nodep)) {
+            FileLine* const fl = nodep->fileline();
+            const int width = nodep->dtypep()->skipRefp()->subDTypep()->width();
+            m_valuesSelectp = new AstCMethodHard{
+                fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READ},
+                VCMethod::RANDOMIZER_ARRAY_SELECT, nodep};
+            m_valuesSelectp->addPinsp(new AstConst{fl, static_cast<uint32_t>(width)});
+            m_valuesSelectp->dtypeSetString();
+            return new AstSFormatF{fl, "%s", false, m_valuesSelectp};
+        }
         return new AstSFormatF{nodep->fileline(), (nodep->width() & 3) ? "#b%b" : "#x%x", false,
                                nodep};
     }
@@ -1980,6 +2000,22 @@ class ConstraintExprVisitor final : public VNVisitor {
             VL_DO_DANGLING(origp->deleteTree(), origp);
         }
     }
+    // Select from the current values of an array the solver does not randomize
+    void selectFromValues(AstSFormatF* selectp) {
+        AstNodeExpr* const arrayp = selectp->exprsp();
+        AstNodeExpr* const idxp = VN_AS(arrayp->nextp(), NodeExpr);
+        AstCond* const condp = VN_CAST(arrayp, Cond);
+        AstNodeExpr* const valuesp = condp ? condp->elsep() : arrayp;
+        UASSERT_OBJ(VN_AS(valuesp, SFormatF)->exprsp() == m_valuesSelectp, arrayp,
+                    "Array not replaced by its values");
+        m_valuesSelectp->addPinsp(idxp->unlinkFrBack());
+        if (condp) {
+            m_valuesSelectp->addPinsp(condp->condp()->unlinkFrBack());
+            m_valuesSelectp->addPinsp(condp->thenp()->unlinkFrBack());
+        }
+        selectp->replaceWith(valuesp->unlinkFrBack());
+        VL_DO_DANGLING(pushDeletep(selectp), selectp);
+    }
     void renameArrayExpr(AstSFormatF* const newp) const {
         if (m_structSel) {
             newp->name("%s.%s");
@@ -2030,8 +2066,16 @@ class ConstraintExprVisitor final : public VNVisitor {
                 indexp = extendp;
             }
             handle.relink(indexp);
+            VL_RESTORER(m_randIndexedArrayp);
+            VL_RESTORER(m_valuesSelectp);
+            m_randIndexedArrayp = nodep->fromp();
+            m_valuesSelectp = nullptr;
             AstSFormatF* const newp = editSMT(nodep, nodep->fromp(), indexp);
-            renameArrayExpr(newp);
+            if (m_valuesSelectp) {
+                selectFromValues(newp);
+            } else {
+                renameArrayExpr(newp);
+            }
         } else {
             // Index is constant or non-rand -- format as hex literal.
             // Keep a pre-edit clone for the rand_mode hoist below.

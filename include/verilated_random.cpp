@@ -755,11 +755,10 @@ void VlRandomVar::emitType(std::ostream& s) const { s << "(_ BitVec " << width()
 // A scalar var IS its only element, so "element j" is just the whole var.
 void VlRandomVar::emitElement(std::ostream& s, int /*j*/) const { s << ' ' << m_name; }
 // Serialize the current runtime value as an SMT-LIB binary literal. Used by
-// randomize(null) to pin a var via `(assert (= var #b...))`. Binary (#b)
-// rather than hex (#x) sidesteps SMT-LIB's hex-width-multiple-of-4 rule.
-void VlRandomVar::emitConcreteValue(std::ostream& s) const {
-    const int w = width();
-    const void* const dp = datap(0);
+// randomize(null) to pin a var via `(assert (= var #b...))`.
+void VlRandomVar::emitConcreteValue(std::ostream& s) const { emitBits(s, width(), datap(0)); }
+// Binary (#b) rather than hex (#x) sidesteps SMT-LIB's hex-width-multiple-of-4 rule.
+void VlRandomVar::emitBits(std::ostream& s, int w, const void* dp) {
     s << "#b";
     for (int i = w - 1; i >= 0; --i) {
         int bit = 0;

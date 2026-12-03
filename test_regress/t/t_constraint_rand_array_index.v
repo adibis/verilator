@@ -63,6 +63,68 @@ class RandNestedStructIndexTest;
   constraint c_deep { deep[idx + 1].mid.inner.tag == 4'h6; }
 endclass
 
+// Random index into non-random arrays
+class NonRandPoolTest;
+  rand int id;
+  bit used[16];
+  constraint c { id inside {[0:15]}; !used[id]; }
+endclass
+
+class NonRandRangeTest;
+  rand int di;
+  rand int ai;
+  rand bit [2:0] oob;
+  rand bit [1:0] wi;
+  bit [6:0] desc[7:3] = '{7'd1, 7'h2b, 7'd3, 7'h2b, 7'd5};
+  bit [6:0] asc[3:7] = '{7'd1, 7'd2, 7'h2b, 7'd4, 7'd5};
+  bit [64:0] wide[3] = '{65'h1_0000_0000_0000_0001, 65'h3, 65'h1_ffff_ffff_ffff_fffe};
+  constraint c {
+    di inside {[3:7]};
+    desc[di] == 7'h2b;
+    ai inside {[3:7]};
+    asc[ai] + 7'd1 == 7'h2c;
+    desc[oob] == 0;
+  }
+endclass
+
+class Table;
+  bit [32:0] values[4] = '{33'h0_0000_0007, 33'h1_0000_0009, 33'h0_0000_0009, 33'h0_0000_0001};
+endclass
+
+class NonRandHandleTest;
+  rand bit [1:0] idx;
+  Table tbl = new;
+  constraint c { tbl.values[idx][3:0] == 4'h9; }
+endclass
+
+class RandModeOffTest;
+  rand int idx;
+  rand bit [6:0] arr[5];
+  rand bit [2:0] perm[5];
+  constraint c {
+    idx inside {[0:4]};
+    foreach (perm[k]) perm[k] < 5;
+    arr[idx] == 7'h2b;
+    arr[perm[idx]] == 7'h2b;
+  }
+endclass
+
+typedef struct {bit [3:0] f;} UnpackedElem;
+class NonRandHolder;
+  bit used[2];
+endclass
+
+// Unsupported shapes, legal while their constraints are off
+class NonRandUnsupTest;
+  rand int i;
+  rand int x;
+  UnpackedElem elems[3];
+  NonRandHolder holders[2];
+  constraint c_elem { elems[i].f == 4'd7; }
+  constraint c_holder { holders[i].used[0] == 1; }
+  constraint c_x { x inside {[1:9]}; }
+endclass
+
 module t;
   initial begin
     int randomize_result;
@@ -89,6 +151,110 @@ module t;
       `checkd(sobj.arr[sobj.idx].inner.tag, 4'h5);
       `checkd(sobj.deep[sobj.idx + 1].mid.inner.tag, 4'h6);
     end
+  end
+
+  initial begin
+    static NonRandPoolTest obj = new;
+    int ok;
+    int seen[int];
+    repeat (16) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.used[obj.id], 0);
+      obj.used[obj.id] = 1;
+      seen[obj.id] = 1;
+    end
+    `checkd(seen.num(), 16);
+  end
+
+  initial begin
+    static NonRandRangeTest obj = new;
+    int ok;
+    int seen_desc[int];
+    int seen_oob[int];
+    repeat (40) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.desc[obj.di], 7'h2b);
+      `checkd(obj.ai, 5);
+      `checkd(obj.oob < 3, 1);
+      `checkd(obj.desc[obj.oob], 0);
+      seen_desc[obj.di] = 1;
+      seen_oob[int'(obj.oob)] = 1;
+    end
+    `checkd(seen_desc.num(), 2);
+    `checkd(seen_oob.num() > 1, 1);
+    ok = obj.randomize() with { di == 4; wide[wi] == 65'h1_ffff_ffff_ffff_fffe; };
+    `checkd(ok, 1);
+    `checkd(obj.di, 4);
+    `checkd(obj.wi, 2);
+  end
+
+  initial begin
+    static NonRandHandleTest obj = new;
+    int ok;
+    int seen[int];
+    repeat (20) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `check_range(obj.idx, 1, 2);
+      seen[int'(obj.idx)] = 1;
+    end
+    `checkd(seen.num(), 2);
+  end
+
+  initial begin
+    static RandModeOffTest obj = new;
+    int ok;
+    repeat (5) begin
+      obj.arr.rand_mode(1);
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.arr[obj.idx], 7'h2b);
+      `checkd(obj.arr[obj.perm[obj.idx]], 7'h2b);
+      obj.arr = '{7'd1, 7'd2, 7'd3, 7'd4, 7'h2b};
+      obj.arr.rand_mode(0);
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.idx, 4);
+      `checkd(obj.perm[4], 4);
+      `checkd(obj.arr[2], 7'd3);
+    end
+    obj.arr = '{7'h2b, 7'd1, 7'd2, 7'd3, 7'h2b};
+    obj.perm = '{3'd4, 3'd0, 3'd0, 3'd0, 3'd1};
+    obj.perm.rand_mode(0);
+    ok = obj.randomize();
+    `checkd(ok, 1);
+    `checkd(obj.idx, 0);
+  end
+
+  initial begin
+    static bit [3:0] table4[6] = '{4'd1, 4'd8, 4'd2, 4'd3, 4'd8, 4'd4};
+    int idx;
+    int ok;
+    int seen[int];
+    repeat (20) begin
+      ok = std::randomize(idx) with { idx inside {[0:5]}; table4[idx] == 4'd8; };
+      `checkd(ok, 1);
+      `checkd(table4[idx], 4'd8);
+      seen[idx] = 1;
+    end
+    `checkd(seen.num(), 2);
+  end
+
+  initial begin
+    static NonRandUnsupTest obj = new;
+    int ok;
+    obj.c_elem.constraint_mode(0);
+    obj.c_holder.constraint_mode(0);
+    repeat (5) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `check_range(obj.x, 1, 9);
+    end
+  end
+
+  initial begin
     $write("*-* All Finished *-*\n");
     $finish;
   end
