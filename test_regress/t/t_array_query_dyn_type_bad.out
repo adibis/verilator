@@ -1,0 +1,14 @@
+%Error: t/t_array_query_dyn_type_bad.v:15:9: Array query function on dynamically sized data type 'int$[]' (IEEE 1800-2023 20.7)
+                                           : ... note: In instance 't'
+   15 |     x = $size(da_t);
+      |         ^~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_array_query_dyn_type_bad.v:16:9: Array query function on dynamically sized data type 'byte$[$]' (IEEE 1800-2023 20.7)
+                                           : ... note: In instance 't'
+   16 |     x = $high(q_t);
+      |         ^~~~~
+%Error: t/t_array_query_dyn_type_bad.v:17:9: Array query function on dynamically sized data type 'int$[]' (IEEE 1800-2023 20.7)
+                                           : ... note: In instance 't'
+   17 |     x = $right(da2_t);
+      |         ^~~~~~
+%Error: Exiting due to
