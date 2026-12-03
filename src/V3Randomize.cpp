@@ -2523,11 +2523,30 @@ class RandomizeVisitor final : public VNVisitor {
         AstIf* const firstIfsp
             = new AstIf{fl, new AstConst{fl, AstConst::BitFalse{}}, nullptr, nullptr};
         AstIf* ifsp = firstIfsp;
+        AstNode* weightsp = nullptr;
+        int weightNum = 0;
+        // With side effects, each weight is evaluated once, in order (IEEE 1800-2023 18.16)
+        bool allPure = true;
+        for (AstCaseItem* const itemp : nodep->itemspList()) {
+            allPure = allPure && itemp->condsp()->isPure();
+        }
 
         for (AstCaseItem* const itemp : nodep->itemspList()) {
             AstNodeExpr* const condp = itemp->condsp()->unlinkFrBack();
-            sump
-                = new AstAdd{condp->fileline(), sump, new AstExtend{itemp->fileline(), condp, 64}};
+            AstNodeExpr* weightp = new AstExtend{itemp->fileline(), condp, 64};
+            if (!allPure && !VN_IS(condp, Const)) {
+                AstVar* const weightVarp
+                    = new AstVar{fl, VVarType::BLOCKTEMP,
+                                 name + "__Vweight" + std::to_string(weightNum++), sumDTypep};
+                weightVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+                addTempVarsp(weightVarp);
+                weightsp = AstNode::addNext(
+                    weightsp,
+                    new AstAssign{condp->fileline(), new AstVarRef{fl, weightVarp, VAccess::WRITE},
+                                  weightp});
+                weightp = new AstVarRef{fl, weightVarp, VAccess::READ};
+            }
+            sump = new AstAdd{condp->fileline(), sump, weightp};
             AstNodeStmt* const stmtsp
                 = itemp->stmtsp() ? itemp->stmtsp()->unlinkFrBackWithNext() : nullptr;
             AstVarRef* const randVarRefp = new AstVarRef{fl, randVarp, VAccess::WRITE};
@@ -2548,10 +2567,10 @@ class RandomizeVisitor final : public VNVisitor {
         AstNodeExpr* const randp = new AstRand{fl, nullptr, false};
         randp->dtypeSetUInt64();
         AstVarRef* const randVarRefp = new AstVarRef{fl, randVarp, VAccess::WRITE};
-        AstNode* const newp
-            = new AstAssign{fl, randVarRefp,
-                            new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
-                                       new AstModDiv{fl, randp, sump}}};
+        AstNode* const newp = AstNode::addNext(
+            weightsp, new AstAssign{fl, randVarRefp,
+                                    new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
+                                               new AstModDiv{fl, randp, sump}}});
         newp->addNext(firstIfsp);
         if (debug() >= 9) newp->dumpTreeAndNext(cout, "-  rcnew: ");
         nodep->replaceWith(newp);
