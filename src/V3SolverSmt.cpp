@@ -150,6 +150,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     // AstMemberRef::user2p()  -> AstNodeModule*. Pointer to containing module
     // VNuser3InUse m_inuser3; (Allocated for use in RandomizeVisitor)
 
+    static constexpr int MAX_POW_EXPONENT_WIDTH = 4;  // Expansion has 2^width terms
+
     AstClass* const m_classp;  // Class being processed
     AstBegin* const m_inlineInitBlockp;  // Block to add write_var calls to
                                          // (may be null, then new() is used)
@@ -553,9 +555,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         return exprp;
     }
     AstSFormatF* editSMT(AstNodeExpr* nodep, AstNodeExpr* lhsp = nullptr,
-                         AstNodeExpr* rhsp = nullptr, AstNodeExpr* thsp = nullptr) {
+                         AstNodeExpr* rhsp = nullptr, AstNodeExpr* thsp = nullptr,
+                         const std::string& smtText = "") {
         // Replace incomputable (result-dependent) expression with SMT expression
         std::string smtExpr = nodep->emitSMT();  // Might need child width (AstExtend)
+        if (!smtText.empty()) smtExpr = smtText;
         if (smtExpr == "") {
             nodep->v3warn(E_UNSUPPORTED, "Unsupported expression inside constraint");
             return nullptr;
@@ -1738,15 +1742,46 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->replaceWith(resultp);
                 VL_DO_DANGLING(nodep->deleteTree(), nodep);
                 iterate(resultp);
-            } else {
+            } else if (!expandNarrowPow(nodep)) {
                 nodep->v3warn(CONSTRAINTIGN,
                               "Unsupported: Power (**) expression with non-2 base in constraint");
             }
-        } else {
+        } else if (!expandNarrowPow(nodep)) {
             nodep->v3warn(
                 CONSTRAINTIGN,
                 "Unsupported: Power (**) expression with non-constant exponent in constraint");
         }
+    }
+    // Select the power for each value of a narrow exponent (IEEE 1800-2023 11.4.3)
+    bool expandNarrowPow(AstNodeBiop* nodep) {
+        if (editFormat(nodep)) return true;
+        const int expWidth = nodep->rhsp()->width();
+        if (expWidth > MAX_POW_EXPONENT_WIDTH) return false;
+        const auto bv = [](uint32_t value, int width) {
+            return "(_ bv" + cvtToStr(value) + " " + cvtToStr(width) + ")";
+        };
+        const std::string one = bv(1, nodep->width());
+        const std::string zero = bv(0, nodep->width());
+        const bool signedExp = VN_IS(nodep, PowSS) || VN_IS(nodep, PowUS);
+        const uint32_t nonNegCount = 1U << (signedExp ? expWidth - 1 : expWidth);
+        std::string smtExpr = "(let ((__Vpow_b %l) (__Vpow_e %r)) ";
+        if (signedExp) smtExpr += "(ite (bvsge __Vpow_e " + bv(0, expWidth) + ") ";
+        for (uint32_t k = 0; k + 1 < nonNegCount; ++k) {
+            smtExpr += "(ite (= __Vpow_e " + bv(k, expWidth) + ") " + one + " (bvmul __Vpow_b ";
+        }
+        smtExpr += one + std::string(2 * (nonNegCount - 1), ')');
+        if (signedExp) {
+            std::string negExpr = zero;
+            if (VN_IS(nodep, PowSS)) {
+                const std::string minusOne = "(bvnot " + zero + ")";
+                negExpr = "(ite (= __Vpow_b " + minusOne
+                          + ") (ite (= ((_ extract 0 0) __Vpow_e) #b1) " + minusOne + " " + one
+                          + ") " + zero + ")";
+            }
+            smtExpr += " (ite (= __Vpow_b " + one + ") " + one + " " + negExpr + "))";
+        }
+        editSMT(nodep, nodep->lhsp(), nodep->rhsp(), nullptr, smtExpr + ")");
+        return true;
     }
     void visit(AstPow* nodep) override { handlePow(nodep); }
     void visit(AstPowSS* nodep) override { handlePow(nodep); }
