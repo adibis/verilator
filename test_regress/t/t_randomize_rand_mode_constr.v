@@ -100,6 +100,37 @@ class Quux;
   rand int x;
 endclass
 
+typedef struct {rand bit [6:0] f;} field_t;
+
+class FieldArray;
+  rand field_t fa[3:1];
+  rand field_t fq[$];
+  rand field_t fm[int];
+endclass
+
+class FieldArrayOwner;
+  rand FieldArray h = new;
+  rand bit [6:0] y;
+  rand bit [6:0] zq;
+  rand bit [6:0] zm;
+  constraint c {
+    y == h.fa[2].f;
+    zq == h.fq[1].f;
+    zm == h.fm[5].f;
+  }
+endclass
+
+class SameNameStatic;
+  static rand bit [6:0] fa;
+  rand bit [6:0] cy;
+  constraint c {cy == fa;}
+endclass
+
+class SameNameOwner;
+  rand field_t fa[2];
+  rand SameNameStatic h = new;
+endclass
+
 module t;
   initial begin
     automatic logic ok = 0;
@@ -141,6 +172,44 @@ module t;
     quux.rand_mode(1);
     res = quux.randomize() with {x != 1000;};
     if (quux.x == 1000) $stop;
+
+    begin
+      automatic FieldArrayOwner owner = new;
+      owner.h.fa[2].f = 45;
+      owner.h.fq = '{'{f: 5}, '{f: 46}};
+      owner.h.fm[5] = '{f: 47};
+      owner.h.fa.rand_mode(0);
+      owner.h.fq.rand_mode(0);
+      owner.h.fm.rand_mode(0);
+      for (int i = 0; i < 5; ++i) begin
+        if (owner.randomize() != 1) $stop;
+        if (owner.y != 45 || owner.zq != 46 || owner.zm != 47) $stop;
+        if (owner.h.fa[2].f != 45 || owner.h.fq[1].f != 46 || owner.h.fm[5].f != 47) $stop;
+      end
+      ok = 0;
+      owner.h.fa.rand_mode(1);
+      for (int i = 0; i < 20; ++i) begin
+        if (owner.randomize() != 1) $stop;
+        if (owner.y != owner.h.fa[2].f) $stop;
+        if (owner.h.fa[2].f != 45) ok = 1;
+      end
+      if (!ok) $stop;
+    end
+
+    begin
+      automatic SameNameOwner owner = new;
+      owner.fa[0].f = 101;
+      SameNameStatic::fa = 55;
+      owner.h.fa.rand_mode(0);
+      ok = 0;
+      for (int i = 0; i < 20; ++i) begin
+        if (owner.randomize() != 1) $stop;
+        if (SameNameStatic::fa != 55) $stop;
+        if (owner.h.cy != 55) $stop;
+        if (owner.fa[0].f != 101) ok = 1;
+      end
+      if (!ok) $stop;
+    end
 
     qux.x = 1024;
     qux.y = 512;

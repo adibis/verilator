@@ -253,6 +253,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
 
         AstNodeExpr* cloneName() { return m_nestedNameFormatTopp->cloneTree(false); }
+        AstMemberRef* topMemberRefp() const { return m_topNestedArrayMemberRefp; }
 
         void error() {
             VL_DO_DANGLING(m_topNestedArrayMemberRefp->deleteTree(), m_topNestedArrayMemberRefp);
@@ -841,9 +842,20 @@ class ConstraintExprVisitor final : public VNVisitor {
         return formatp;
     }
 
+    // Read-only copy of the variable argument of a registration
+    static AstNodeExpr* newReadCopyp(AstNodeExpr* const refp) {
+        AstNodeExpr* const copyp = refp->cloneTreePure(false);
+        if (AstNodeVarRef* const varRefp = VN_CAST(copyp, NodeVarRef)) {
+            varRefp->access(VAccess::READ);
+        } else {
+            VN_AS(copyp, MemberRef)->access(VAccess::READ);
+        }
+        return copyp;
+    }
+
     void setRandMode(AstVar* const varp, AstMemberRef* const memberRefp,
-                     const std::string& smtName, const RandomizeMode& randMode,
-                     AstBegin* const initp) {
+                     AstNodeExpr* const registeredp, const std::string& smtName,
+                     const RandomizeMode& randMode, AstBegin* const initp) {
         // A static's rand_mode is held by its class, a member's by its object
         AstNodeExpr* randModeArrayp = newStaticRandModeRefp(varp);
         if (!randModeArrayp) {
@@ -872,6 +884,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 = m_nestedAccessp ? m_nestedAccessp->cloneName()
                                   : new AstSFormatF{varp->fileline(), smtName, false, nullptr};
             enablep->addPinsp(nameExprp);
+            enablep->addPinsp(newReadCopyp(registeredp));
             // rand_mode OFF: set disabled state
             AstCMethodHard* const disablep = new AstCMethodHard{
                 varp->fileline(),
@@ -881,6 +894,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             disablep->dtypeSetVoid();
             AstNodeExpr* const disnp = nameExprp->cloneTree(false);
             disablep->addPinsp(disnp);
+            disablep->addPinsp(newReadCopyp(registeredp));
             AstIf* const ifp
                 = new AstIf{varp->fileline(), atp, enablep->makeStmt(), disablep->makeStmt()};
             addRegistrationStmt(ifp, initp);
@@ -1130,7 +1144,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             initp->addStmtsp(markp->makeStmt());
         }
         if (foreignMode && randMode.usesMode) {
-            setRandMode(varp, memberRefp, smtName, randMode, initp);
+            setRandMode(varp, memberRefp, methodp->pinsp(), smtName, randMode, initp);
         }
         // If randc, also emit markRandc() for cyclic tracking
         if (varp->isRandC()) markRandc(varp, smtName, initp);
@@ -1417,10 +1431,11 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstBegin* const initp
                 = getInitp(varp, memberRefp || structSelOrCMeth || foreignStatic, classp);
             if (m_nestedAccessp) {
+                AstMemberRef* const registeredp = m_nestedAccessp->topMemberRefp();
                 AstStmtExpr* const writeVarStmtp = m_nestedAccessp->makeWriteVarStmt(varp, m_genp);
                 addRegistrationStmt(writeVarStmtp, initp);
                 if (isGlobalConstrained && memberRefp && randMode.usesMode) {
-                    setRandMode(varp, memberRefp, smtName, randMode, initp);
+                    setRandMode(varp, memberRefp, registeredp, smtName, randMode, initp);
                 }
                 // If randc, also emit markRandc() for cyclic tracking
                 if (varp->isRandC()) markRandc(varp, smtName, initp);
@@ -1877,7 +1892,13 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         FileLine* const fl = nodep->fileline();
         AstSFormatF* newp = nullptr;
-        const AstSFormatF* const frompFmtp = VN_AS(nodep->fromp(), SFormatF);
+        AstNodeExpr* fromp = nodep->fromp();
+        if (const AstCond* const modeCondp = VN_CAST(fromp, Cond)) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: constraint on a member of an unpacked"
+                                         " struct whose 'rand_mode()' is used");
+            fromp = modeCondp->thenp();
+        }
+        const AstSFormatF* const frompFmtp = VN_AS(fromp, SFormatF);
         if (frompFmtp->name().rfind("%s.%s", 0) == 0) {
             // Array element name, possibly already extended by an outer struct member
             newp = new AstSFormatF{fl, frompFmtp->name() + "." + nodep->name(), false,
