@@ -1945,6 +1945,17 @@ void V3Options::parseOptsList(FileLine* fl, const string& optdir, int argc,
     DECL_OPTION("-unlimited-stack", CbCall, []() {}).undocumented();  // Processed in bin/verilator
     DECL_OPTION("-no-unlimited-stack", CbCall, []() {});  // Processed in bin/verilator
     DECL_OPTION("-constraint-array-limit", Set, &m_constraintArrayLimit);
+    DECL_OPTION("-constraint-unique-limit", CbVal, [this, fl](const char* valp) {
+        char* endp = nullptr;
+        const unsigned long long value = std::strtoull(valp, &endp, 10);
+        if (!std::isdigit(valp[0]) || *endp || value > std::numeric_limits<uint32_t>::max()) {
+            fl->v3error("--constraint-unique-limit requires an integer from 0 to "
+                        << std::numeric_limits<uint32_t>::max() << ", but '" << valp
+                        << "' was passed");
+            return;
+        }
+        m_constraintUniqueLimit = static_cast<uint32_t>(value);
+    });
     DECL_OPTION("-unroll-count", Set, &m_unrollCount).undocumented();  // Optimization tweak
     DECL_OPTION("-unroll-limit", Set, &m_unrollLimit);
     DECL_OPTION("-unroll-stmts", Set, &m_unrollStmts).undocumented();  // Optimization tweak

@@ -409,6 +409,7 @@ private:
     int         m_unrollLimit = 16384;  // main switch: --unroll-limit
     int         m_unrollStmts = 30000;  // main switch: --unroll-stmts
     int         m_constraintArrayLimit = 64;  // main switch: --constraint-array-limit
+    uint32_t    m_constraintUniqueLimit = 100;  // main switch: --constraint-unique-limit
     int         m_verilateJobs = -1;  // main switch: --verilate-jobs
 
     bool        m_compilerMsvc = false;  // compiler selection: --compiler msvc
@@ -732,6 +733,7 @@ public:
     int unrollLimit() const { return m_unrollLimit; }
     int unrollStmts() const { return m_unrollStmts; }
     int constraintArrayLimit() const { return m_constraintArrayLimit; }
+    uint32_t constraintUniqueLimit() const { return m_constraintUniqueLimit; }
     int verilateJobs() const { return m_verilateJobs; }
 
     int compLimitBlocks() const { return m_compLimitBlocks; }
