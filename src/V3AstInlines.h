@@ -207,15 +207,21 @@ string AstVarRef::name() const { return varp() ? varp()->name() : nameThis(); }
 bool AstVarRef::sameNode(const AstVarRef* samep) const {
     if (varScopep()) return (varScopep() == samep->varScopep() && access() == samep->access());
     return (selfPointer() == samep->selfPointer() && classOrPackagep() == samep->classOrPackagep()
-            && access() == samep->access()
-            && (varp() && samep->varp() && varp()->sameNode(samep->varp())));
+            && access() == samep->access() && varp() && samep->varp() && sameVar(samep));
 }
 bool AstVarRef::sameNoLvalue(const AstVarRef* samep) const {
     if (varScopep()) return (varScopep() == samep->varScopep());
 
     return (selfPointer() == samep->selfPointer() && classOrPackagep() == samep->classOrPackagep()
-            && (!selfPointer().isEmpty() || !samep->selfPointer().isEmpty())
-            && varp()->sameNode(samep->varp()));
+            && (!selfPointer().isEmpty() || !samep->selfPointer().isEmpty()) && sameVar(samep));
+}
+bool AstVarRef::sameVar(const AstVarRef* samep) const {
+    if (varp() == samep->varp()) return true;
+    // Copies of a function have their own automatic locals and indirect variables, named alike
+    const auto ownedByFunc = [](const AstVar* varp) {
+        return varp->isIndirect() || (varp->isFuncLocal() && !varp->lifetime().isStatic());
+    };
+    return ownedByFunc(varp()) && ownedByFunc(samep->varp()) && varp()->sameNode(samep->varp());
 }
 
 AstVarXRef::AstVarXRef(FileLine* fl, AstVar* varp, const string& dotted, const VAccess& access)
