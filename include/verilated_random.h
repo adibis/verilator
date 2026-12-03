@@ -591,7 +591,7 @@ public:
         if (dimension > 0) {
             m_index = 0;
             clear_arr_table(name);
-            record_arr_table(var, name, dimension, {}, {});
+            if (!frozenNow(name, randmodeIdx)) record_arr_table(var, name, dimension, {}, {});
             m_vars[name]->clearCountCache();
         }
     }
@@ -601,7 +601,12 @@ public:
     typename std::enable_if<VlContainsCustomStruct<T_Value>::value, void>::type
     write_var(VlAssocArray<T_Key, T_Value>& var, int /*width*/, const char* name, int dimension,
               std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max()) {
-        record_struct_arr(var, name, dimension, {}, {}, randmodeIdx);
+        // Re-record from the current keys, so removed elements leave the solver
+        erase_with_prefix(m_vars, std::string{name} + ".");
+        erase_with_prefix(m_arr_vars, std::string{name} + ".");
+        if (!frozenNow(name, randmodeIdx)) {
+            record_struct_arr(var, name, dimension, {}, {}, randmodeIdx);
+        }
     }
 
     // ---  Record Arrays: flat and struct  ---
@@ -837,8 +842,14 @@ public:
             size_t idx_width = 0;
 
             process_key(key, indexed_name, integral_index, name, idx_width);
-            const std::string result = assocStructKeySuffix(integral_index, idx_width);
-            update_struct_arr(var.atWrite(key), name + "." + result);
+            const std::string elemName
+                = name + "." + assocStructKeySuffix(integral_index, idx_width);
+            const auto vit = m_vars.lower_bound(elemName + ".");
+            if (vit == m_vars.end()
+                || vit->first.compare(0, elemName.size() + 1, elemName + ".")) {
+                continue;
+            }
+            update_struct_arr(var.atWrite(key), elemName);
         }
     }
 
@@ -928,7 +939,9 @@ public:
             = std::make_shared<const VlRandomArrayVarTemplate<VlAssocArray<T_Key, T_Value>>>(
                 name, it->second->width(), &var, dimension, it->second->randModeIdx(), keyWidths);
         m_index = 0;
-        update_arr_table(var, name, dimension);
+        clear_arr_table(name);
+        record_arr_table(var, name, dimension, {}, {});
+        it->second->clearCountCache();
     }
 
     template <typename T_Key, typename T_Value>
@@ -947,6 +960,22 @@ public:
         const size_t bracket_pos = name.find('[');
         return VlRandomVar::elementKey(
             bracket_pos != std::string::npos ? name.substr(0, bracket_pos) : name, idx);
+    }
+
+    // An array whose rand_mode is off for this call takes no part in the solve
+    bool frozenNow(const std::string& name, std::uint32_t randmodeIdx) const {
+        const VlQueue<CData>* const modep
+            = m_staticVars.count(name) ? m_static_randmodep : m_randmodep;
+        return randmodeIdx != std::numeric_limits<std::uint32_t>::max() && modep
+               && !modep->at(randmodeIdx);
+    }
+
+    template <typename T_Map>
+    static void erase_with_prefix(T_Map& map, const std::string& prefix) {
+        auto it = map.lower_bound(prefix);
+        while (it != map.end() && it->first.compare(0, prefix.size(), prefix) == 0) {
+            it = map.erase(it);
+        }
     }
 
     // Helper: Clear existing array element entries for a base name

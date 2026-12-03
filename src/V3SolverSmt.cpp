@@ -926,6 +926,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
 
+    // Associative arrays re-register per solve; class-handle arrays register per element instead
+    static bool isRegisteredPerSolve(const AstVar* const varp) {
+        const AstAssocArrayDType* const dtypep = VN_CAST(varp->dtypeSkipRefp(), AssocArrayDType);
+        return dtypep && !VN_IS(dtypep->subDTypep()->skipRefp(), ClassRefDType);
+    }
+
     AstBegin* getInitp(AstVar* const varp, const bool memberrefOrStructSel,
                        AstNodeModule* const classp) const {
         if (m_inlineInitBlockp) return m_inlineInitBlockp;
@@ -1397,6 +1403,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                                     : perClass         ? m_writtenVars.count(smtName) > 0
                                                        : varp->user3();
         const bool shouldWriteVar = !alreadyWritten;
+        // Each class referencing an associative array re-registers it before each solve
+        const bool perCallAssoc
+            = !memberRefp && !structSelOrCMeth && !foreignStatic && !m_inlineInitBlockp
+              && !m_nestedAccessp && isRegisteredPerSolve(varp)
+              && (perClass ? shouldWriteVar : m_writtenVars.insert(smtName).second);
         if (shouldWriteVar) {
             // Track this variable path as written
             if (m_inlineInitBlockp)
@@ -1448,6 +1459,11 @@ class ConstraintExprVisitor final : public VNVisitor {
             if (memberRefp) VL_DO_DANGLING(memberRefp->deleteTree(), memberRefp);
             // Delete nodep if it's a global constraint (not deleted yet)
             if (isGlobalConstrained && !nodep->backp()) VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        }
+        if (perCallAssoc) {
+            createSolverVarHandle(varp, false, isGlobalConstrained, false, randMode, nullptr,
+                                  smtName, classOrPackagep, VN_AS(varp->user2p(), NodeModule),
+                                  newInitBlockp(m_memberrefInitTaskp));
         }
         if (m_nestedAccessp) { VL_DO_DANGLING(delete m_nestedAccessp, m_nestedAccessp); }
     }
@@ -2472,6 +2488,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                     }
                     writeVarCallp->dtypeSetVoid();
                     initp->addStmtsp(new AstStmtExpr{fl, writeVarCallp});
+                }
+                if (!m_inlineInitBlockp && !varp->globalConstrained() && isRegisteredPerSolve(varp)
+                    && m_writtenVars.insert(varp->name()).second) {
+                    createSolverVarHandle(varp, false, false, false, {.asUQuad = varp->user1()},
+                                          nullptr, varp->name(), varModp, varModp,
+                                          newInitBlockp(m_memberrefInitTaskp));
                 }
 
                 // A solver-sized container is resized between solve passes; joining the
