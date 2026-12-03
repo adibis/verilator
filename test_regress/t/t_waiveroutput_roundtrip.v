@@ -39,4 +39,9 @@ module t (  /*AUTOARG*/
     out2[15:8] <= d0;  // <--- Warning
   end
 
+  reg [7:0] \esc\name = d0;
+  reg [3:0] narrow;
+  initial narrow = \esc\name ;  // <--- Warning
+  initial if (!d0) $display("\"quoted\" \\");  // <--- Warning
+
 endmodule
