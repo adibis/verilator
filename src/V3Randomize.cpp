@@ -198,6 +198,65 @@ static bool anyOpRandDependent(const AstNode* nodep) {
            || (nodep->op4p() && nodep->op4p()->user1());
 }
 
+static bool isHandleValue(const AstNodeExpr* nodep) {
+    const AstNodeDType* dtypep = nodep->dtypep()->skipRefp();
+    while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+    return VN_IS(dtypep, ClassRefDType);
+}
+
+// A rand handle no constraint solves is randomized through its object, which is supported
+// for a single handle whose class does not hold that handle
+static bool isObjectRandomizable(const AstVar* varp) {
+    if (!varp->rand().isRandomizable()) return true;
+    const AstNodeDType* const dtypep = varp->dtypep()->skipRefp();
+    if (const AstClassRefDType* const classRefp = VN_CAST(dtypep, ClassRefDType)) {
+        return !classRefp->classp()->existsMember(
+            [varp](const AstClass*, const AstVar* memberp) { return memberp == varp; });
+    }
+    return !dtypep->isNonPackedArray();
+}
+
+// Whether an expression depends on the solver: the value it reads or, as a container of a
+// handle, the location it refers to. Randomizing an object does not change its handle (IEEE
+// 1800-2023 18.4), so a handle depends on the solver only through what selects it.
+static bool dependsOnSolver(const AstNodeExpr* nodep, bool container = false) {
+    // A with-clause item is chosen while the solver expands the reduction
+    if (VN_IS(nodep, LambdaArgRef)) return true;
+    container |= isHandleValue(nodep);
+    const bool solverVar = !container && nodep->user1();
+    if (const AstNodeVarRef* const refp = VN_CAST(nodep, NodeVarRef)) {
+        return solverVar || (container && !isObjectRandomizable(refp->varp()));
+    }
+    if (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) {
+        return solverVar || !isObjectRandomizable(refp->varp())
+               || dependsOnSolver(refp->fromp(), true);
+    }
+    if (const AstStructSel* const selp = VN_CAST(nodep, StructSel)) {
+        return solverVar || dependsOnSolver(selp->fromp(), true);
+    }
+    if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+        return solverVar || dependsOnSolver(selp->bitp()) || dependsOnSolver(selp->fromp(), true);
+    }
+    // A call reads the objects passed to it, its receiver included
+    const bool call = VN_IS(nodep, NodeFTaskRef);
+    for (const AstNode* opp : {nodep->op1p(), nodep->op2p(), nodep->op3p(), nodep->op4p()}) {
+        for (; opp; opp = opp->nextp()) {
+            const AstArg* const argp = VN_CAST(opp, Arg);
+            const AstNodeExpr* const exprp = argp ? argp->exprp() : VN_CAST(opp, NodeExpr);
+            if (exprp && ((call && exprp->user1()) || dependsOnSolver(exprp))) return true;
+        }
+    }
+    return false;
+}
+
+static bool isRandDependent(const AstNodeExpr* nodep, bool solveHandleCmps) {
+    if (!anyOpRandDependent(nodep)) return false;
+    if (solveHandleCmps) return true;
+    const AstNodeBiCom* const cmpp = VN_CAST(nodep, NodeBiCom);
+    if (!cmpp || !(isHandleValue(cmpp->lhsp()) || isHandleValue(cmpp->rhsp()))) return true;
+    return dependsOnSolver(cmpp->lhsp()) || dependsOnSolver(cmpp->rhsp());
+}
+
 // For a static member of a class that is neither a base nor a derived class of classp,
 // return that class, else nullptr
 static const AstClass* foreignStaticClassp(const AstClass* classp, const AstVar* varp) {
@@ -228,6 +287,62 @@ static bool reachesThroughRandHandle(const AstClass* classp, const AstClass* dec
 }
 
 //######################################################################
+// Rand class handles that a rand_mode() call may turn off
+
+class RandomizeModeHandleVisitor final : public VNVisitorConst {
+    // STATE
+    AstClass* m_classp = nullptr;  // Current class
+    std::unordered_set<const AstVar*> m_varps;  // Rand variables a rand_mode() call names
+    std::vector<const AstClass*> m_classps;  // Classes of objects a rand_mode() call names
+
+    bool isModeHandle(const AstClass* declClassp, const AstVar* varp) const {
+        if (m_varps.count(varp)) return true;
+        for (size_t i = 0; i < m_classps.size(); ++i) {
+            if (AstClass::isClassRelated(m_classps[i], declClassp)) return true;
+        }
+        return false;
+    }
+    bool reaches(const AstClass* classp, ActiveSet& visited) const {
+        return classp->existsMember([&](const AstClass* declClassp, const AstVar* varp) {
+            if (!varp->rand().isRandomizable()) return false;
+            const AstClass* const memberClassp = handleClassp(varp);
+            if (!memberClassp) return false;
+            return isModeHandle(declClassp, varp)
+                   || (visited.insert(memberClassp).second && reaches(memberClassp, visited));
+        });
+    }
+
+    // VISITORS
+    void visit(AstClass* nodep) override {
+        VL_RESTORER(m_classp);
+        m_classp = nodep;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNodeFTaskRef* nodep) override {
+        iterateChildrenConst(nodep);
+        if (nodep->name() != "rand_mode") return;
+        const AstMethodCall* const callp = VN_CAST(nodep, MethodCall);
+        AstNodeExpr* const fromp = callp ? callp->fromp() : nullptr;
+        if (fromp ? !VN_IS(fromp, VarRef) && !VN_IS(fromp, MemberRef) : !m_classp) return;
+        const RandModeTarget target = RandModeTarget::get(fromp, m_classp);
+        if (target.receiverp && target.receiverp->isRand()) {
+            m_varps.emplace(target.receiverp);
+        } else if (target.classp) {
+            m_classps.push_back(target.classp);
+        }
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    explicit RandomizeModeHandleVisitor(AstNetlist* nodep) { iterateConst(nodep); }
+    // True if the class reaches, through rand class handles, a handle rand_mode() may turn off
+    bool reaches(const AstClass* classp) const {
+        ActiveSet visited;
+        return reaches(classp, visited);
+    }
+};
+
+//######################################################################
 // Visitor that marks classes needing a randomize() method
 
 class RandomizeMarkVisitor final : public VNVisitor {
@@ -255,6 +370,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
     AstNodeFTaskRef* m_stdRandCallp = nullptr;  // Current std::randomize() call
     bool m_inStdWith = false;  // True when inside a 'with {}' clause
+    bool m_inTernaryCond = false;  // Under a ?: condition
+    const RandomizeModeHandleVisitor& m_modeHandles;  // Rand handles rand_mode() may turn off
+    bool m_modeHandleConstraint = false;  // Current constraint reaches such a handle
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
@@ -580,7 +698,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     }
     void visit(AstConstraint* nodep) override {
         VL_RESTORER(m_constraintClassp);
+        VL_RESTORER(m_modeHandleConstraint);
         m_constraintClassp = m_classp;
+        m_modeHandleConstraint = m_modeHandles.reaches(m_classp);
         iterateChildrenConst(nodep);
     }
     void visit(AstNodeStmt* nodep) override {
@@ -892,10 +1012,24 @@ class RandomizeMarkVisitor final : public VNVisitor {
         m_inStdWith = false;
     }
 
+    void markRandDependent(AstNodeExpr* nodep) {
+        if (!m_constraintExprGenp && !m_inStdWith) return;
+        nodep->user1(isRandDependent(nodep, m_inTernaryCond || m_modeHandleConstraint));
+    }
+    void visit(AstCond* nodep) override {
+        {
+            // A ?: computed before solving misplaces its arms' bounds guards
+            VL_RESTORER(m_inTernaryCond);
+            m_inTernaryCond = true;
+            iterateAndNextConstNull(nodep->condp());
+        }
+        iterateAndNextConstNull(nodep->thenp());
+        iterateAndNextConstNull(nodep->elsep());
+        markRandDependent(nodep);
+    }
     void visit(AstNodeExpr* nodep) override {
         iterateChildrenConst(nodep);
-        if (!m_constraintExprGenp && !m_inStdWith) return;
-        nodep->user1(anyOpRandDependent(nodep));
+        markRandDependent(nodep);
     }
     void visit(AstArg* nodep) override {
         iterateChildrenConst(nodep);
@@ -912,7 +1046,8 @@ class RandomizeMarkVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeMarkVisitor(AstNode* nodep) {
+    RandomizeMarkVisitor(AstNode* nodep, const RandomizeModeHandleVisitor& modeHandles)
+        : m_modeHandles{modeHandles} {
         // Derived classes are needed while marking constraints, so record them first
         nodep->foreach([&](AstClass* classp) {
             if (const AstClassExtends* const extendsp = classp->extendsp()) {
@@ -954,6 +1089,8 @@ class CaptureVisitor final : public VNVisitor {
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
     const bool m_randomizesThis;  // True for randomize() in class method
+    const bool m_modeHandleTarget;  // Target reaches a rand handle rand_mode() may turn off
+    bool m_inTernaryCond = false;  // Under a ?: condition
 
     // METHODS
 
@@ -1163,19 +1300,30 @@ class CaptureVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         m_ignore.emplace(taskRefp);
     }
+    void visit(AstCond* nodep) override {
+        {
+            VL_RESTORER(m_inTernaryCond);
+            m_inTernaryCond = true;
+            iterateAndNextNull(nodep->condp());
+        }
+        iterateAndNextNull(nodep->thenp());
+        iterateAndNextNull(nodep->elsep());
+        nodep->user1(anyOpRandDependent(nodep));
+    }
     void visit(AstNodeExpr* nodep) override {
         iterateChildren(nodep);
         // Recompute random-dependence, as capturing may have changed the children's marking
-        nodep->user1(anyOpRandDependent(nodep));
+        nodep->user1(isRandDependent(nodep, m_inTernaryCond || m_modeHandleTarget));
     }
     void visit(AstNode* nodep) override { iterateChildren(nodep); }
 
 public:
     explicit CaptureVisitor(AstNode* const nodep, AstNodeModule* callerp, AstClass* const targetp,
-                            bool randomizesThis = false)
+                            bool randomizesThis = false, bool modeHandleTarget = false)
         : m_callerp{callerp}
         , m_targetp{targetp}
-        , m_randomizesThis{randomizesThis} {
+        , m_randomizesThis{randomizesThis}
+        , m_modeHandleTarget{modeHandleTarget} {
         iterateAndNextNull(nodep);
     }
 
@@ -1222,6 +1370,7 @@ class RandomizeVisitor final : public VNVisitor {
     const VNUser4InUse m_inuser4;
 
     // STATE
+    const RandomizeModeHandleVisitor& m_modeHandles;  // Rand handles rand_mode() may turn off
     V3UniqueNames m_inlineUniqueNames;  // For generating unique function names
     V3UniqueNames m_randArrayUniqueNames{"__Vrandarr"};  // Random array loop indices
     V3UniqueNames m_modeUniqueNames{"__Vmode"};  // For generating unique rand/constraint
@@ -2807,7 +2956,8 @@ class RandomizeVisitor final : public VNVisitor {
 
         // Detach the expression and prepare variable copies
         // (randomize() in class method is a FuncRef, not a MethodCall)
-        const CaptureVisitor captured{withp->exprp(), m_modp, classp, !VN_IS(nodep, MethodCall)};
+        const CaptureVisitor captured{withp->exprp(), m_modp, classp, !VN_IS(nodep, MethodCall),
+                                      m_modeHandles.reaches(classp)};
         // Add function arguments
         captured.addFunctionArguments(randomizeFuncp);
 
@@ -2863,8 +3013,9 @@ class RandomizeVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeVisitor(AstNetlist* nodep)
-        : m_inlineUniqueNames{"__Vrandwith"}
+    RandomizeVisitor(AstNetlist* nodep, const RandomizeModeHandleVisitor& modeHandles)
+        : m_modeHandles{modeHandles}
+        , m_inlineUniqueNames{"__Vrandwith"}
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
                                                            deleter())} {
         createRandomizeClassVars(nodep);
@@ -2900,8 +3051,9 @@ public:
 void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":");
     {
-        const RandomizeMarkVisitor markVisitor{nodep};
-        const RandomizeVisitor randomizeVisitor{nodep};
+        const RandomizeModeHandleVisitor modeHandles{nodep};
+        const RandomizeMarkVisitor markVisitor{nodep, modeHandles};
+        const RandomizeVisitor randomizeVisitor{nodep, modeHandles};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }
