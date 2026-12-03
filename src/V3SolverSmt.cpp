@@ -1986,20 +1986,21 @@ class ConstraintExprVisitor final : public VNVisitor {
             newp->exprsp()->nextp()->name("%x");
         }
     }
-    void visit(AstArraySel* nodep) override {
-        if (editFormat(nodep)) return;
-        FileLine* const fl = nodep->fileline();
-        VNRelinker handle;
-        // Check if index actually references a rand variable (not just user1,
-        // which can be over-marked in sum/with expansion contexts). A
-        // std::randomize() with-clause argument carries no rand qualifier of
-        // its own but is still part of the solve.
+    // Checks the variables, as sum/with expansion can over-mark the index
+    static bool isRandIndex(const AstNodeExpr* bitp) {
         bool indexIsRand = false;
-        nodep->bitp()->foreach([&](const AstNodeVarRef* vrefp) {
+        bitp->foreach([&](const AstNodeVarRef* vrefp) {
             if (vrefp->varp()->rand().isRandomizable() || vrefp->varp()->isStdRandomizeArg()) {
                 indexIsRand = true;
             }
         });
+        return indexIsRand;
+    }
+    void visit(AstArraySel* nodep) override {
+        if (editFormat(nodep)) return;
+        FileLine* const fl = nodep->fileline();
+        VNRelinker handle;
+        const bool indexIsRand = isRandIndex(nodep->bitp());
         if (m_nestedAccessp) {
             AstNodeExpr* const bitp = nodep->bitp()->cloneTreePure(false);
             AstNodeExpr* const bitFormatp
@@ -2046,8 +2047,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
         }
     }
-    // True iff exprp is an element of a class's own instance mode array.
-    static bool isRandModeGate(const AstNodeExpr* exprp) {
+    bool isRandModeGate(const AstNodeExpr* exprp, bool allowStatic) const {
         const AstDynArraySel* const atp = VN_CAST(exprp, DynArraySel);
         if (!atp) return false;
         const AstVar* varp = nullptr;
@@ -2057,8 +2057,10 @@ class ConstraintExprVisitor final : public VNVisitor {
             varp = memberRefp->varp();
         }
         if (!varp) return false;
-        const AstClass* const classp = VN_CAST(varp->user2p(), Class);
-        return classp && classp->user2p() == varp;
+        AstClass* const classp = VN_CAST(varp->user2p(), Class);
+        if (!classp) return false;
+        return classp->user2p() == varp
+               || (allowStatic && findStaticRandModeVarMember(classp) == varp);
     }
     // Lift a rand_mode Cond above the (select ...) chain of a frozen array element.
     bool hoistRandModeOverSelectAndMember(AstSFormatF* newp, AstNodeExpr* origp) {
@@ -2068,14 +2070,21 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Walk nested "(select %s %s)" frames down to a mode-gating AstCond
         std::vector<AstSFormatF*> frames;
         AstCond* modeCondp = nullptr;
+        // Flattened members do not inherit the aggregate's mode; solved indices are not known
+        bool staticGate = true;
+        for (const AstNodeSel* selp = VN_CAST(origp, NodeSel); selp;
+             selp = VN_CAST(selp->fromp(), NodeSel)) {
+            staticGate = staticGate && !isRandIndex(selp->bitp());
+        }
         for (AstSFormatF* curp = newp;
              curp
              && (curp->name() == "(select %s %s)" || curp->name() == "%s.%s"
                  || curp->name().rfind("%s.", 0) == 0);) {
             AstNodeExpr* const firstp = curp->exprsp();
             frames.push_back(curp);
+            staticGate = staticGate && curp->name() == "(select %s %s)";
             if (AstCond* const condp = VN_CAST(firstp, Cond)) {
-                if (isRandModeGate(condp->condp())) modeCondp = condp;
+                if (isRandModeGate(condp->condp(), staticGate)) modeCondp = condp;
                 break;
             }
             curp = VN_CAST(firstp, SFormatF);

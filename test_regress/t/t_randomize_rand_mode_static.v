@@ -122,6 +122,26 @@ class ModeStaticHolder;
   static rand bit [3:0] k;
 endclass
 
+class StaticArr;
+  static rand bit [6:0] f[3:1];
+  static rand bit [4:0] g[2][3];
+  static rand bit [6:0] q[$];
+  static rand bit [6:0] d[];
+  static rand bit [6:0] m[int];
+  rand bit [6:0] x;
+  rand bit [6:0] y;
+  rand bit [6:0] r;
+  rand bit [6:0] z;
+  constraint c {
+    f[1] != 7'd1;
+    g[0][0] != g[0][1];
+    x == f[3] + 1;
+    y == q[1] + 7'(g[1][2]);
+    r < f[2];
+    z == d[2] - m[-5];
+  }
+endclass
+
 module t;
   Simple s1, s2;
   Derived d1, d2;
@@ -396,6 +416,53 @@ module t;
         `checkd(rok, 1);
         `checkd(ModeCfg::g != 0, 1);
         `checkd(ModeStaticHolder::k, 5);
+      end
+    end
+
+    begin
+      automatic StaticArr sa = new;
+      automatic bit [6:0] prev_r = 0;
+      automatic bit r_changed = 0;
+      StaticArr::f[1] = 7'd2;
+      StaticArr::f[2] = 7'd100;
+      StaticArr::f[3] = 7'd40;
+      StaticArr::g[0][0] = 5'd3;
+      StaticArr::g[0][1] = 5'd4;
+      StaticArr::g[1][2] = 5'd17;
+      StaticArr::q = '{7'd1, 7'd9, 7'd2};
+      StaticArr::d = '{7'd0, 7'd0, 7'd70};
+      StaticArr::m[-5] = 7'd8;
+      StaticArr::f.rand_mode(0);
+      StaticArr::g.rand_mode(0);
+      StaticArr::q.rand_mode(0);
+      StaticArr::d.rand_mode(0);
+      StaticArr::m.rand_mode(0);
+      repeat (20) begin
+        rok = sa.randomize();
+        `checkd(rok, 1);
+        `checkd(StaticArr::f[1], 2);
+        `checkd(StaticArr::f[3], 40);
+        `checkd(StaticArr::g[1][2], 17);
+        `checkd(StaticArr::q[1], 9);
+        `checkd(sa.x, 41);
+        `checkd(sa.y, 26);
+        `checkd(sa.z, 62);
+        `checkd(sa.r < 100, 1);
+        if (sa.r != prev_r) r_changed = 1;
+        prev_r = sa.r;
+      end
+      `checkd(r_changed, 1);
+      StaticArr::g[0][1] = 5'd3;
+      rok = sa.randomize();
+      `checkd(rok, 0);
+      StaticArr::g[0][1] = 5'd4;
+      StaticArr::f.rand_mode(1);
+      repeat (20) begin
+        rok = sa.randomize();
+        `checkd(rok, 1);
+        `checkd(StaticArr::f[1] != 1, 1);
+        `checkd(sa.x, 7'(StaticArr::f[3] + 1));
+        `checkd(sa.r < StaticArr::f[2], 1);
       end
     end
 
