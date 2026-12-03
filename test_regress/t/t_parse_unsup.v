@@ -33,6 +33,12 @@ module t (
   endproperty
 
   wire a, b, c, d;
+  rnmos (a, b, c);
+  rpmos (a, b, c);
+  tran (a, b);
+  rtranif0 (a, b, c);
+  rtranif1 (a, b, c);
+  tranif1 (a, b, c);
   rtran (a, b);
   rcmos (a, b, c, d);
   tranif0 (a, b, c);
