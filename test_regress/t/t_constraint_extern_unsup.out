@@ -1,0 +1,21 @@
+%Error-UNSUPPORTED: t/t_constraint_extern_unsup.v:12:26: Unsupported: extern constraint definition with scope not beginning with a class
+   12 |   constraint Pkg::Outer::c { x == 1; }
+      |                          ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_extern_unsup.v:22:33: Unsupported: extern constraint definition with scope not beginning with a class
+   22 | constraint $unit::Outer::Inner::c { y == 2; }
+      |                                 ^
+%Error: t/t_constraint_extern_unsup.v:12:26: extern not found that declares 'c'
+   12 |   constraint Pkg::Outer::c { x == 1; }
+      |                          ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_constraint_extern_unsup.v:12:30: Can't find definition of variable: 'x'
+   12 |   constraint Pkg::Outer::c { x == 1; }
+      |                              ^
+%Error: t/t_constraint_extern_unsup.v:22:33: extern not found that declares 'c'
+   22 | constraint $unit::Outer::Inner::c { y == 2; }
+      |                                 ^
+%Error: t/t_constraint_extern_unsup.v:22:37: Can't find definition of variable: 'y'
+   22 | constraint $unit::Outer::Inner::c { y == 2; }
+      |                                     ^
+%Error: Exiting due to
