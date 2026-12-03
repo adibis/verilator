@@ -1841,7 +1841,7 @@ class LinkDotFindVisitor final : public VNVisitor {
                     m_curSymp = m_statep->getNodeSym(lhsclassp);
                     upSymp = m_curSymp;
                     AstClassOrPackageRef* const rhsp = VN_AS(dotp->rhsp(), ClassOrPackageRef);
-                    m_statep->resolveClassOrPackage(m_curSymp, rhsp, true, false,
+                    m_statep->resolveClassOrPackage(m_curSymp, rhsp, false, false,
                                                     "External definition :: reference");
                     AstClass* const rhsclassp = VN_CAST(rhsp->classOrPackageSkipp(), Class);
                     if (!rhsclassp) {

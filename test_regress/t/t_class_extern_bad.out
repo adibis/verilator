@@ -5,6 +5,18 @@
     8 |   extern task nodef();
       |               ^~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_class_extern_bad.v:29:21: Package/class for 'External definition :: reference' not found: 'Other'
+   29 | function int Outer::Other::f();   
+      |                     ^~~~~
+%Error: t/t_class_extern_bad.v:29:14: Extern declaration's scope is not a defined class
+   29 | function int Outer::Other::f();   
+      |              ^~~~~
+%Error: t/t_class_extern_bad.v:33:21: Package/class for 'External definition :: reference' not found: 'notClass'
+   33 | function int Outer::notClass::g();   
+      |                     ^~~~~~~~
+%Error: t/t_class_extern_bad.v:33:14: Extern declaration's scope is not a defined class
+   33 | function int Outer::notClass::g();   
+      |              ^~~~~
 %Error-PROTOTYPEMIS: t/t_class_extern_bad.v:8:15: Definition not found for extern prototype 'nodef'
     8 |   extern task nodef();
       |               ^~~~~
@@ -15,4 +27,10 @@
 %Error: t/t_class_extern_bad.v:12:6: extern not found that declares 'noproto'
    12 | task Base1::noproto();   
       |      ^~~~~
+%Error: t/t_class_extern_bad.v:29:21: Package/class for ':: reference' not found: 'Other'
+   29 | function int Outer::Other::f();   
+      |                     ^~~~~
+%Error: t/t_class_extern_bad.v:33:21: Package/class for ':: reference' not found: 'notClass'
+   33 | function int Outer::notClass::g();   
+      |                     ^~~~~~~~
 %Error: Exiting due to
