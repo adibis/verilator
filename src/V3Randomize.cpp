@@ -198,6 +198,51 @@ static bool anyOpRandDependent(const AstNode* nodep) {
            || (nodep->op4p() && nodep->op4p()->user1());
 }
 
+static bool isHandleValue(const AstNodeExpr* nodep) {
+    const AstNodeDType* dtypep = nodep->dtypep()->skipRefp();
+    while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+    return VN_IS(dtypep, ClassRefDType);
+}
+
+static bool isPreSolveValue(const AstNodeExpr* nodep);
+static bool isPreSolveLocation(const AstNodeExpr* nodep) {
+    const AstNodeDType* const dtypep = nodep->dtypep()->skipRefp();
+    // A solved size changes the array
+    if (nodep->user1() && (VN_IS(dtypep, DynArrayDType) || VN_IS(dtypep, QueueDType))) {
+        return false;
+    }
+    if (VN_IS(nodep, NodeVarRef)) return true;
+    if (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) {
+        return isPreSolveValue(refp->fromp());
+    }
+    if (const AstStructSel* const selp = VN_CAST(nodep, StructSel)) {
+        return isPreSolveLocation(selp->fromp());
+    }
+    if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+        return isPreSolveValue(selp->bitp()) && isPreSolveLocation(selp->fromp());
+    }
+    if (const AstNodeUniop* const opp = VN_CAST(nodep, NodeUniop)) {
+        return isPreSolveValue(opp->lhsp());
+    }
+    if (const AstNodeBiop* const opp = VN_CAST(nodep, NodeBiop)) {
+        return isPreSolveValue(opp->lhsp()) && isPreSolveValue(opp->rhsp());
+    }
+    return false;
+}
+// Randomizing an object does not change its handle (IEEE 1800-2023 18.4)
+static bool isPreSolveValue(const AstNodeExpr* nodep) {
+    if (VN_IS(nodep, Const)) return true;
+    return (isHandleValue(nodep) || !nodep->user1()) && isPreSolveLocation(nodep);
+}
+
+static bool isRandDependent(const AstNodeExpr* nodep, bool inTernaryCond) {
+    if (!anyOpRandDependent(nodep)) return false;
+    if (inTernaryCond) return true;
+    const AstNodeBiCom* const cmpp = VN_CAST(nodep, NodeBiCom);
+    if (!cmpp || !(isHandleValue(cmpp->lhsp()) || isHandleValue(cmpp->rhsp()))) return true;
+    return !isPreSolveValue(cmpp->lhsp()) || !isPreSolveValue(cmpp->rhsp());
+}
+
 // For a static member of a class that is neither a base nor a derived class of classp,
 // return that class, else nullptr
 static const AstClass* foreignStaticClassp(const AstClass* classp, const AstVar* varp) {
@@ -255,6 +300,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
     AstNodeFTaskRef* m_stdRandCallp = nullptr;  // Current std::randomize() call
     bool m_inStdWith = false;  // True when inside a 'with {}' clause
+    bool m_inTernaryCond = false;  // Under a ?: condition
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
@@ -888,10 +934,22 @@ class RandomizeMarkVisitor final : public VNVisitor {
         m_inStdWith = false;
     }
 
+    void visit(AstCond* nodep) override {
+        {
+            // A ?: computed before solving misplaces its arms' bounds guards
+            VL_RESTORER(m_inTernaryCond);
+            m_inTernaryCond = true;
+            iterateConst(nodep->condp());
+        }
+        iterateConst(nodep->thenp());
+        iterateConst(nodep->elsep());
+        if (!m_constraintExprGenp && !m_inStdWith) return;
+        nodep->user1(anyOpRandDependent(nodep));
+    }
     void visit(AstNodeExpr* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
-        nodep->user1(anyOpRandDependent(nodep));
+        nodep->user1(isRandDependent(nodep, m_inTernaryCond));
     }
     void visit(AstArg* nodep) override {
         iterateChildrenConst(nodep);
@@ -950,6 +1008,7 @@ class CaptureVisitor final : public VNVisitor {
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
     const bool m_randomizesThis;  // True for randomize() in class method
+    bool m_inTernaryCond = false;  // Under a ?: condition
 
     // METHODS
 
@@ -1159,10 +1218,20 @@ class CaptureVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         m_ignore.emplace(taskRefp);
     }
+    void visit(AstCond* nodep) override {
+        {
+            VL_RESTORER(m_inTernaryCond);
+            m_inTernaryCond = true;
+            iterate(nodep->condp());
+        }
+        iterate(nodep->thenp());
+        iterate(nodep->elsep());
+        nodep->user1(anyOpRandDependent(nodep));
+    }
     void visit(AstNodeExpr* nodep) override {
         iterateChildren(nodep);
         // Recompute random-dependence, as capturing may have changed the children's marking
-        nodep->user1(anyOpRandDependent(nodep));
+        nodep->user1(isRandDependent(nodep, m_inTernaryCond));
     }
     void visit(AstNode* nodep) override { iterateChildren(nodep); }
 
