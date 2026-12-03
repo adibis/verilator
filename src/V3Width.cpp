@@ -394,6 +394,7 @@ class WidthVisitor final : public VNVisitor {
     AstProperty* m_propertyp = nullptr;  // Current property
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
+    bool m_realItemsToInt = false;  // Real inside items convert to the compared integral type
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
@@ -4176,6 +4177,8 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->rhssp(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstConstraintExpr* nodep) override {
+        VL_RESTORER(m_realItemsToInt);
+        m_realItemsToInt = true;
         userIterateAndNext(nodep->exprp(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstConstraintForeach* nodep) override {
@@ -4185,6 +4188,8 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->bodyp(), nullptr);
     }
     void visit(AstConstraintIf* nodep) override {
+        VL_RESTORER(m_realItemsToInt);
+        m_realItemsToInt = true;
         userIterateAndNext(nodep->thensp(), nullptr);
         userIterateAndNext(nodep->elsesp(), nullptr);
         iterateCheckBool(nodep, "If", nodep->condp(), BOTH);
@@ -4724,14 +4729,16 @@ class WidthVisitor final : public VNVisitor {
             expDTypep = nodep->findBitOrLogicDType(width, mwidth, numeric, isFourstate);
         }
 
+        VL_RESTORER(m_realItemsToInt);
+        m_realItemsToInt |= nodep->exprp()->isDouble() && !expDTypep->isDouble();
         iterateCheck(nodep, "Inside expression", nodep->exprp(), CONTEXT_DET, FINAL, expDTypep,
                      EXTEND_EXP);
         for (AstNode* const itemp : nodep->itemspList()) {
             if (VN_IS(itemp, InsideRange)) {
                 userIterate(itemp, WidthVP{expDTypep, FINAL}.p());
             } else if (!itemp->dtypep()->skipRefp()->isNonPackedArray()) {
-                iterateCheck(nodep, "Inside Item", itemp, CONTEXT_DET, FINAL, expDTypep,
-                             EXTEND_EXP);
+                iterateCheck(nodep, "Inside Item", itemp, CONTEXT_DET, FINAL,
+                             insideItemDTypep(itemp, expDTypep), EXTEND_EXP);
             }
         }
 
@@ -4779,6 +4786,13 @@ class WidthVisitor final : public VNVisitor {
         nodep->replaceWith(newp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
+    // A real item or bound keeps a real compare (IEEE 1800-2023 11.4.13)
+    AstNodeDType* insideItemDTypep(const AstNode* itemp, AstNodeDType* expDTypep) const {
+        if (itemp->isDouble() && expDTypep->isIntegralOrPacked() && !m_realItemsToInt) {
+            return itemp->findDoubleDType();
+        }
+        return expDTypep;
+    }
     AstNodeExpr* insideItem(AstNode* nodep, AstNodeExpr* exprp, AstNodeExpr* itemp) {
         const AstNodeDType* const itemDtp = itemp->dtypep()->skipRefp();
         if (AstInsideRange* const irangep = VN_CAST(itemp, InsideRange)) {
@@ -4821,6 +4835,9 @@ class WidthVisitor final : public VNVisitor {
             }
             if (m_vup->final()) {
                 AstNodeDType* const expDTypep = m_vup->dtypeOverridep(nodep->dtypep());
+                // An unsigned bound keeps an unsigned compare (IEEE 1800-2023 11.8.1)
+                nodep->boundsUnsigned(nodep->lhsUnsigned() || !nodep->lhsp()->isSigned(),
+                                      nodep->rhsUnsigned() || !nodep->rhsp()->isSigned());
                 // Warning waivers match visit_cmp_eq_gt on the lowered Gte/Lte
                 const int expWidth = expDTypep->width();
                 const bool waiveLhs = expWidth == 32
@@ -4829,10 +4846,10 @@ class WidthVisitor final : public VNVisitor {
                 const bool waiveRhs = expWidth == 32
                                       && !(expDTypep->isSigned() && nodep->rhsp()->isSigned())
                                       && expWidth >= nodep->rhsp()->widthMin();
-                iterateCheck(nodep, "Range LHS", nodep->lhsp(), CONTEXT_DET, FINAL, expDTypep,
-                             EXTEND_EXP, !waiveLhs);
-                iterateCheck(nodep, "Range RHS", nodep->rhsp(), CONTEXT_DET, FINAL, expDTypep,
-                             EXTEND_EXP, !waiveRhs);
+                iterateCheck(nodep, "Range LHS", nodep->lhsp(), CONTEXT_DET, FINAL,
+                             insideItemDTypep(nodep->lhsp(), expDTypep), EXTEND_EXP, !waiveLhs);
+                iterateCheck(nodep, "Range RHS", nodep->rhsp(), CONTEXT_DET, FINAL,
+                             insideItemDTypep(nodep->rhsp(), expDTypep), EXTEND_EXP, !waiveRhs);
             }
         }
         nodep->dtypeFrom(nodep->lhsp());

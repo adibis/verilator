@@ -391,6 +391,10 @@ module t (/*AUTOARG*/
       1: $display("1");
       default: $display("default");
     endcase
+    case (cyc) inside
+      [8'd1:8'd5]: $display("inside");
+      default: $display("default");
+    endcase
     if (in) $display("1"); else $display("0");
     priority if (in) $display("1"); else $display("0");
     unique if (in) $display("1"); else $display("0");

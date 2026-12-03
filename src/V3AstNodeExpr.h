@@ -1935,6 +1935,8 @@ public:
 class AstInsideRange final : public AstNodeExpr {
     // @astgen op1 := lhsp : AstNodeExpr
     // @astgen op2 := rhsp : AstNodeExpr
+    bool m_lhsUnsigned = false;  // Low bound was unsigned before conversion to the compared type
+    bool m_rhsUnsigned = false;  // High bound was unsigned before conversion to the compared type
 public:
     AstInsideRange(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp)
         : ASTGEN_SUPER_InsideRange(fl) {
@@ -1942,6 +1944,18 @@ public:
         this->rhsp(rhsp);
     }
     ASTGEN_MEMBERS_AstInsideRange;
+    void dump(std::ostream& str) const override;
+    void dumpJson(std::ostream& str) const override;
+    bool sameNode(const AstNode* samep) const override {
+        const AstInsideRange* const asamep = VN_DBG_AS(samep, InsideRange);
+        return m_lhsUnsigned == asamep->m_lhsUnsigned && m_rhsUnsigned == asamep->m_rhsUnsigned;
+    }
+    bool lhsUnsigned() const { return m_lhsUnsigned; }
+    bool rhsUnsigned() const { return m_rhsUnsigned; }
+    void boundsUnsigned(bool lhsUnsigned, bool rhsUnsigned) {
+        m_lhsUnsigned = lhsUnsigned;
+        m_rhsUnsigned = rhsUnsigned;
+    }
     string emitVerilog() override { return "[%l:%r]"; }
     string emitC() override { V3ERROR_NA_RETURN(""); }
     bool cleanOut() const override { return false; }  // NA
@@ -3563,6 +3577,8 @@ public:
         dtypeSetBitOrLogic(isFourstateOrNoDtype(lhsp, rhsp));
     }
     ASTGEN_MEMBERS_AstGte;
+    static AstNodeBiop* newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                 bool isSigned);
     void numberOperate(V3Number& out, const V3Number& lhs, const V3Number& rhs) override {
         out.opGte(lhs, rhs);
     }
@@ -3799,6 +3815,8 @@ public:
         dtypeSetBitOrLogic(isFourstateOrNoDtype(lhsp, rhsp));
     }
     ASTGEN_MEMBERS_AstLte;
+    static AstNodeBiop* newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                 bool isSigned);
     void numberOperate(V3Number& out, const V3Number& lhs, const V3Number& rhs) override {
         out.opLte(lhs, rhs);
     }

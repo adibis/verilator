@@ -1505,15 +1505,23 @@ private:
         }
         return expr.isCaseEq(item);
     }
+    static V3Number toDouble(AstNode* nodep, const V3Number& num, const AstNodeExpr* exprp) {
+        if (num.isDouble()) return num;
+        V3Number result{nodep, V3Number::Double{}, 0.0};
+        result.opIToRD(num, exprp->isSigned());
+        return result;
+    }
     static bool insideRangeBoundMatches(AstNode* nodep, const V3Number& expr,
                                         const AstNodeExpr* exprp, const V3Number& bound,
                                         const AstNodeExpr* boundp, bool lowerBound) {
         V3Number match{nodep, 1};
         if (expr.isDouble() || bound.isDouble()) {
+            const V3Number exprD = toDouble(nodep, expr, exprp);
+            const V3Number boundD = toDouble(nodep, bound, boundp);
             if (lowerBound) {
-                match.opGteD(expr, bound);
+                match.opGteD(exprD, boundD);
             } else {
-                match.opLteD(expr, bound);
+                match.opLteD(exprD, boundD);
             }
         } else if (exprp->isSigned() && boundp->isSigned()) {
             if (lowerBound) {

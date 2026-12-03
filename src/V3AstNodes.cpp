@@ -574,6 +574,12 @@ bool AstNode::isDisableQueuePushSelfStmt() {
 
 //======================================================================
 // Ast* methods (except AstNode:: tree methods which generally go in V3Ast.cpp)
+static AstNodeExpr* newDouble(AstNodeExpr* nodep) {
+    if (nodep->isDouble()) return nodep;
+    if (nodep->isSigned()) return new AstISToRD{nodep->fileline(), nodep};
+    return new AstIToRD{nodep->fileline(), nodep};
+}
+
 // dist-ast-style-sort
 
 void AstAbortOn::dump(std::ostream& str) const {
@@ -1925,8 +1931,8 @@ AstNodeBiop* AstEq::newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp)
 AstNodeBiop* AstEqWild::newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp) {
     if (lhsp->isString() && rhsp->isString()) {
         return new AstEqN{fl, lhsp, rhsp};
-    } else if (lhsp->isDouble() && rhsp->isDouble()) {
-        return new AstEqD{fl, lhsp, rhsp};
+    } else if (lhsp->isDouble() || rhsp->isDouble()) {
+        return new AstEqD{fl, newDouble(lhsp), newDouble(rhsp)};
     } else {
         return new AstEqWild{fl, lhsp, rhsp};
     }
@@ -2011,6 +2017,17 @@ void AstGenBlock::dumpJson(std::ostream& str) const {
     dumpJsonBoolFuncIf(str, implied);
     dumpJsonBoolFuncIf(str, unnamed);
     dumpJsonGen(str);
+}
+AstNodeBiop* AstGte::newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp, bool isSigned) {
+    if (lhsp->isString() && rhsp->isString()) {
+        return new AstGteN{fl, lhsp, rhsp};
+    } else if (lhsp->isDouble() || rhsp->isDouble()) {
+        return new AstGteD{fl, newDouble(lhsp), newDouble(rhsp)};
+    } else if (isSigned) {
+        return new AstGteS{fl, lhsp, rhsp};
+    } else {
+        return new AstGte{fl, lhsp, rhsp};
+    }
 }
 void AstIf::dump(std::ostream& str) const {
     Super::dump(str);
@@ -2108,6 +2125,16 @@ void AstImplication::dumpJson(std::ostream& str) const {
     dumpJsonBoolFuncIf(str, isOverlapped);
     dumpJsonBoolFuncIf(str, isFollowedBy);
 }
+void AstInsideRange::dump(std::ostream& str) const {
+    Super::dump(str);
+    if (lhsUnsigned()) str << " [LHSUNSIGNED]";
+    if (rhsUnsigned()) str << " [RHSUNSIGNED]";
+}
+void AstInsideRange::dumpJson(std::ostream& str) const {
+    Super::dumpJson(str);
+    dumpJsonBoolFuncIf(str, lhsUnsigned);
+    dumpJsonBoolFuncIf(str, rhsUnsigned);
+}
 AstNodeExpr* AstInsideRange::newAndFromInside(AstNodeExpr* exprp, AstNodeExpr* lhsp,
                                               AstNodeExpr* rhsp) {
     const bool lhsUnbounded = VN_IS(lhsp, Unbounded);
@@ -2121,31 +2148,33 @@ AstNodeExpr* AstInsideRange::newAndFromInside(AstNodeExpr* exprp, AstNodeExpr* l
         VL_DO_DANGLING(rhsp->deleteTree(), rhsp);
         return new AstConst{fileline(), AstConst::BitTrue{}};
     }
+    const bool lhsSigned = !m_lhsUnsigned && exprp->isSigned() && lhsp->isSigned();
+    const bool rhsSigned = !m_rhsUnsigned && exprp->isSigned() && rhsp->isSigned();
 
     if (lhsUnbounded) {
         // [$:N] - only check expr <= rhs
         // Use exprp directly (not cloned) so ExprStmt side effects are preserved
         VL_DO_DANGLING(lhsp->deleteTree(), lhsp);
-        AstNodeExpr* const bp = new AstLte{fileline(), exprp, rhsp};
+        AstNodeExpr* const bp = AstLte::newTyped(fileline(), exprp, rhsp, rhsSigned);
         bp->fileline()->modifyWarnOff(V3ErrorCode::CMPCONST, true);
         return bp;
     } else if (rhsUnbounded) {
         // [N:$] - only check expr >= lhs
         VL_DO_DANGLING(rhsp->deleteTree(), rhsp);
-        AstNodeExpr* const ap = new AstGte{fileline(), exprp, lhsp};
+        AstNodeExpr* const ap = AstGte::newTyped(fileline(), exprp, lhsp, lhsSigned);
         ap->fileline()->modifyWarnOff(V3ErrorCode::UNSIGNED, true);
         return ap;
     }
 
     // Normal case: [N:M] - check expr >= lhs && expr <= rhs
-    AstNodeExpr* const ap = new AstGte{fileline(), exprp, lhsp};
+    AstNodeExpr* const ap = AstGte::newTyped(fileline(), exprp, lhsp, lhsSigned);
     AstNodeExpr* lteLhsp;
     if (const AstExprStmt* const exprStmtp = VN_CAST(exprp, ExprStmt)) {
         lteLhsp = exprStmtp->resultp()->cloneTreePure(true);
     } else {
         lteLhsp = exprp->cloneTreePure(true);
     }
-    AstNodeExpr* const bp = new AstLte{fileline(), lteLhsp, rhsp};
+    AstNodeExpr* const bp = AstLte::newTyped(fileline(), lteLhsp, rhsp, rhsSigned);
     ap->fileline()->modifyWarnOff(V3ErrorCode::UNSIGNED, true);
     bp->fileline()->modifyWarnOff(V3ErrorCode::CMPCONST, true);
     return new AstLogAnd{fileline(), ap, bp};
@@ -2224,6 +2253,17 @@ void AstLoopTest::dump(std::ostream& str) const {
     Super::dump(str);
     str << " -> ";
     loopp()->dump(str);
+}
+AstNodeBiop* AstLte::newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp, bool isSigned) {
+    if (lhsp->isString() && rhsp->isString()) {
+        return new AstLteN{fl, lhsp, rhsp};
+    } else if (lhsp->isDouble() || rhsp->isDouble()) {
+        return new AstLteD{fl, newDouble(lhsp), newDouble(rhsp)};
+    } else if (isSigned) {
+        return new AstLteS{fl, lhsp, rhsp};
+    } else {
+        return new AstLte{fl, lhsp, rhsp};
+    }
 }
 uint32_t AstMatchMasked::fold(const V3Number& lhs, AstVar* matchVarp) {
     const V3Number& numTable = VN_AS(matchVarp->valuep(), Const)->num();
