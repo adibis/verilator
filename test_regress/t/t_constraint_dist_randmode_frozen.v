@@ -305,6 +305,17 @@ class NonRandMember;
   endfunction
 endclass
 
+class NonRandLocal;
+  rand uint d;
+  bit [6:0] lnf;
+  constraint c {
+    lnf dist {
+      [10 : 20] :/ 1,
+      33 := 2
+    };
+  }
+endclass
+
 class QSel;
   rand Sub q[$];
   int pick;
@@ -928,14 +939,36 @@ module t;
       end
     end
 
-    // Dist on a non-rand member of a rand object: in-set value succeeds.
+    // Dist on a non-rand member of a rand object: value kept, out-of-set fails.
     begin
       NonRandMember nr;
       nr = new;
       nr.m.nf = 5;
+      for (int i = 0; i < 20; ++i) begin
+        ok = nr.randomize();
+        `checkd(ok, 1);
+        `checkd(nr.m.nf, 5);
+      end
+      nr.m.nf = 6;
       ok = nr.randomize();
-      `checkd(ok, 1);
-      `checkd(nr.m.nf, 5);
+      `checkd(ok, 0);
+      `checkd(nr.m.nf, 6);
+    end
+
+    // Same, for a non-rand member of this object.
+    begin
+      NonRandLocal nl;
+      nl = new;
+      nl.lnf = 15;
+      for (int i = 0; i < 20; ++i) begin
+        ok = nl.randomize();
+        `checkd(ok, 1);
+        `checkd(nl.lnf, 15);
+      end
+      nl.lnf = 21;
+      ok = nl.randomize();
+      `checkd(ok, 0);
+      `checkd(nl.lnf, 21);
     end
 
     // Queue element member: draws both values, biased toward the heavy bucket.
