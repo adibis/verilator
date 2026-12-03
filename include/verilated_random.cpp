@@ -1033,10 +1033,10 @@ std::vector<std::string> VlRandomizer::buildUniqueExprs() const {
             // or key, rather than by ordinal position
             var.setArrayInfo(arrVarsp);
             // 'distinct' needs at least two operands; fewer elements are trivially unique
-            const int count = var.countMatchingElements(*arrVarsp, baseName);
+            const int count = var.dimension() ? var.countMatchingElements(*arrVarsp, baseName) : 1;
             matchingElementsCount += count;
             if (isFrozenVar(baseName, var)) {
-                // A state array, or one randomize() leaves unchanged, takes part with its
+                // A state array, or a member randomize() leaves unchanged, takes part with its
                 // current values
                 for (int j = 0; j < count; ++j) {
                     varsString << ' ';
