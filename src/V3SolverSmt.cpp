@@ -1801,6 +1801,95 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    // Most elements a comparison is unrolled into, as code grows with the element count
+    static constexpr uint32_t ELEMENTWISE_COMPARE_MAX = 256;
+    static bool isElementwiseDType(const AstNodeDType* dtypep) {
+        if (dtypep->arrayUnpackedElements() > ELEMENTWISE_COMPARE_MAX) return false;
+        while (const AstUnpackArrayDType* const adtypep
+               = VN_CAST(dtypep->skipRefToEnump(), UnpackArrayDType)) {
+            dtypep = adtypep->subDTypep();
+        }
+        const AstBasicDType* const basicp = VN_CAST(dtypep->skipRefToEnump(), BasicDType);
+        return basicp && basicp->isIntegralOrPacked();
+    }
+    // Array reached from a variable through members and state-indexed selects, so it can be
+    // cloned for each of its elements
+    static bool isElementwiseOperand(const AstNodeExpr* exprp) {
+        if (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+            return !selp->bitp()->user1() && selp->bitp()->isPure()
+                   && isElementwiseOperand(selp->fromp());
+        }
+        if (const AstStructSel* const selp = VN_CAST(exprp, StructSel)) {
+            return isElementwiseOperand(selp->fromp());
+        }
+        if (const AstMemberRef* const refp = VN_CAST(exprp, MemberRef)) {
+            return isElementwiseOperand(refp->fromp());
+        }
+        if (const AstCvtUnpackToUnpack* const cvtp = VN_CAST(exprp, CvtUnpackToUnpack)) {
+            return isElementwiseOperand(cvtp->fromp());
+        }
+        return VN_IS(exprp, VarRef);
+    }
+    // Select of one element of an array operand
+    static AstNodeExpr* newElementSelp(FileLine* fl, AstNodeExpr* exprp, int idx) {
+        const AstCvtUnpackToUnpack* const cvtp = VN_CAST(exprp, CvtUnpackToUnpack);
+        if (!cvtp) {
+            AstArraySel* const selp = new AstArraySel{fl, exprp->cloneTreePure(false), idx};
+            selp->user1(exprp->user1());
+            return selp;
+        }
+        // A dimension whose direction differs selects from the opposite end
+        const AstUnpackArrayDType* const toDtypep
+            = VN_AS(cvtp->dtypep()->skipRefp(), UnpackArrayDType);
+        const AstUnpackArrayDType* const fromDtypep
+            = VN_AS(cvtp->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        const bool reverse
+            = toDtypep->declRange().ascending() != fromDtypep->declRange().ascending();
+        AstNodeExpr* const elemp = newElementSelp(
+            fl, cvtp->fromp(), reverse ? toDtypep->elementsConst() - 1 - idx : idx);
+        AstNodeDType* const subDTypep = toDtypep->subDTypep();
+        const AstUnpackArrayDType* const subArrayp
+            = VN_CAST(subDTypep->skipRefp(), UnpackArrayDType);
+        if (!subArrayp || !subArrayp->isReverseOf(elemp->dtypep())) return elemp;
+        AstCvtUnpackToUnpack* const newp = new AstCvtUnpackToUnpack{fl, elemp, subDTypep};
+        newp->user1(elemp->user1());
+        return newp;
+    }
+    // IEEE 1800-2023 7.6: unpacked arrays compare only their declared elements, which solver
+    // arrays do not, and state arrays are not solver arrays, so compare element by element
+    void visitArrayEqNeq(AstNodeBiop* nodep) {
+        if (editFormat(nodep)) return;
+        AstNodeExpr* const lhsp = nodep->lhsp();
+        AstNodeExpr* const rhsp = nodep->rhsp();
+        const AstUnpackArrayDType* const adtypep
+            = VN_CAST(lhsp->dtypep()->skipRefp(), UnpackArrayDType);
+        if (adtypep && isElementwiseDType(adtypep) && isElementwiseOperand(lhsp)
+            && isElementwiseOperand(rhsp)) {
+            FileLine* const fl = nodep->fileline();
+            const bool isEq = VN_IS(nodep, Eq);
+            AstNodeExpr* newp = nullptr;
+            for (int i = 0; i < adtypep->elementsConst(); ++i) {
+                AstNodeExpr* const lselp = newElementSelp(fl, lhsp, i);
+                AstNodeExpr* const rselp = newElementSelp(fl, rhsp, i);
+                AstNodeExpr* cmpp = isEq ? static_cast<AstNodeExpr*>(new AstEq{fl, lselp, rselp})
+                                         : new AstNeq{fl, lselp, rselp};
+                cmpp->user1(true);
+                if (newp) {
+                    cmpp = isEq ? static_cast<AstNodeExpr*>(new AstLogAnd{fl, newp, cmpp})
+                                : new AstLogOr{fl, newp, cmpp};
+                    cmpp->user1(true);
+                }
+                newp = cmpp;
+            }
+            nodep->replaceWith(newp);
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+            iterate(newp);
+            return;
+        }
+        editSMT(nodep, lhsp, rhsp);
+    }
+    void visit(AstEq* nodep) override { visitArrayEqNeq(nodep); }
+    void visit(AstNeq* nodep) override { visitArrayEqNeq(nodep); }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());
