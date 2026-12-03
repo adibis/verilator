@@ -1935,6 +1935,7 @@ public:
 class AstInsideRange final : public AstNodeExpr {
     // @astgen op1 := lhsp : AstNodeExpr
     // @astgen op2 := rhsp : AstNodeExpr
+    int m_valueWidth = 0;  // Width of the value before sign extension, 0 if not extended
 public:
     AstInsideRange(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp)
         : ASTGEN_SUPER_InsideRange(fl) {
@@ -1942,11 +1943,21 @@ public:
         this->rhsp(rhsp);
     }
     ASTGEN_MEMBERS_AstInsideRange;
+    void dump(std::ostream& str) const override;
+    void dumpJson(std::ostream& str) const override;
+    bool sameNode(const AstNode* samep) const override {
+        return m_valueWidth == VN_DBG_AS(samep, InsideRange)->m_valueWidth;
+    }
+    int valueWidth() const { return m_valueWidth; }
+    void noteValueWidth(int width) {
+        if (!m_valueWidth) m_valueWidth = width;
+    }
     string emitVerilog() override { return "[%l:%r]"; }
     string emitC() override { V3ERROR_NA_RETURN(""); }
     bool cleanOut() const override { return false; }  // NA
     // Create AstAnd(AstGte(...), AstLte(...))
-    AstNodeExpr* newAndFromInside(AstNodeExpr* exprp, AstNodeExpr* lhsp, AstNodeExpr* rhsp);
+    AstNodeExpr* newAndFromInside(AstNodeExpr* exprp, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                  bool realBound = false);
 };
 class AstLambdaArgRef final : public AstNodeExpr {
     // Lambda argument usage
@@ -3563,6 +3574,8 @@ public:
         dtypeSetBitOrLogic(isFourstateOrNoDtype(lhsp, rhsp));
     }
     ASTGEN_MEMBERS_AstGte;
+    static AstNodeBiop* newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                 bool isSigned);
     void numberOperate(V3Number& out, const V3Number& lhs, const V3Number& rhs) override {
         out.opGte(lhs, rhs);
     }
@@ -3799,6 +3812,8 @@ public:
         dtypeSetBitOrLogic(isFourstateOrNoDtype(lhsp, rhsp));
     }
     ASTGEN_MEMBERS_AstLte;
+    static AstNodeBiop* newTyped(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                 bool isSigned);
     void numberOperate(V3Number& out, const V3Number& lhs, const V3Number& rhs) override {
         out.opLte(lhs, rhs);
     }
