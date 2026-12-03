@@ -9,7 +9,6 @@ module t;
   wire d, en, nc, pc;
 
   // verilator lint_off IMPLICIT
-  cmos (cm0, d, nc, pc);
   rcmos (rc0, d, nc, pc);
 
   nmos (nm0, d, en);
