@@ -1154,6 +1154,14 @@ class ConstraintExprVisitor final : public VNVisitor {
         AstNodeExpr* constFormatp
             = memberRefp ? getConstFormat(memberRefp->cloneTree(false)) : getConstFormat(nodep);
 
+        exprp = new AstCond{varp->fileline(), newRandModeBitp(varp, memberRefp, randMode.index),
+                            exprp, constFormatp};
+        exprp->user1(true);  // Mark as formatted
+        return exprp;
+    }
+
+    AstNodeExpr* newRandModeBitp(AstVar* const varp, AstMemberRef* const memberRefp,
+                                 const uint32_t index) {
         // Static rand vars route through the var's owning class's static array
         // (may differ from m_classp when the rand var lives in a sub-object).
         AstNodeExpr* randModeAccessp = newStaticRandModeRefp(varp);
@@ -1169,24 +1177,22 @@ class ConstraintExprVisitor final : public VNVisitor {
                 randModeAccessp = randModeRefp;
             } else {
                 // Member's class has no randmode, use current scope's randmode
-                UASSERT_OBJ(m_randModeVarp, nodep, "No m_randModeVarp");
+                UASSERT_OBJ(m_randModeVarp, varp, "No m_randModeVarp");
                 randModeAccessp
                     = new AstVarRef{varp->fileline(), VN_AS(m_randModeVarp->user2p(), NodeModule),
                                     m_randModeVarp, VAccess::READ};
             }
         } else if (!randModeAccessp) {
-            UASSERT_OBJ(m_randModeVarp, nodep, "No m_randModeVarp");
+            UASSERT_OBJ(m_randModeVarp, varp, "No m_randModeVarp");
             randModeAccessp
                 = new AstVarRef{varp->fileline(), VN_AS(m_randModeVarp->user2p(), NodeModule),
                                 m_randModeVarp, VAccess::READ};
         }
 
-        AstDynArraySel* const atp = new AstDynArraySel{
-            nodep->fileline(), randModeAccessp, new AstConst{nodep->fileline(), randMode.index}};
+        AstDynArraySel* const atp = new AstDynArraySel{varp->fileline(), randModeAccessp,
+                                                       new AstConst{varp->fileline(), index}};
         atp->dtypeSetUInt32();
-        exprp = new AstCond{varp->fileline(), atp, exprp, constFormatp};
-        exprp->user1(true);  // Mark as formatted
-        return exprp;
+        return atp;
     }
 
     // Element of a dynamic array or queue, counted from the front
@@ -1223,11 +1229,18 @@ class ConstraintExprVisitor final : public VNVisitor {
                 AstCMethodHard* const currentSizep
                     = new AstCMethodHard{fl, arrayp->cloneTreePure(false), VCMethod::DYN_SIZE};
                 currentSizep->dtypeSetInt();
-                AstNodeExpr* const inRangeRequiredp = new AstLogAnd{
+                AstNodeExpr* inRangeRequiredp = new AstLogAnd{
                     fl,
                     new AstLteS{fl, new AstConst{fl, AstConst::WidthedValue{}, indexp->width(), 0},
                                 indexp->cloneTreePure(false)},
                     new AstGteS{fl, indexp->cloneTreePure(false), currentSizep}};
+                // An array not randomized in this call keeps its size (IEEE 1800-2023 18.4)
+                const RandomizeMode randMode = {.asUQuad = baseRefp->varp()->user1()};
+                if (randMode.usesMode) {
+                    inRangeRequiredp = new AstLogAnd{
+                        fl, newRandModeBitp(baseRefp->varp(), nullptr, randMode.index),
+                        inRangeRequiredp};
+                }
                 AstCMethodHard* const resizep = new AstCMethodHard{
                     fl, arrayp, VCMethod::DYN_RESIZE, new AstAdd{fl, indexp, new AstConst{fl, 1}}};
                 resizep->dtypeSetVoid();
