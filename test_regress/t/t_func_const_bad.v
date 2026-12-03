@@ -56,4 +56,41 @@ module t;
     $fatal(2, "%s", $sformatf("Fatal Error"));
     return 0;
   endfunction
+
+  // Speced Illegal: ref to non-local var as an array index
+  localparam integer TBL[3] = '{2, 5, 9};
+  localparam B5 = f_bad_nonparam_index(3);
+  function integer f_bad_nonparam_index(input [31:0] a);
+    f_bad_nonparam_index = TBL[modvar];
+  endfunction
+
+  // Speced Illegal: ref to non-local var as an array index in an argument
+  logic [1:0] modidx;
+  localparam B6 = f_bad_index_arg(TBL[modidx]);
+  localparam B7 = f_bad_index_args(TBL[modidx], 1);
+  function integer f_bad_index_arg(input integer a);
+    f_bad_index_arg = a;
+  endfunction
+  function integer f_bad_index_args(input integer a, input integer b);
+    f_bad_index_args = a + b;
+  endfunction
+
+  // Speced Illegal: ref to non-local var as an array index in a case inside
+  localparam B8 = f_bad_index_case(3);
+  function integer f_bad_index_case(input [31:0] a);
+    case (TBL[modidx]) inside
+      [1:4]: f_bad_index_case = 1;
+      default: f_bad_index_case = 2;
+    endcase
+  endfunction
+
+  // Speced Illegal: ref to non-local var as an array index in a bit select
+  localparam logic [3:0] TBL4[3] = '{4'd2, 4'd5, 4'd9};
+  localparam B9 = f_bad_index_bit(3);
+  function integer f_bad_index_bit(input [31:0] a);
+    logic [15:0] x;
+    x = 0;
+    x[TBL4[modidx]] = 1'b1;
+    f_bad_index_bit = 32'(x);
+  endfunction
 endmodule

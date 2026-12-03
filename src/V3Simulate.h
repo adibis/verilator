@@ -1300,6 +1300,7 @@ private:
         // lsb to be eventually set on lsbRef
         checkNodeInfo(selp);
         iterateAndNextConstNull(selp->lsbp());  // Bit index
+        if (!optimizable()) return;
         if (AstVarRef* const varrefp = VN_CAST(selp->fromp(), VarRef)) {
             outVarrefpRef = varrefp;
             lsbRef = fetchConst(selp->lsbp())->num();
@@ -1411,6 +1412,7 @@ private:
     void visit(AstArraySel* nodep) override {
         checkNodeInfo(nodep);
         iterateChildrenConst(nodep);
+        if (!optimizable()) return;
         if (const AstConsArray* const consp = VN_CAST(fetchValueNull(nodep->fromp()), ConsArray)) {
             const AstConst* const indexp = fetchConst(nodep->bitp());
             const int elements
@@ -1535,6 +1537,7 @@ private:
             clearOptimizable(rangep, "Unsupported: string range item");
             return false;
         }
+        if (!optimizable()) return false;
         const AstConst* const exprp = fetchConst(casep->exprp());
         if (!VN_IS(rangep->lhsp(), Unbounded)) {
             iterateConst(rangep->lhsp());
@@ -1780,6 +1783,7 @@ private:
                 }
                 // Evaluate pin value
                 iterateConst(pinp);
+                if (!optimizable()) continue;
                 // Clone in case are recursing
                 portValues.emplace_back(std::make_pair(portp, newTrackedClone(fetchValue(pinp))));
             }
