@@ -2494,6 +2494,7 @@ class AstSFormatF final : public AstNodeExpr {
         = false;  // Runtime Node* format, false = text() format code, false = possibly r
     bool m_optionalFormat
         = false;  // With exprFormat, first argument is either format or format-implied
+    bool m_solverIndex = false;  // Constraint element index that only the solver knows
     const char m_missingArgChar;  // Format code when argument without format, 'h'/'o'/'b'
     VTimescale m_timeunit;  // Parent module time unit
 public:
@@ -2527,7 +2528,8 @@ public:
         const AstSFormatF* const sp = VN_DBG_AS(samep, SFormatF);
         return text() == sp->text() && hidden() == sp->hidden() && exprFormat() == sp->exprFormat()
                && optionalFormat() == sp->optionalFormat()
-               && missingArgChar() == sp->missingArgChar() && timeunit() == sp->timeunit();
+               && missingArgChar() == sp->missingArgChar() && timeunit() == sp->timeunit()
+               && solverIndex() == sp->solverIndex();
     }
     string verilogKwd() const override { return "$sformatf"; }
     string text() const { return m_text; }  // * = Text to display
@@ -2556,6 +2558,8 @@ public:
     void exprFormat(bool flag) { m_exprFormat = flag; }
     bool optionalFormat() const { return m_optionalFormat; }
     void optionalFormat(bool flag) { m_optionalFormat = flag; }
+    bool solverIndex() const { return m_solverIndex; }
+    void solverIndex(bool flag) { m_solverIndex = flag; }
     char missingArgChar() const { return m_missingArgChar; }
     VTimescale timeunit() const { return m_timeunit; }
     void timeunit(const VTimescale& flag) { m_timeunit = flag; }
