@@ -2373,6 +2373,25 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Under a condition the distinctness must instead become part of the guarded
         // constraint expression, which needs an element count known at verilation time
         std::vector<std::string> smtExprs;
+        const auto addUniqueCall = [&](const AstVar* const varp) {
+            AstCMethodHard* const randUniqueCallp
+                = new AstCMethodHard{fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_UNIQUE,
+                                     new AstConst{fl, AstConst::String{}, varp->name()}};
+            randUniqueCallp->dtypep(nodep->findVoidDType());
+            randUniqueCallp->addPinsp(new AstConst{fl, *m_uniqueConstraintIdp});
+            setupStmtsp = AstNode::addNext(setupStmtsp, new AstStmtExpr{fl, randUniqueCallp});
+        };
+        // IEEE 1800-2023 18.5.4 requires equivalent types
+        const AstNodeDType* leafDtp = nullptr;
+        bool equivalent = true;
+        for (const AstNodeExpr* const itemp : nodep->rangespList()) {
+            const AstVarRef* const varRefp = VN_CAST(itemp, VarRef);
+            if (!varRefp) continue;
+            const AstNodeDType* dtp = varRefp->varp()->dtypep()->skipRefToEnump();
+            if (dtp->isNonPackedArray()) dtp = dtp->subDTypep();
+            if (!leafDtp) leafDtp = dtp;
+            equivalent &= AstNode::computeCastable(leafDtp, dtp, nullptr).isSameish();
+        }
         for (AstNodeExpr* const itemp : nodep->rangespList()) {
             if (AstVarRef* const varRefp = VN_CAST(itemp, VarRef)) {
                 AstVar* const varp = varRefp->varp();
@@ -2404,6 +2423,27 @@ class ConstraintExprVisitor final : public VNVisitor {
                     elemWidth = static_cast<uint64_t>(varp->dtypep()->width());
                 } else if (dynDTypeSupported(dtypep)) {
                     elemWidth = static_cast<uint64_t>(dtypep->subDTypep()->width());
+                } else if (equivalent && dtypep->isIntegralOrPacked() && !varp->isRandC()) {
+                    if (!varRefp->user1()) {
+                        nodep->v3warn(CONSTRAINTIGN, "Unsupported: Unique constraint on "
+                                                     "non-random scalar with array members");
+                        continue;
+                    }
+                    if (m_wantSingle) {
+                        nodep->v3warn(CONSTRAINTIGN,
+                                      "Unsupported: Unique constraint on scalar and array "
+                                      "members inside conditional constraint");
+                        continue;
+                    }
+                    // Registered as a solver variable whose name joins no constraint's list
+                    AstNot* const holderp = new AstNot{fl, varRefp->cloneTree(false)};
+                    std::set<std::string> names;
+                    VL_RESTORER(m_constraintVarsp);
+                    m_constraintVarsp = &names;
+                    iterate(holderp->lhsp());
+                    VL_DO_DANGLING(pushDeletep(holderp), holderp);
+                    addUniqueCall(varp);
+                    continue;
                 } else {
                     nodep->v3warn(CONSTRAINTIGN, "Unsupported: Unique constraint on "
                                                      << dtypep->prettyDTypeName(false));
@@ -2488,12 +2528,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                     continue;
                 }
 
-                AstNodeExpr* const namep = new AstConst{fl, AstConst::String{}, varp->name()};
-                AstCMethodHard* const randUniqueCallp = new AstCMethodHard{
-                    fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_UNIQUE, namep};
-                randUniqueCallp->dtypep(nodep->findVoidDType());
-                randUniqueCallp->addPinsp(new AstConst{fl, *m_uniqueConstraintIdp});
-                setupStmtsp = AstNode::addNext(setupStmtsp, new AstStmtExpr{fl, randUniqueCallp});
+                addUniqueCall(varp);
             }
         }
         ++(*m_uniqueConstraintIdp);

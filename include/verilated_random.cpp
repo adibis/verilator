@@ -1033,8 +1033,14 @@ std::vector<std::string> VlRandomizer::buildUniqueExprs() const {
             // or key, rather than by ordinal position
             var.setArrayInfo(arrVarsp);
             // 'distinct' needs at least two operands; fewer elements are trivially unique
-            matchingElementsCount += var.countMatchingElements(*arrVarsp, baseName);
-            var.emitGetValue(varsString);
+            matchingElementsCount
+                += var.dimension() ? var.countMatchingElements(*arrVarsp, baseName) : 1;
+            if (!var.dimension() && isFrozenVar(baseName, var)) {
+                varsString << ' ';
+                var.emitConcreteValue(varsString);
+            } else {
+                var.emitGetValue(varsString);
+            }
         }
 
         if (matchingElementsCount < 2) continue;

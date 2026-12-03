@@ -3,8 +3,11 @@
       |       ^~~~~~
                         ... For warning description see https://verilator.org/warn/CONSTRAINTIGN?v=latest
                         ... Use "/* verilator lint_off CONSTRAINTIGN */" and lint_on around source to disable this message.
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:21:31: Unsupported: Unique constraint on bit[3:0]
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:24:7: Unsupported: Unique constraint on scalar and array members inside conditional constraint
+   24 |       unique {x, arr};
+      |       ^~~~~~
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:27:28: Unsupported: Unique constraint on non-random scalar with array members
                                                            : ... note: In instance 't'
-   21 |   constraint scalar_vs_array {unique {x, arr};}
-      |                               ^~~~~~
+   27 |   constraint state_scalar {unique {state, arr};}
+      |                            ^~~~~~
 %Error: Exiting due to
