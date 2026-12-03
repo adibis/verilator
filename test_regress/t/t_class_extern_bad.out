@@ -17,6 +17,18 @@
 %Error: t/t_class_extern_bad.v:33:14: Extern declaration's scope is not a defined class
    33 | function int Outer::notClass::g();   
       |              ^~~~~
+%Error: t/t_class_extern_bad.v:37:28: Package/class for 'External definition :: reference' not found: 'Other'
+   37 | function int Outer::Inner::Other::f();   
+      |                            ^~~~~
+%Error: t/t_class_extern_bad.v:37:14: Extern declaration's scope is not a defined class
+   37 | function int Outer::Inner::Other::f();   
+      |              ^~~~~
+%Error: t/t_class_extern_bad.v:37:14: Duplicate declaration of function: 'f'
+   37 | function int Outer::Inner::Other::f();   
+      |              ^~~~~
+        t/t_class_extern_bad.v:29:14: ... Location of original declaration
+   29 | function int Outer::Other::f();   
+      |              ^~~~~
 %Error-PROTOTYPEMIS: t/t_class_extern_bad.v:8:15: Definition not found for extern prototype 'nodef'
     8 |   extern task nodef();
       |               ^~~~~
@@ -33,4 +45,7 @@
 %Error: t/t_class_extern_bad.v:33:21: Package/class for ':: reference' not found: 'notClass'
    33 | function int Outer::notClass::g();   
       |                     ^~~~~~~~
+%Error: t/t_class_extern_bad.v:37:28: Package/class for ':: reference' not found: 'Other'
+   37 | function int Outer::Inner::Other::f();   
+      |                            ^~~~~
 %Error: Exiting due to

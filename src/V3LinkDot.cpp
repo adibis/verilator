@@ -1274,6 +1274,22 @@ class LinkDotFindVisitor final : public VNVisitor {
         return hierBlocks.find(name) != hierBlocks.end();
     }
 
+    AstClass* resolveExternClass(AstNode* scopep) {
+        VSymEnt* lookSymp = m_curSymp;
+        bool fallback = true;
+        if (AstDot* const dotp = VN_CAST(scopep, Dot)) {
+            AstClass* const outerp = resolveExternClass(dotp->lhsp());
+            if (!outerp) return nullptr;
+            // A nested class is looked up only in its enclosing class
+            lookSymp = m_statep->getNodeSym(outerp);
+            fallback = false;
+            scopep = dotp->rhsp();
+        }
+        AstClassOrPackageRef* const refp = VN_AS(scopep, ClassOrPackageRef);
+        m_statep->resolveClassOrPackage(lookSymp, refp, fallback, false,
+                                        "External definition :: reference");
+        return VN_CAST(refp->classOrPackageSkipp(), Class);
+    }
     void moveExternFuncDecl(AstNodeFTask* nodep, AstClass* classp) {
         // Move an 'extern function|task' to inside a class or, from an outer to inner-class
         if (nodep->isExternDef()) return;
@@ -1829,44 +1845,13 @@ class LinkDotFindVisitor final : public VNVisitor {
         }
         // Change to appropriate package if extern declaration (vs definition)
         if (nodep->classOrPackagep()) {
-            // class-in-class
-            if (AstDot* const dotp = VN_CAST(nodep->classOrPackagep(), Dot)) {
-                AstClassOrPackageRef* const lhsp = VN_AS(dotp->lhsp(), ClassOrPackageRef);
-                m_statep->resolveClassOrPackage(m_curSymp, lhsp, true, false,
-                                                "External definition :: reference");
-                AstClass* const lhsclassp = VN_CAST(lhsp->classOrPackageSkipp(), Class);
-                if (!lhsclassp) {
-                    nodep->v3error("Extern declaration's scope is not a defined class");
-                } else {
-                    m_curSymp = m_statep->getNodeSym(lhsclassp);
-                    upSymp = m_curSymp;
-                    AstClassOrPackageRef* const rhsp = VN_AS(dotp->rhsp(), ClassOrPackageRef);
-                    m_statep->resolveClassOrPackage(m_curSymp, rhsp, false, false,
-                                                    "External definition :: reference");
-                    AstClass* const rhsclassp = VN_CAST(rhsp->classOrPackageSkipp(), Class);
-                    if (!rhsclassp) {
-                        nodep->v3error("Extern declaration's scope is not a defined class");
-                    } else {
-                        m_curSymp = m_statep->getNodeSym(rhsclassp);
-                        upSymp = m_curSymp;
-                        moveExternFuncDecl(nodep, rhsclassp);
-                    }
-                }
+            AstClass* const classp = resolveExternClass(nodep->classOrPackagep());
+            if (!classp) {
+                nodep->v3error("Extern declaration's scope is not a defined class");
             } else {
-                AstClassOrPackageRef* const cpackagerefp
-                    = VN_AS(nodep->classOrPackagep(), ClassOrPackageRef);
-                if (!cpackagerefp->classOrPackageSkipp()) {
-                    m_statep->resolveClassOrPackage(m_curSymp, cpackagerefp, true, false,
-                                                    "External definition :: reference");
-                }
-                AstClass* const classp = VN_CAST(cpackagerefp->classOrPackageSkipp(), Class);
-                if (!classp) {
-                    nodep->v3error("Extern declaration's scope is not a defined class");
-                } else {
-                    m_curSymp = m_statep->getNodeSym(classp);
-                    upSymp = m_curSymp;
-                    moveExternFuncDecl(nodep, classp);
-                }
+                m_curSymp = m_statep->getNodeSym(classp);
+                upSymp = m_curSymp;
+                moveExternFuncDecl(nodep, classp);
             }
         }
         // Set the class as package for iteration
