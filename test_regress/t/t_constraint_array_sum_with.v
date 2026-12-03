@@ -182,12 +182,47 @@ class test_xor;
   endfunction
 endclass
 
+class test_low_bound;
+  rand bit [4:0] desc[3:1];
+  rand bit [4:0] asc[2:5];
+  rand bit [6:0] neg[1:-1];
+  bit seen[int];
+
+  constraint c {
+    foreach (desc[i]) desc[i] inside {[1:7]};
+    desc.sum() with (item.index == 3 ? int'(item) : 0) == 5;
+    desc.product() with (item.index == 1 ? int'(item) : 1) == 3;
+    asc.sum() with (int'(item) * item.index) == 120;
+    asc.xor() with (item.index == 5 ? int'(item) : 0) == 9;
+    asc.and() with (item.index == 2 ? int'(item) : 31) == 4;
+    neg.or() with (item.index == -1 ? int'(item) : 0) == 6;
+  }
+
+  function void verify();
+    int i;
+    int wsum;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(desc[3], 5);
+    `checkd(desc[1], 3);
+    `checkd(asc[5], 9);
+    `checkd(asc[2], 4);
+    `checkd(neg[-1], 6);
+    wsum = 0;
+    foreach (asc[idx]) wsum += asc[idx] * idx;
+    `checkd(wsum, 120);
+    seen[int'(desc[2])] = 1;
+  endfunction
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
   test_and and_inst;
   test_or or_inst;
   test_xor xor_inst;
+  test_low_bound low_bound_inst;
 
   initial begin
     // Test sum
@@ -214,6 +249,11 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    low_bound_inst = new();
+    repeat (20) low_bound_inst.verify();
+    `checkd(low_bound_inst.seen.size() > 1, 1);
+    $display("low bound test PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;
