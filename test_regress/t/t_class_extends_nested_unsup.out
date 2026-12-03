@@ -1,0 +1,14 @@
+%Error-UNSUPPORTED: t/t_class_extends_nested_unsup.v:15:21: Unsupported: 'class extends' of a class nested in a parameterized class
+   15 | class Plain extends Outer#()::Inner;   
+      |                     ^~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_class_extends_nested_unsup.v:18:21: Unsupported: 'class extends' of a class nested in a parameterized class
+   18 | class Sized extends Outer#(5)::Inner;   
+      |                     ^~~~~
+%Error-UNSUPPORTED: t/t_class_extends_nested_unsup.v:28:20: Unsupported: 'class extends' of a class nested more than one level deep
+   28 | class Deep extends Mid::Inner::Leaf;   
+      |                    ^~~
+%Error-UNSUPPORTED: t/t_class_extends_nested_unsup.v:34:21: Unsupported: 'class extends' of a class nested in a parameterized class
+   34 |   class Sub extends Outer#(N)::Inner;   
+      |                     ^~~~~
+%Error: Exiting due to
