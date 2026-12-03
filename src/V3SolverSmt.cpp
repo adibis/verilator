@@ -2333,6 +2333,32 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         VL_DO_DANGLING(nodep->unlinkFrBack()->deleteTree(), nodep);
     }
+    // Constrain the elements of an array row to be distinct
+    void lowerUniqueRow(AstConstraintUnique* nodep, AstNodeExpr* rowp) {
+        FileLine* const fl = nodep->fileline();
+        const int elements = VN_AS(rowp->dtypep()->skipRefp(), UnpackArrayDType)->elementsConst();
+        // Element names go to the replacing constraint or the enclosing fold
+        VL_RESTORER(m_constraintVarsp);
+        m_constraintVarsp = &m_constraintVars;
+        std::string format = "(__Vbv (distinct";
+        AstNodeExpr* elemsp = nullptr;
+        for (int i = 0; i < elements; ++i) {
+            AstArraySel* const elemp = new AstArraySel{fl, rowp->cloneTree(false), i};
+            elemp->user1(rowp->user1());
+            elemsp = AstNode::addNext(elemsp, VN_AS(iterateSubtreeReturnEdits(elemp), NodeExpr));
+            format += " %s";
+        }
+        AstSFormatF* const distinctp = new AstSFormatF{fl, format + "))", false, elemsp};
+        if (m_wantSingle) {
+            nodep->replaceWith(distinctp);
+        } else {
+            AstConstraintExpr* const exprp = new AstConstraintExpr{fl, distinctp};
+            nodep->replaceWith(exprp);
+            // Visited next, and takes over the names
+            m_foldTakerp = exprp;
+        }
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
     void visit(AstConstraintUnique* nodep) override {
         FileLine* const fl = nodep->fileline();
 
@@ -2494,6 +2520,10 @@ class ConstraintExprVisitor final : public VNVisitor {
                 randUniqueCallp->dtypep(nodep->findVoidDType());
                 randUniqueCallp->addPinsp(new AstConst{fl, *m_uniqueConstraintIdp});
                 setupStmtsp = AstNode::addNext(setupStmtsp, new AstStmtExpr{fl, randUniqueCallp});
+            } else if (!nodep->rangesp()->nextp()) {
+                // A sole non-variable member left here is an array row
+                lowerUniqueRow(nodep, itemp);
+                return;
             }
         }
         ++(*m_uniqueConstraintIdp);
@@ -2542,9 +2572,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         // IEEE 1800-2023 18.5.1: A bare expression used as a constraint is
         // implicitly treated as "expr != 0" when wider than 1 bit.
         // Must wrap before iterateChildren, which converts to SMT format.
+        // An already lowered term is boolean.
         {
             AstNodeExpr* const exprp = nodep->exprp();
-            if (exprp->width() > 1) {
+            if (exprp->width() > 1 && !VN_IS(exprp, SFormatF)) {
                 FileLine* const fl = exprp->fileline();
                 const V3Number numZero{fl, exprp->width(), 0};
                 AstNodeExpr* const neqp
@@ -3111,6 +3142,26 @@ class SolverSmtLowering final : public V3SolverLowering {
         return RandModeVars::constraintModeVarp(classp);
     }
 
+    // Row of a fixed-size integral array at non-random indices, e.g. 'g[i]' of 'g[3][3]'
+    static bool isUniqueRow(const AstNodeExpr* exprp) {
+        const AstUnpackArrayDType* const arrayDtp
+            = VN_CAST(exprp->dtypep()->skipRefp(), UnpackArrayDType);
+        if (!arrayDtp || arrayDtp->elementsConst() < 2
+            || !arrayDtp->subDTypep()->skipRefp()->isIntegralOrPacked()) {
+            return false;
+        }
+        while (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+            if (selp->bitp()->user1()) return false;
+            exprp = selp->fromp();
+        }
+        // A randc variable shall not be in a uniqueness group (IEEE 1800-2023 18.5.4)
+        // A static variable's rand_mode gate is not hoisted above element selects
+        const AstVarRef* const varRefp = VN_CAST(exprp, VarRef);
+        if (!varRefp) return false;
+        const AstVar* const varp = varRefp->varp();
+        const RandomizeMode randMode = {.asUQuad = varp->user1()};
+        return !varp->isRandC() && !(varp->lifetime().isStatic() && randMode.usesMode);
+    }
     // Expand unique{a,b,c} with explicit elements into pairwise != constraints.
     // Whole-array unique{arr} is left for ConstraintExprVisitor's rand_unique handling.
     // Recurses into conditional and foreach bodies, so that the pairwise
@@ -3161,7 +3212,7 @@ class SolverSmtLowering final : public V3SolverLowering {
                     uniquep->unlinkFrBack();
                     VL_DO_DANGLING(uniquep->deleteTree(), uniquep);
                 }
-            } else if (exprItems.size() == 1 && !hasArrayVarRef) {
+            } else if (exprItems.size() == 1 && !hasArrayVarRef && !isUniqueRow(exprItems[0])) {
                 // A set of one element is unique whatever that element holds
                 uniquep->unlinkFrBack();
                 VL_DO_DANGLING(uniquep->deleteTree(), uniquep);
