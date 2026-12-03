@@ -1,0 +1,34 @@
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:33:11: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   33 |   rand I1 h;
+      |           ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:34:13: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   34 |   rand i1_t ht;
+      |             ^~
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:35:11: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   35 |   rand I0 h0;
+      |           ^~
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:36:17: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   36 |   rand handle_s s;
+      |                 ^
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:37:16: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   37 |   rand queue_s q;
+      |                ^
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:38:14: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   38 |   rand Inner in;
+      |              ^~
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:39:14: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   39 |   rand Inner ins[2];
+      |              ^~~
+%Error-UNSUPPORTED: t/t_randomize_implements_unsup.v:40:14: Unsupported: randomizing an object with constraints through a rand interface class handle
+                                                          : ... note: In instance 't'
+   40 |   rand Inner insq[$];
+      |              ^~~~
+%Error: Exiting due to
