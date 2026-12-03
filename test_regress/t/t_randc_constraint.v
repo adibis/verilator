@@ -235,6 +235,60 @@ class RandcDeep;
   endfunction
 endclass
 
+class RandcSized;
+  randc bit [1:0] val;
+  rand bit [6:0] arr[];
+  rand bit [6:0] q[$];
+  constraint c_exclude {val != 0;}
+  constraint c_sizes {
+    arr.size() == 2;
+    arr[1] == 5;
+    q.size() == 3;
+    q[0] == 9;
+  }
+
+  function void test_cyclic;
+    automatic int randomize_result;
+    $display("Test randc with size-constrained arrays (val != 0)");
+    for (int trial = 0; trial < 4; ++trial) begin
+      automatic int count[4] = '{0, 0, 0, 0};
+      for (int i = 0; i < 3; ++i) begin
+        randomize_result = randomize();
+        `checkd(randomize_result, 1);
+        `checkd(arr.size(), 2);
+        `checkd(arr[1], 5);
+        `checkd(q.size(), 3);
+        `checkd(q[0], 9);
+        ++count[val];
+      end
+      `checkd(count[0], 0);
+      for (int v = 1; v <= 3; ++v) begin
+        `checkd(count[v], 1);
+      end
+    end
+  endfunction
+endclass
+
+class RandcFrozenArray;
+  randc bit [1:0] x[1];
+  rand bit [2:0] y;
+  constraint c_x {x[0] == 2;}
+  constraint c_y {y != 0;}
+
+  function void test_frozen;
+    automatic int randomize_result;
+    $display("Test frozen randc array");
+    x[0] = 2;
+    x.rand_mode(0);
+    repeat (8) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x[0], 2);
+      `checkd(y == 0, 0);
+    end
+  endfunction
+endclass
+
 module t;
   RandcRange rr;
   RandcSmall rs;
@@ -243,6 +297,8 @@ module t;
   RandcModeSwitch rms;
   RandcEnumConstrained rec;
   RandcDeep rd;
+  RandcSized rsz;
+  RandcFrozenArray rfa;
 
   initial begin
     rr = new;
@@ -265,6 +321,12 @@ module t;
 
     rd = new;
     rd.test_cyclic();
+
+    rsz = new;
+    rsz.test_cyclic();
+
+    rfa = new;
+    rfa.test_frozen();
 
     $write("*-* All Finished *-*\n");
     $finish();

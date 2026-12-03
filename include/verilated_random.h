@@ -389,6 +389,8 @@ public:
     // Validate the constraints against the current runtime values of every
     // registered rand variable without picking new ones.
     bool next_check_only(VlRNGReseeds& rngr);
+    // Solve for array sizes without consuming randc draws
+    bool next_sizes(VlRNGReseeds& rngr);
 
     // ---  Process the key for associative array  ---
 

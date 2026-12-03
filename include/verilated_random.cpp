@@ -927,7 +927,7 @@ size_t VlRandomizer::hashConstraints(const std::vector<std::string>& extras) con
 void VlRandomizer::emitRandcExclusions(std::ostream& os) const {
     for (const auto& name : m_randcVarNames) {
         const auto usedIt = m_randcUsedValues.find(name);
-        if (usedIt != m_randcUsedValues.end()) {
+        if (usedIt != m_randcUsedValues.end() && !isFrozenVar(name, *m_vars.at(name))) {
             const int w = m_vars.at(name)->width();
             for (const uint64_t val : usedIt->second) {
                 os << "(assert (not (= " << name << " (_ bv" << val << " " << w << "))))\n";
@@ -949,6 +949,7 @@ void VlRandomizer::recordRandcValues() {
         const auto varIt = m_vars.find(name);
         if (varIt == m_vars.end()) continue;
         const VlRandomVar& var = *varIt->second;
+        if (var.dimension() > 0 || isFrozenVar(name, var)) continue;
         m_randcUsedValues[name].insert(readVarValueU64(var.datap(0), var.width()));
     }
 }
@@ -979,6 +980,14 @@ bool VlRandomizer::hasFrozenVar() const {
 bool VlRandomizer::next_check_only(VlRNGReseeds& rngr) { return nextRandomize(rngr, true); }
 
 bool VlRandomizer::next(VlRNGReseeds& rngr) { return nextRandomize(rngr, false); }
+
+bool VlRandomizer::next_sizes(VlRNGReseeds& rngr) {
+    std::set<std::string> randcVarNames;
+    std::swap(randcVarNames, m_randcVarNames);
+    const bool ok = nextRandomize(rngr, false);
+    std::swap(randcVarNames, m_randcVarNames);
+    return ok;
+}
 
 bool VlRandomizer::nextRandomize(VlRNGReseeds& rngr, bool checkOnly) {
     // No rand variables: randomize() still checks the constraints (IEEE 1800-2023 18.11.1)
