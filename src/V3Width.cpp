@@ -4618,6 +4618,7 @@ class WidthVisitor final : public VNVisitor {
 
         AstBasicDType* dtypep = VN_CAST(nodep->exprp()->dtypep(), BasicDType);
         AstNodeDType* subDTypep = nullptr;
+        const bool realValue = nodep->exprp()->isDouble();
         nodep->dtypeSetBit();
 
         if (dtypep && dtypep->isString()) {
@@ -4645,11 +4646,15 @@ class WidthVisitor final : public VNVisitor {
                      EXTEND_EXP);
         for (AstDistItem* const ditemp : nodep->itemspList()) {
             AstNode* const itemp = ditemp->rangep();
-            if (VN_IS(itemp, InsideRange)) {
+            if (VN_IS(itemp, InsideTolerance) && realValue != subDTypep->isDouble()) {
+                unsupTolerance(itemp,
+                               "Unsupported: tolerance range mixing real and integral types");
+            } else if (VN_IS(itemp, InsideRange) || VN_IS(itemp, InsideTolerance)) {
                 userIterate(itemp, WidthVP{subDTypep, FINAL}.p());
             } else {
                 iterateCheck(nodep, "Dist Item", itemp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
             }
+            if (!ditemp->rangep()) VL_DO_DANGLING(pushDeletep(ditemp->unlinkFrBack()), ditemp);
         }
 
         // Inside a constraint, V3Randomize handles dist lowering with proper weights,
@@ -4702,6 +4707,7 @@ class WidthVisitor final : public VNVisitor {
 
         AstBasicDType* dtypep = VN_CAST(nodep->exprp()->dtypep(), BasicDType);
         AstNodeDType* expDTypep = nullptr;
+        const bool realValue = nodep->exprp()->isDouble();
 
         if (dtypep && dtypep->isString()) {
             nodep->dtypeSetString();
@@ -4727,7 +4733,10 @@ class WidthVisitor final : public VNVisitor {
         iterateCheck(nodep, "Inside expression", nodep->exprp(), CONTEXT_DET, FINAL, expDTypep,
                      EXTEND_EXP);
         for (AstNode* const itemp : nodep->itemspList()) {
-            if (VN_IS(itemp, InsideRange)) {
+            if (VN_IS(itemp, InsideTolerance) && realValue != expDTypep->isDouble()) {
+                unsupTolerance(itemp,
+                               "Unsupported: tolerance range mixing real and integral types");
+            } else if (VN_IS(itemp, InsideRange) || VN_IS(itemp, InsideTolerance)) {
                 userIterate(itemp, WidthVP{expDTypep, FINAL}.p());
             } else if (!itemp->dtypep()->skipRefp()->isNonPackedArray()) {
                 iterateCheck(nodep, "Inside Item", itemp, CONTEXT_DET, FINAL, expDTypep,
@@ -4836,6 +4845,92 @@ class WidthVisitor final : public VNVisitor {
             }
         }
         nodep->dtypeFrom(nodep->lhsp());
+    }
+
+    bool isNonNegativeConst(AstNodeExpr* exprp) {
+        exprp = VN_AS(userIterateSubtreeReturnEdits(exprp, WidthVP{SELF, BOTH}.p()), NodeExpr);
+        exprp = V3Const::constifyEdit(exprp);
+        const AstConst* const constp = VN_CAST(exprp, Const);
+        const bool nonNegative = constp && !constp->num().isNegative();
+        VL_DO_DANGLING(exprp->deleteTree(), exprp);
+        return nonNegative;
+    }
+    // Report an unsupported tolerance range and remove it from its list
+    void unsupTolerance(AstNode* nodep, const char* msgp) {
+        if (*msgp) nodep->v3warn(E_UNSUPPORTED, msgp);
+        VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+    }
+    void visit(AstInsideTolerance* nodep) override {
+        // IEEE 1800-2023 11.4.13 tolerance range
+        if (m_vup->prelim()) {
+            userIterateAndNext(nodep->centerp(), WidthVP{SELF, BOTH}.p());
+            userIterateAndNext(nodep->tolerancep(), WidthVP{SELF, BOTH}.p());
+            nodep->dtypeFrom(nodep->centerp());
+        }
+        if (!m_vup->final()) return;
+        const AstNodeDType* const cmpDTypep = m_vup->dtypeNullp();
+        AstNodeExpr* const centerp = nodep->centerp();
+        const auto hasSideEffects = [](AstNodeExpr* exprp) {
+            return !exprp->isPure() || exprp->exists([](const AstNode* np) {
+                return VN_IS(np, Rand) || VN_IS(np, NodeFTaskRef);
+            });
+        };
+        const auto hasUnbounded = [](AstNodeExpr* exprp) {
+            return exprp->exists([](const AstUnbounded*) { return true; });
+        };
+        const char* unsupp = nullptr;
+        if (hasUnbounded(centerp) || hasUnbounded(nodep->tolerancep())) {
+            unsupp = "";  // Already reported
+        } else if (!cmpDTypep) {
+            unsupp = "Unsupported: tolerance range in a self-determined context";
+        } else if (hasSideEffects(centerp) || hasSideEffects(nodep->tolerancep())) {
+            unsupp = "Unsupported: tolerance range with side effects";
+        } else if (centerp->isDouble() != cmpDTypep->isDouble()) {
+            unsupp = "Unsupported: tolerance range mixing real and integral types";
+        } else if (!centerp->isDouble() && centerp->width() < cmpDTypep->width()) {
+            unsupp = "Unsupported: tolerance range center narrower than the compared value";
+        }
+        if (unsupp) {
+            unsupTolerance(nodep, unsupp);
+            return;
+        }
+        FileLine* const fl = nodep->fileline();
+        AstNodeDType* const dtypep = centerp->dtypep();
+        AstNodeExpr* tolp = nodep->tolerancep()->cloneTreePure(false);
+        if (tolp->isDouble() && !centerp->isDouble()) {
+            AstNodeExpr* const zerop = new AstConst{fl, AstConst::RealDouble{}, 0.0};
+            tolp = new AstCond{fl, new AstGteD{fl, tolp, zerop},
+                               new AstFloorD{fl, tolp->cloneTreePure(false)},
+                               new AstCeilD{fl, tolp->cloneTreePure(false)}};
+        }
+        AstNodeDType* const tolDTypep
+            = dtypep->widthSized()
+                  ? dtypep
+                  : nodep->findBitOrLogicDType(dtypep->width(), dtypep->width(), dtypep->numeric(),
+                                               dtypep->isFourstate());
+        tolp = new AstCast{fl, tolp, tolDTypep};
+        AstNodeExpr* const lop
+            = new AstCast{fl, new AstSub{fl, centerp->cloneTreePure(false), tolp}, dtypep};
+        AstNodeExpr* const hip = new AstCast{
+            fl, new AstAdd{fl, centerp->cloneTreePure(false), tolp->cloneTreePure(false)}, dtypep};
+        AstNodeExpr* const orderedp
+            = new AstLte{fl, lop->cloneTreePure(false), hip->cloneTreePure(false)};
+        AstInsideRange* const newp = new AstInsideRange{
+            fl, new AstCond{fl, orderedp, lop, hip},
+            new AstCond{fl, orderedp->cloneTreePure(false), hip->cloneTreePure(false),
+                        lop->cloneTreePure(false)}};
+        if (dtypep->isSigned() && !cmpDTypep->isSigned()
+            && !isNonNegativeConst(newp->lhsp()->cloneTreePure(false))) {
+            VL_DO_DANGLING(newp->deleteTree(), newp);
+            unsupTolerance(nodep,
+                           "Unsupported: tolerance range with a signed center and a possibly"
+                           " negative bound compared unsigned");
+            return;
+        }
+        nodep->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        userIterate(newp, WidthVP{CONTEXT_DET, PRELIM}.p());
+        userIterate(newp, m_vup);
     }
 
     void visit(AstIfaceRefDType* nodep) override {
@@ -7758,6 +7853,10 @@ class WidthVisitor final : public VNVisitor {
         for (CaseItem* const itemp : VNList<CaseItem>{itemsp}) {
             for (AstNode* const condp : itemp->condspList()) {
                 if (condp->dtypep() == subDTypep) continue;
+                // A tolerance range keeps the case type; a mismatch is unsupported
+                if (VN_IS(condp, InsideTolerance) && condp->isDouble() != subDTypep->isDouble()) {
+                    continue;
+                }
 
                 if (condp->dtypep()->isDouble() || subDTypep->isDouble()) {
                     subDTypep = casep->findDoubleDType();
@@ -7777,8 +7876,19 @@ class WidthVisitor final : public VNVisitor {
         // Apply width
         iterateCheck(casep, "Case expression", exprp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
         for (CaseItem* const itemp : VNList<CaseItem>{itemsp}) {
+            const bool isDefault = itemp->isDefault();
             for (AstNode* const condp : itemp->condspList()) {
-                iterateCheck(casep, "Case Item", condp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
+                if (VN_IS(condp, InsideTolerance) && subDTypep->isDouble() && condp->isDouble()) {
+                    unsupTolerance(condp, "Unsupported: tolerance range in real case inside");
+                } else if (VN_IS(condp, InsideTolerance)) {
+                    userIterate(condp, WidthVP{subDTypep, FINAL}.p());
+                } else {
+                    iterateCheck(casep, "Case Item", condp, CONTEXT_DET, FINAL, subDTypep,
+                                 EXTEND_EXP);
+                }
+            }
+            if (!isDefault && itemp->isDefault()) {
+                VL_DO_DANGLING(pushDeletep(itemp->unlinkFrBack()), itemp);
             }
         }
     }
