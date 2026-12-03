@@ -161,9 +161,11 @@ class ConstraintExprVisitor final : public VNVisitor {
     VMemberMap& m_memberMap;  // Member names cached for fast lookup
     bool m_structSel = false;  // Marks when inside structSel
                                // (used to format "%s.%s" for struct arrays and nested structs)
+    bool m_inSoft = false;  // Inside a soft constraint
     bool m_deferRandModeHoist = false;  // Wait for the complete struct member path
     std::set<std::string>& m_writtenVars;  // Track which variable paths have write_var generated
                                            // (shared across all constraints)
+    const std::unordered_set<const AstVar*>& m_sizedVarps;  // Arrays a size() constrains
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
@@ -2552,7 +2554,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
-        iterateChildren(nodep);
+        {
+            VL_RESTORER(m_inSoft);
+            m_inSoft = nodep->isSoft();
+            iterateChildren(nodep);
+        }
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2727,7 +2733,10 @@ class ConstraintExprVisitor final : public VNVisitor {
                 const int elemWidth = elemDtp->width();
                 const int hexDigits = (elemWidth + 3) / 4;
 
-                const std::string zeroIdentity = "#x" + std::string(hexDigits, '0');
+                // The zero of an empty array that no size() constrains, exact in a hard constraint
+                const bool exactZero = elemWidth % 4 && !m_inSoft && !m_sizedVarps.count(arrVarp);
+                const std::string zeroIdentity = exactZero ? "#b" + std::string(elemWidth, '0')
+                                                           : "#x" + std::string(hexDigits, '0');
                 const std::string oneIdentity = "#x" + std::string(hexDigits - 1, '0') + "1";
                 const std::string allOnesIdentity = "#x" + std::string(hexDigits, 'f');
 
@@ -3062,6 +3071,7 @@ public:
     explicit ConstraintExprVisitor(AstClass* classp, VMemberMap& memberMap, AstNode* nodep,
                                    AstBegin* inlineInitp, AstVar* genp, AstVar* randModeVarp,
                                    std::set<std::string>& writtenVars,
+                                   const std::unordered_set<const AstVar*>& sizedVarps,
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
@@ -3073,6 +3083,7 @@ public:
         , m_randModeVarp{randModeVarp}
         , m_memberMap{memberMap}
         , m_writtenVars{writtenVars}
+        , m_sizedVarps{sizedVarps}
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
@@ -3090,10 +3101,46 @@ public:
 };
 
 //######################################################################
+// Collects the arrays whose size() a constraint or an inline 'with' reads
+
+class SolverSizedArrayVisitor final : public VNVisitorConst {
+    std::unordered_set<const AstVar*>& m_varps;  // Result
+    bool m_inConstraint = false;  // Under a constraint or a 'with' clause
+
+    void visit(AstConstraint* nodep) override {
+        VL_RESTORER(m_inConstraint);
+        m_inConstraint = true;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstWith* nodep) override {
+        VL_RESTORER(m_inConstraint);
+        m_inConstraint = true;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstCMethodHard* nodep) override {
+        const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
+        if (m_inConstraint && refp
+            && (nodep->method() == VCMethod::DYN_SIZE
+                || nodep->method() == VCMethod::ASSOC_SIZE)) {
+            m_varps.emplace(refp->varp());
+        }
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    SolverSizedArrayVisitor(AstNetlist* nodep, std::unordered_set<const AstVar*>& varps)
+        : m_varps{varps} {
+        iterateConst(nodep);
+    }
+};
+
+//######################################################################
 // SMT-LIB solver back-end
 
 class SolverSmtLowering final : public V3SolverLowering {
     // STATE
+    std::unordered_set<const AstVar*> m_sizedVarps;  // Arrays a size() constrains
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
@@ -4046,7 +4093,9 @@ public:
     // CONSTRUCTORS
     SolverSmtLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames,
                       const RandModeVars& modeVars, VNDeleter& deleter)
-        : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter} {}
+        : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter} {
+        SolverSizedArrayVisitor{v3Global.rootp(), m_sizedVarps};
+    }
     ~SolverSmtLowering() override = default;
 
     // V3SolverLowering
@@ -4133,10 +4182,19 @@ public:
                     AstBegin* const holderp = SmtUtil::newItemsHolderp(
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
-                    ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                    ConstraintExprVisitor{classp,
+                                          m_memberMap,
+                                          holderp->declsp(),
+                                          nullptr,
+                                          genp,
+                                          randModeVarp,
+                                          m_writtenVars,
+                                          m_sizedVarps,
+                                          &m_uniqueConstraintId,
+                                          m_uniqueNames,
+                                          randomizep,
+                                          &sizeArrays,
+                                          prepareArraysTaskp};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4401,10 +4459,10 @@ public:
         // class-level size-constrained arrays.
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
-        ConstraintExprVisitor{
-            classp,        m_memberMap,  holderp->declsp(), setupBlockp,
-            localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+        ConstraintExprVisitor{classp,        m_memberMap,  holderp->declsp(),
+                              setupBlockp,   localGenp,    randModeVarp,
+                              m_writtenVars, m_sizedVarps, &m_uniqueConstraintId,
+                              m_uniqueNames, nullptr,      &allSizeArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -4556,6 +4614,7 @@ public:
                                   localGenp,
                                   randModeVarp,
                                   m_writtenVars,
+                                  m_sizedVarps,
                                   &m_uniqueConstraintId,
                                   m_uniqueNames,
                                   nullptr};
@@ -4605,9 +4664,10 @@ public:
         randomizeFuncp->addStmtsp(setupBlockp);
         {
             expandUniqueElementList(holderp->declsp());
-            ConstraintExprVisitor{
-                nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+            ConstraintExprVisitor{nullptr,       m_memberMap,  holderp->declsp(),
+                                  setupBlockp,   stdrandp,     nullptr,
+                                  m_writtenVars, m_sizedVarps, &m_uniqueConstraintId,
+                                  m_uniqueNames, nullptr};
             SmtUtil::replaceWithLowered(holderp);
         }
         AstCExpr* const solverCallp = new AstCExpr{fl};
