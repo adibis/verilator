@@ -1,9 +1,27 @@
+%Error: t/t_constraint_extern_bad.v:24:20: Package/class for 'External definition :: reference' not found: 'Other'
+   24 | constraint Packet::Other::c { x == 2; }   
+      |                    ^~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_constraint_extern_bad.v:24:27: Extern declaration's scope is not a defined class
+   24 | constraint Packet::Other::c { x == 2; }   
+      |                           ^
 %Error-PROTOTYPEMIS: t/t_constraint_extern_bad.v:8:21: Definition not found for extern prototype 'missing_bad'
     8 |   extern constraint missing_bad;
       |                     ^~~~~~~~~~~
                      ... For error description see https://verilator.org/warn/PROTOTYPEMIS?v=latest
-%Error: t/t_constraint_extern_bad.v:11:20: extern not found that declares 'missing_extern'
-   11 | constraint Packet::missing_extern { }
+%Error: t/t_constraint_extern_bad.v:15:27: extern not found that declares 'missing_inner'
+   15 | constraint Packet::Inner::missing_inner { }
+      |                           ^~~~~~~~~~~~~
+%Error: t/t_constraint_extern_bad.v:13:20: extern not found that declares 'missing_extern'
+   13 | constraint Packet::missing_extern { }
       |                    ^~~~~~~~~~~~~~
-        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_constraint_extern_bad.v:24:27: extern not found that declares 'c'
+   24 | constraint Packet::Other::c { x == 2; }   
+      |                           ^
+%Error: t/t_constraint_extern_bad.v:24:31: Can't find definition of variable: 'x'
+   24 | constraint Packet::Other::c { x == 2; }   
+      |                               ^
+%Error: t/t_constraint_extern_bad.v:24:20: Package/class for ':: reference' not found: 'Other'
+   24 | constraint Packet::Other::c { x == 2; }   
+      |                    ^~~~~
 %Error: Exiting due to

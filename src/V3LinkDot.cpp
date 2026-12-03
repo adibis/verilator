@@ -1942,27 +1942,24 @@ class LinkDotFindVisitor final : public VNVisitor {
         // Change to appropriate package if extern declaration (vs definition)
         VSymEnt* upSymp = m_curSymp;
         if (nodep->classOrPackagep()) {
-            AstClassOrPackageRef* const cpackagerefp
-                = VN_CAST(nodep->classOrPackagep(), ClassOrPackageRef);
-            if (!cpackagerefp) {
-                nodep->v3warn(E_UNSUPPORTED,
-                              "Unsupported: extern constraint definition with class-in-class");
+            AstNode* outerp = nodep->classOrPackagep();
+            while (AstDot* const dotp = VN_CAST(outerp, Dot)) outerp = dotp->lhsp();
+            AstClassOrPackageRef* const outerRefp = VN_AS(outerp, ClassOrPackageRef);
+            m_statep->resolveClassOrPackage(m_curSymp, outerRefp, true, false,
+                                            "External definition :: reference", true);
+            if (outerp != nodep->classOrPackagep()
+                && !VN_IS(outerRefp->classOrPackageSkipp(), Class)) {
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: extern constraint definition with scope"
+                                             " not beginning with a class");
+            } else if (AstClass* const classp = resolveExternClass(nodep->classOrPackagep())) {
+                m_curSymp = m_statep->getNodeSym(classp);
+                upSymp = m_curSymp;
+                // Move it to proper spot under the target class
+                nodep->unlinkFrBack();
+                classp->addMembersp(nodep);
+                nodep->classOrPackagep()->unlinkFrBack()->deleteTree();
             } else {
-                if (!cpackagerefp->classOrPackageSkipp()) {
-                    m_statep->resolveClassOrPackage(m_curSymp, cpackagerefp, true, false,
-                                                    "External definition :: reference");
-                }
-                AstClass* const classp = VN_CAST(cpackagerefp->classOrPackageSkipp(), Class);
-                if (!classp) {
-                    nodep->v3error("Extern declaration's scope is not a defined class");
-                } else {
-                    m_curSymp = m_statep->getNodeSym(classp);
-                    upSymp = m_curSymp;
-                    // Move it to proper spot under the target class
-                    nodep->unlinkFrBack();
-                    classp->addMembersp(nodep);
-                    nodep->classOrPackagep()->unlinkFrBack()->deleteTree();
-                }
+                nodep->v3error("Extern declaration's scope is not a defined class");
             }
         }
         // Set the class as package for iteration
