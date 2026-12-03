@@ -60,9 +60,15 @@ class RandModeVars final {
     std::unordered_map<AstClass*, AstVar*> m_staticConstraintModeVars;
     // Static rand_mode array per root class
     std::unordered_map<AstClass*, AstVar*> m_staticRandModeVars;
+    // Classes implementing an interface class, and extending none, that hold their own
+    // randomization state
+    std::unordered_set<const AstClass*> m_implementsRoots;
 
 public:
     // METHODS
+    void addImplementsRoot(const AstClass* classp) { m_implementsRoots.emplace(classp); }
+    // The base class that holds a class's randomization state, or nullptr if the class does
+    AstClass* stateBasep(const AstClass* classp) const VL_MT_DISABLED;
     void addStaticConstraintModeVar(AstClass* classp, AstVar* varp) {
         m_staticConstraintModeVars.emplace(classp, varp);
     }
