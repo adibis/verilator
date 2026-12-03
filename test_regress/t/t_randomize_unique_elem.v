@@ -51,11 +51,75 @@ endclass
 
 class UniqueElemSingle;
   rand bit [3:0] val[4];
+  rand bit [3:0] row1[2][1];
 
   constraint unique_single_con {unique {val[0]};}
+  constraint unique_row1_con {unique {row1[1]};}
 
   function new();
   endfunction
+endclass
+
+// Each row of a fixed-size multidimensional array holds distinct values
+class UniqueRowForeach;
+  rand bit [4:0] grid[3][3];
+  constraint c1 {foreach (grid[i, j]) grid[i][j] inside {[1 : 9]};}
+  constraint c2 {foreach (grid[i]) unique {grid[i]};}
+endclass
+
+class UniqueRowConst;
+  rand bit [6:0] g[3:1][2:5];
+  constraint c1 {foreach (g[i, j]) g[i][j] < 4;}
+  constraint c2 {unique {g[2]};}
+endclass
+
+class UniqueRowPigeonhole;
+  rand bit [4:0] grid[3][3];
+  constraint c1 {foreach (grid[i, j]) grid[i][j] inside {[1 : 2]};}
+  constraint c2 {foreach (grid[i]) unique {grid[i]};}
+endclass
+
+class UniqueRowCond;
+  rand bit en;
+  rand bit [2:0] g[2][3];
+  constraint c1 {foreach (g[i, j]) g[i][j] < 3;}
+  constraint c2 {
+    if (en) unique {g[1]};
+    else g[1][0] == g[1][1];
+  }
+endclass
+
+class UniqueRowStatic;
+  static rand bit [2:0] g[2][2];
+  rand bit [2:0] x;
+  constraint c {unique {g[1]}; x == 1;}
+endclass
+
+class UniqueRowOffset;
+  rand bit [2:0] g[-2:0][3];
+  constraint c1 {foreach (g[i, j]) g[i][j] < 3;}
+  constraint c2 {foreach (g[i]) unique {g[i]};}
+endclass
+
+class RowIndexHolder;
+  int idx;
+endclass
+
+class UniqueRowNullIndex;
+  rand bit [1:0] g[1][2];
+  rand bit x;
+  RowIndexHolder h;
+  bit gate;
+  constraint c {
+    if (gate) unique {g[h.idx]};
+    else x == 1;
+  }
+endclass
+
+class UniqueRowStaticInline;
+  static rand bit [1:0] g[1][2];
+  rand bit x;
+  constraint c {x == 1;}
 endclass
 
 module t;
@@ -83,6 +147,104 @@ module t;
     repeat (5) begin
       randomize_result = uesgl.randomize();
       `checkd(randomize_result, 1);
+    end
+
+    begin
+      automatic UniqueRowForeach urf = new;
+      repeat (20) begin
+        randomize_result = urf.randomize();
+        `checkd(randomize_result, 1);
+        foreach (urf.grid[i]) begin
+          `checkd(urf.grid[i][0] != urf.grid[i][1], 1);
+          `checkd(urf.grid[i][0] != urf.grid[i][2], 1);
+          `checkd(urf.grid[i][1] != urf.grid[i][2], 1);
+        end
+      end
+    end
+
+    begin
+      automatic UniqueRowConst urc = new;
+      automatic int dups = 0;
+      repeat (20) begin
+        randomize_result = urc.randomize();
+        `checkd(randomize_result, 1);
+        for (int a = 2; a <= 5; a++) begin
+          for (int b = a + 1; b <= 5; b++) begin
+            `checkd(urc.g[2][a] != urc.g[2][b], 1);
+            if (urc.g[1][a] == urc.g[1][b]) dups++;
+          end
+        end
+      end
+      // Other rows stay unconstrained
+      `checkd(dups > 0, 1);
+    end
+
+    begin
+      automatic UniqueRowPigeonhole urp = new;
+      randomize_result = urp.randomize();
+      `checkd(randomize_result, 0);
+    end
+
+    begin
+      automatic UniqueRowCond urd = new;
+      automatic int ens = 0;
+      repeat (40) begin
+        randomize_result = urd.randomize();
+        `checkd(randomize_result, 1);
+        if (urd.en) begin
+          ens++;
+          `checkd(urd.g[1][0] != urd.g[1][1], 1);
+          `checkd(urd.g[1][0] != urd.g[1][2], 1);
+          `checkd(urd.g[1][1] != urd.g[1][2], 1);
+        end else begin
+          `checkd(urd.g[1][0], urd.g[1][1]);
+        end
+      end
+      `checkd(ens > 0 && ens < 40, 1);
+    end
+
+    begin
+      automatic UniqueRowOffset uro = new;
+      repeat (20) begin
+        randomize_result = uro.randomize() with {unique {g[-1]};};
+        `checkd(randomize_result, 1);
+        foreach (uro.g[i]) begin
+          `checkd(uro.g[i][0] != uro.g[i][1], 1);
+          `checkd(uro.g[i][0] != uro.g[i][2], 1);
+          `checkd(uro.g[i][1] != uro.g[i][2], 1);
+        end
+      end
+    end
+
+    begin
+      automatic UniqueRowNullIndex urn = new;
+      urn.g.rand_mode(1);
+      randomize_result = urn.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(urn.x, 1);
+    end
+
+    begin
+      automatic UniqueRowStaticInline usi = new;
+      automatic bit en = 0;
+      usi.g.rand_mode(0);
+      randomize_result = usi.randomize() with {
+        if (en) {
+          unique {g[0]};
+        }
+      };
+      `checkd(randomize_result, 1);
+      `checkd(usi.x, 1);
+    end
+
+    begin
+      automatic UniqueRowStatic urs = new;
+      UniqueRowStatic::g = '{'{0, 0}, '{0, 1}};
+      urs.g.rand_mode(0);
+      randomize_result = urs.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(urs.x, 1);
+      `checkd(UniqueRowStatic::g[1][1], 1);
     end
 
     $write("*-* All Finished *-*\n");
