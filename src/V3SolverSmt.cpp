@@ -1801,6 +1801,72 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    // Member leaves get no enum domain or randc cycle history
+    static bool isMemberwiseStructDType(AstNodeDType* dtypep) {
+        AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
+        if (!structp || structp->packed()) return false;
+        for (AstMemberDType* const memberp : structp->memberspList()) {
+            AstNodeDType* const subDTypep = memberp->subDTypep()->skipRefp();
+            const bool isEnum = VN_IS(memberp->subDTypep()->skipRefToEnump(), EnumDType);
+            const bool isPlainLeaf = subDTypep->isIntegralOrPacked() && !isEnum;
+            if (!memberp->rand().isRand() || memberp->rand().isRandC()
+                || (!isPlainLeaf && !isMemberwiseStructDType(subDTypep))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    static bool isMemberwiseOperand(const AstNodeExpr* exprp) {
+        if (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+            return !selp->bitp()->user1() && selp->bitp()->isPure()
+                   && isMemberwiseOperand(selp->fromp());
+        }
+        if (const AstStructSel* const selp = VN_CAST(exprp, StructSel)) {
+            return selp->memberp()->rand().isRandomizable() && isMemberwiseOperand(selp->fromp());
+        }
+        // Omitted static properties can still be written by the solver
+        const AstVarRef* const refp = VN_CAST(exprp, VarRef);
+        return refp && !(refp->user1() && refp->varp()->lifetime().isStatic());
+    }
+    static AstStructSel* newMemberSelp(AstNodeExpr* exprp, AstMemberDType* memberp) {
+        AstStructSel* const selp
+            = new AstStructSel{exprp->fileline(), exprp->cloneTreePure(false), memberp};
+        selp->user1(exprp->user1());
+        return selp;
+    }
+    // The solver has no variable for a whole struct
+    void visitEqNeq(AstNodeBiop* nodep) {
+        if (editFormat(nodep)) return;
+        AstNodeExpr* const lhsp = nodep->lhsp();
+        AstNodeExpr* const rhsp = nodep->rhsp();
+        if (!isMemberwiseStructDType(lhsp->dtypep()) || !isMemberwiseOperand(lhsp)
+            || !isMemberwiseOperand(rhsp)) {
+            editSMT(nodep, lhsp, rhsp);
+            return;
+        }
+        FileLine* const fl = nodep->fileline();
+        const bool isEq = VN_IS(nodep, Eq);
+        AstNodeExpr* newp = nullptr;
+        for (AstMemberDType* const memberp :
+             VN_AS(lhsp->dtypep()->skipRefp(), StructDType)->memberspList()) {
+            AstStructSel* const lselp = newMemberSelp(lhsp, memberp);
+            AstStructSel* const rselp = newMemberSelp(rhsp, memberp);
+            AstNodeExpr* cmpp = isEq ? static_cast<AstNodeExpr*>(new AstEq{fl, lselp, rselp})
+                                     : new AstNeq{fl, lselp, rselp};
+            cmpp->user1(lselp->user1() || rselp->user1());
+            if (newp) {
+                cmpp = isEq ? static_cast<AstNodeExpr*>(new AstLogAnd{fl, newp, cmpp})
+                            : new AstLogOr{fl, newp, cmpp};
+                cmpp->user1(true);
+            }
+            newp = cmpp;
+        }
+        nodep->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(newp);
+    }
+    void visit(AstEq* nodep) override { visitEqNeq(nodep); }
+    void visit(AstNeq* nodep) override { visitEqNeq(nodep); }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());
