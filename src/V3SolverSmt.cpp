@@ -3098,6 +3098,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
+    std::unordered_map<const AstConstraint*, VInsertionSet<AstVar*>> m_sizeRefArrays;
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
 
     // METHODS
@@ -3227,6 +3228,18 @@ class SolverSmtLowering final : public V3SolverLowering {
         AstVar* const modeVarp = constrp->isStatic() ? getStaticConstraintModeVar(classp)
                                                      : getConstraintModeVar(classp);
         return RandModeVars::wrapIfMode(rmode, modeVarp, stmtp);
+    }
+    AstNodeExpr* newConstraintModeRead(AstClass* classp, const AstConstraint* const constrp) {
+        FileLine* const fl = constrp->fileline();
+        const RandomizeMode rmode = {.asUQuad = constrp->user1()};
+        if (!rmode.usesMode) return new AstConst{fl, AstConst::BitTrue{}};
+        AstVar* const modeVarp = constrp->isStatic() ? getStaticConstraintModeVar(classp)
+                                                     : getConstraintModeVar(classp);
+        AstDynArraySel* const atp = new AstDynArraySel{
+            fl, new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule), modeVarp, VAccess::READ},
+            new AstConst{fl, rmode.index}};
+        atp->dtypeSetUInt32();
+        return atp;
     }
     AstTask* newSetupConstraintTask(AstClass* const nodep, const std::string& name) {
         AstTask* const taskp = new AstTask{nodep->fileline(), name + "_setup_constraint"};
@@ -3951,9 +3964,16 @@ class SolverSmtLowering final : public V3SolverLowering {
     }
 
     void addFrozenSizePin(FileLine* const fl, AstVar* const arrVarp, AstFunc* const randomizep,
-                          AstVar* const genp, AstVar* const randModeVarp) {
+                          AstVar* const genp, AstVar* const randModeVarp, AstNodeExpr* sizeFreep) {
         const RandomizeMode rmode = {.asUQuad = arrVarp->user1()};
-        if (!rmode.usesMode) return;
+        if (rmode.usesMode) {
+            sizeFreep
+                = newGateAnd(fl, newModeBitRead(arrVarp, nullptr, randModeVarp, fl), sizeFreep);
+        }
+        if (VN_IS(sizeFreep, Const)) {
+            VL_DO_DANGLING(pushDeletep(sizeFreep), sizeFreep);
+            return;
+        }
         AstVar* const sizeVarp = VN_AS(arrVarp->user4p(), Var);
         AstNodeModule* const arrClassp = VN_AS(arrVarp->user2p(), NodeModule);
         AstNodeModule* const sizeClassp = VN_AS(sizeVarp->user2p(), NodeModule);
@@ -3965,9 +3985,8 @@ class SolverSmtLowering final : public V3SolverLowering {
             fl, new AstVarRef{fl, arrClassp, arrVarp, VAccess::READ}, sizeMethod};
         currentSizep->dtypep(sizeVarp->dtypep());
         randomizep->addStmtsp(new AstAssign{fl, sizeWritep, currentSizep});
-        AstNodeExpr* const modep = newModeBitRead(arrVarp, nullptr, randModeVarp, fl);
         randomizep->addStmtsp(
-            new AstIf{fl, new AstLogNot{fl, modep}, newPinSizeVariable(fl, arrVarp, genp)});
+            new AstIf{fl, new AstLogNot{fl, sizeFreep}, newPinSizeVariable(fl, arrVarp, genp)});
     }
 
     void collectSizeConstrainedArrays(AstClass* classp,
@@ -4010,19 +4029,12 @@ class SolverSmtLowering final : public V3SolverLowering {
         return callp;
     }
 
-    AstVar* addSizeSolvep(AstFunc* const randomizep, AstVar* const genp,
-                          AstVar* const randModeVarp,
-                          const VInsertionSet<AstVar*>& sizeArrayVars) {
+    AstVar* addSizeSolvep(AstFunc* const randomizep, AstVar* const genp) {
         FileLine* const fl = randomizep->fileline();
         AstVar* const sizeOkVarp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vsize_ok",
                                               randomizep->findBasicDType(VBasicDTypeKwd::BIT)};
         sizeOkVarp->funcLocal(true);
         randomizep->addDeclsp(sizeOkVarp);
-        // A disabled array keeps its current size. Pin its size proxy before solving so
-        // an incompatible size constraint fails instead of resizing the frozen array.
-        for (AstVar* const arrVarp : sizeArrayVars) {
-            addFrozenSizePin(fl, arrVarp, randomizep, genp, randModeVarp);
-        }
         randomizep->addStmtsp(new AstAssign{fl, new AstVarRef{fl, sizeOkVarp, VAccess::WRITE},
                                             newSolverCallp(genp)});
         return sizeOkVarp;
@@ -4069,6 +4081,9 @@ public:
                 return;
             }
             AstVar* const queueVarp = queueVarRefp->varp();
+            if (!VN_IS(queueVarp->dtypep()->skipRefp(), AssocArrayDType)) {
+                m_sizeRefArrays[constrp].insert(queueVarp);
+            }
             bool wasCreated = false;
             AstVar* const sizeVarp
                 = createOrGetSizeVar(classp, queueVarp, fl, nodep->findIntDType(), wasCreated);
@@ -4110,6 +4125,8 @@ public:
             // Phase 1: Process all constraints (create tasks, run ConstraintExprVisitor)
             // Setup task refs are NOT added to setupAllTaskp here -- done in phase 2
             AstTask* const prepareArraysTaskp = createPrepareConstrainedArraysTask(nodep);
+            VInsertionSet<AstVar*> sizeRefArrays;
+            std::unordered_map<AstVar*, AstNodeExpr*> sizeFreeps;
             nodep->foreachMember([&](AstClass* const classp, AstConstraint* const constrp) {
                 AstTask* taskp = VN_AS(constrp->user2p(), Task);
                 if (!taskp) {
@@ -4117,6 +4134,18 @@ public:
                     constrp->user2p(taskp);
                 }
 
+                const auto refsIt = m_sizeRefArrays.find(constrp);
+                if (refsIt != m_sizeRefArrays.end()) {
+                    for (AstVar* const arrVarp : refsIt->second) {
+                        AstNodeExpr* const modep = newConstraintModeRead(nodep, constrp);
+                        const auto pair = sizeFreeps.emplace(arrVarp, modep);
+                        if (pair.second) {
+                            sizeRefArrays.insert(arrVarp);
+                        } else {
+                            pair.first->second = newGateOr(fl, pair.first->second, modep);
+                        }
+                    }
+                }
                 if (AstTask* const resizeTaskp = VN_CAST(constrp->user3p(), Task)) {
                     AstTask* const resizeAllTaskp = getCreateAggrResizeTask(nodep);
                     AstTaskRef* const resizeTaskRefp
@@ -4212,10 +4241,27 @@ public:
             }
             AstTaskRef* const setupTaskRefp = new AstTaskRef{fl, setupAllTaskp};
             randomizep->addStmtsp(setupTaskRefp->makeStmt());
+            for (AstVar* const arrVarp : sizeArrayVars) {
+                if (sizeFreeps.emplace(arrVarp, new AstConst{fl, AstConst::BitTrue{}}).second) {
+                    sizeRefArrays.insert(arrVarp);
+                }
+            }
+            // Avoid pinning ambiguous inherited sizes
+            std::unordered_map<std::string, AstVar*> sizeNames;
+            for (AstVar* const arrVarp : sizeRefArrays) {
+                const auto pair = sizeNames.emplace(arrVarp->name(), arrVarp);
+                if (pair.second) continue;
+                for (AstVar* const sharedp : {pair.first->second, arrVarp}) {
+                    pushDeletep(sizeFreeps[sharedp]);
+                    sizeFreeps[sharedp] = new AstConst{fl, AstConst::BitTrue{}};
+                }
+            }
+            for (AstVar* const arrVarp : sizeRefArrays) {
+                addFrozenSizePin(fl, arrVarp, randomizep, genp, randModeVarp, sizeFreeps[arrVarp]);
+            }
 
             if (!sizeArrayVars.empty()) {
-                AstVar* const sizeOkVarp
-                    = addSizeSolvep(randomizep, genp, randModeVarp, sizeArrayVars);
+                AstVar* const sizeOkVarp = addSizeSolvep(randomizep, genp);
                 if (AstTask* const resizeAllTaskp
                     = VN_AS(m_memberMap.findMember(nodep, "__Vresize_constrained_arrays"), Task)) {
                     randomizep->addStmtsp(
@@ -4441,8 +4487,11 @@ public:
             randomizeFuncp->addDeclsp(finalOkVarp);
 
             // First pass: solve to determine sizes
-            AstVar* const sizeOkVarp
-                = addSizeSolvep(randomizeFuncp, localGenp, randModeVarp, allSizeArrays);
+            for (AstVar* const arrVarp : allSizeArrays) {
+                addFrozenSizePin(fl, arrVarp, randomizeFuncp, localGenp, randModeVarp,
+                                 new AstConst{fl, AstConst::BitTrue{}});
+            }
+            AstVar* const sizeOkVarp = addSizeSolvep(randomizeFuncp, localGenp);
 
             // Resize constrained arrays before rebuilding constraints: both any
             // class-wide resize task (class-level size constraints) and this
