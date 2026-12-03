@@ -2364,12 +2364,26 @@ class RandomizeVisitor final : public VNVisitor {
         if (tmpVarps) {
             UASSERT_OBJ(storeStmtsp && setStmtsp && restoreStmtsp, nodep, "Should have stmts");
             VNRelinker relinker;
-            m_stmtp->unlinkFrBack(&relinker);
             AstNode* const stmtsp = storeStmtsp;
             stmtsp->addNext(setStmtsp);
-            stmtsp->addNext(m_stmtp);
-            stmtsp->addNext(restoreStmtsp);
-            relinker.relink(stmtsp);
+            if (m_stmtp) {
+                m_stmtp->unlinkFrBack(&relinker);
+                stmtsp->addNext(m_stmtp);
+                stmtsp->addNext(restoreStmtsp);
+                relinker.relink(stmtsp);
+            } else {
+                FileLine* const fl = nodep->fileline();
+                AstVar* const resultVarp = new AstVar{
+                    fl, VVarType::BLOCKTEMP, m_uniqueNames.get("__Vrandomize"), nodep->dtypep()};
+                resultVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+                tmpVarps->addNext(resultVarp);
+                nodep->unlinkFrBack(&relinker);
+                stmtsp->addNext(
+                    new AstAssign{fl, new AstVarRef{fl, resultVarp, VAccess::WRITE}, nodep});
+                stmtsp->addNext(restoreStmtsp);
+                relinker.relink(new AstExprStmt{fl, VN_AS(stmtsp, NodeStmt),
+                                                new AstVarRef{fl, resultVarp, VAccess::READ}});
+            }
             // After relinking, so the function body is complete
             addTempVarsp(tmpVarps);
         }
