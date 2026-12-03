@@ -675,6 +675,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         return selp;
     }
 
+    // Width of an index selecting from the array, which sets the digits of element names
+    static int selectIndexWidth(const AstUnpackArrayDType* dtypep) {
+        return V3Number::log2b(dtypep->hi() - std::min(dtypep->lo(), 0)) + 1;
+    }
     // Convert expression to target width using extend or truncate as needed
     static AstNodeExpr* adjustWidth(FileLine* fl, AstNodeExpr* exprp, int targetWidth,
                                     VSigning targetSigning) {
@@ -955,7 +959,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         FileLine* const fl = varp->fileline();
         AstNodeModule* const varClassp = VN_AS(varp->user2p(), NodeModule);
         const std::string idxFmt
-            = isUnpackedClassRefArray ? "%0x" : keyHexFormat(iterVarp->dtypep()->skipRefp());
+            = isUnpackedClassRefArray ? "%x" : keyHexFormat(iterVarp->dtypep()->skipRefp());
+        const int idxWidth
+            = isUnpackedClassRefArray
+                  ? selectIndexWidth(VN_AS(varp->dtypep()->skipRefp(), UnpackArrayDType))
+                  : iterVarp->width();
 
         for (const AstClass* cp = elemClassp; cp;
              cp = cp->extendsp() ? cp->extendsp()->classp() : nullptr) {
@@ -983,7 +991,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                     new AstConst{fl, AstConst::Unsized64{}, static_cast<uint64_t>(memberWidth)});
                 writeVarp->addPinsp(
                     new AstSFormatF{fl, smtName + "." + idxFmt + "." + memberVarp->name(), false,
-                                    new AstVarRef{fl, iterVarp, VAccess::READ}});
+                                    adjustWidth(fl, new AstVarRef{fl, iterVarp, VAccess::READ},
+                                                idxWidth, VSigning::UNSIGNED)});
                 writeVarp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, 0ULL});
                 ifNonNullp->addThensp(writeVarp->makeStmt());
             }
