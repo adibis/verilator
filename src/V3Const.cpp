@@ -1071,7 +1071,7 @@ class ConstVisitor final : public VNVisitor {
         const AstSFormatF* const rhsFmtp = VN_AS(rhsp, SFormatF);
         return lhsFmtp->timeunit() == rhsFmtp->timeunit()
                && lhsFmtp->missingArgChar() == rhsFmtp->missingArgChar() && !lhsFmtp->scopeNamep()
-               && !rhsFmtp->scopeNamep();
+               && !rhsFmtp->scopeNamep() && !lhsFmtp->solverIndex() && !rhsFmtp->solverIndex();
     }
     static AstNodeExpr* formattedStringp(const AstSFormatF* nodep) {
         // The string argument which is all that the format 'nodep' formats, or nullptr

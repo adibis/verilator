@@ -240,6 +240,11 @@ bool EmitCFunc::displayEmitHeader(AstNode* nodep) {
 
 void EmitCFunc::displayNode(AstNode* nodep, AstSFormatF* fmtp,  // fmtp is nullptr for AstScan
                             const string& vformat, AstNode* exprsp, bool isScan) {
+    if (fmtp && fmtp->solverIndex()) {
+        fmtp->v3warn(E_UNSUPPORTED, "Unsupported: Randomized index of dynamic array or queue "
+                                    "element with member select in constraint");
+        return;
+    }
     // Check format, if it exists
     AstNode* formatp = nullptr;  // Runtime format expression
     if (fmtp && fmtp->exprFormat()) {
