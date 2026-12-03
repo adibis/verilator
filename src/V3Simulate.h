@@ -1505,7 +1505,7 @@ private:
         }
         return expr.isCaseEq(item);
     }
-    static bool insideRangeBoundMatches(AstNode* nodep, const V3Number& expr,
+    static bool insideRangeBoundMatches(AstInsideRange* nodep, const V3Number& expr,
                                         const AstNodeExpr* exprp, const V3Number& bound,
                                         const AstNodeExpr* boundp, bool lowerBound) {
         V3Number match{nodep, 1};
@@ -1521,12 +1521,20 @@ private:
             } else {
                 match.opLteS(expr, bound);
             }
-        } else if (lowerBound) {
-            match.opGte(expr, bound);
         } else {
-            match.opLte(expr, bound);
+            // An unsigned compare zero-extends a narrower signed value (IEEE 1800-2023 11.8.2)
+            V3Number value{expr};
+            if (nodep->valueWidth()) {
+                V3Number mask{nodep, expr.width(), 0};
+                mask.setMask(nodep->valueWidth());
+                value.opAnd(expr, mask);
+            }
+            if (lowerBound) {
+                match.opGte(value, bound);
+            } else {
+                match.opLte(value, bound);
+            }
         }
-
         return match.isEqOne();
     }
     bool caseInsideRangeMatches(AstCase* casep, AstInsideRange* rangep) {
