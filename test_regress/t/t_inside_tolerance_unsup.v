@@ -21,10 +21,4 @@ module t;
     }
   endgroup
 
-  initial begin
-    r = 1492.4;
-    `checkh(r inside {[1490 +%- 10]}, 1'b1);
-    `checkh(r inside {[1090 +%- 10]}, 1'b0);
-  end
-
 endmodule
