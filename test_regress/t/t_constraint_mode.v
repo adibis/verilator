@@ -24,14 +24,26 @@ class Qux extends Bar;
     bar = new;
   endfunction
 
+  function int mode_z();
+    return cons_z.constraint_mode();
+  endfunction
+
   function void test;
     logic[1:0] ok = 0;
+    int m;
     cons_x.constraint_mode(1);
     if (cons_x.constraint_mode == 0) $stop;
     cons_y.constraint_mode(0);
     if (cons_y.constraint_mode == 1) $stop;
     bar.cons_x.constraint_mode(0);
     if (bar.cons_x.constraint_mode == 1) $stop;
+    if (!this.cons_x.constraint_mode()) $stop;
+    if (cons_y.constraint_mode()) $stop;
+    if (cons_y.constraint_mode() inside {1}) $stop;
+    m = bar.cons_x.constraint_mode() ? 3 : 4;
+    if (m != 4) $stop;
+    if ($sformatf("%0d%0d", super.cons_x.constraint_mode(), cons_z.constraint_mode()) != "11")
+      $stop;
     for (int i = 0; i < 20; ++i) begin
       x = 11;
       y = 12;
@@ -74,6 +86,14 @@ module t;
     if (bar.cons_y.constraint_mode == 0) $stop;
     qux.cons_z.constraint_mode(0);
     if (qux.cons_z.constraint_mode == 1) $stop;
+    if (qux.mode_z() != 0) $stop;
+    if (qux.cons_z.constraint_mode()) $stop;
+    if (!(bar.cons_y.constraint_mode() inside {1})) $stop;
+    begin
+      bit b;
+      b = bar.cons_y.constraint_mode();
+      if (!b) $stop;
+    end
     qux.bar.cons_y.constraint_mode(0);
     if (qux.bar.cons_y.constraint_mode == 1) $stop;
     for (int i = 0; i < 20; ++i) begin

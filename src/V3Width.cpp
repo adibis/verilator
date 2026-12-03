@@ -6369,7 +6369,7 @@ class WidthVisitor final : public VNVisitor {
                 iterateCheckBool(nodep, "argument", methodArg(nodep, 0), BOTH);
                 nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
             } else {
-                nodep->dtypeSetVoid();
+                nodep->dtypeSetBitUnsized(32, 1, VSigning::SIGNED);
             }
             v3Global.useRandomizeMethods(true);
         } else {
