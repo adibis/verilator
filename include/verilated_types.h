@@ -2247,6 +2247,12 @@ public:
         for (const auto& i : m_storage) out += with_func(0, i);
         return out;
     }
+    template <typename T_Func>
+    WithFuncReturnType<T_Func> r_sum(T_Key index, T_Func with_func) const {
+        WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
+        for (const auto& i : m_storage) out += with_func(index++, i);
+        return out;
+    }
     T_Value r_product() const {
         T_Value out = T_Value(1);
         for (const auto& i : m_storage) out *= i;
@@ -2256,6 +2262,12 @@ public:
     WithFuncReturnType<T_Func> r_product(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(1);
         for (const auto& i : m_storage) out *= with_func(0, i);
+        return out;
+    }
+    template <typename T_Func>
+    WithFuncReturnType<T_Func> r_product(T_Key index, T_Func with_func) const {
+        WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(1);
+        for (const auto& i : m_storage) out *= with_func(index++, i);
         return out;
     }
     T_Value r_and() const {
@@ -2270,6 +2282,12 @@ public:
         for (const auto& i : m_storage) out &= with_func(0, i);
         return out;
     }
+    template <typename T_Func>
+    WithFuncReturnType<T_Func> r_and(T_Key index, T_Func with_func) const {
+        WithFuncReturnType<T_Func> out = ~WithFuncReturnType<T_Func>(0);
+        for (const auto& i : m_storage) out &= with_func(index++, i);
+        return out;
+    }
     T_Value r_or() const {
         T_Value out = T_Value(0);
         for (const auto& i : m_storage) out |= i;
@@ -2281,6 +2299,12 @@ public:
         for (const auto& i : m_storage) out |= with_func(0, i);
         return out;
     }
+    template <typename T_Func>
+    WithFuncReturnType<T_Func> r_or(T_Key index, T_Func with_func) const {
+        WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
+        for (const auto& i : m_storage) out |= with_func(index++, i);
+        return out;
+    }
     T_Value r_xor() const {
         T_Value out = T_Value(0);
         for (const auto& i : m_storage) out ^= i;
@@ -2290,6 +2314,12 @@ public:
     WithFuncReturnType<T_Func> r_xor(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
         for (const auto& i : m_storage) out ^= with_func(0, i);
+        return out;
+    }
+    template <typename T_Func>
+    WithFuncReturnType<T_Func> r_xor(T_Key index, T_Func with_func) const {
+        WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
+        for (const auto& i : m_storage) out ^= with_func(index++, i);
         return out;
     }
 

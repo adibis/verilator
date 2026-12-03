@@ -114,6 +114,71 @@ module t;
     i = q.xor with (item + 1);
     `checkh(i, 32'hb);
 
+    q = '{1, 2, 2, 4, 3};
+    i = q.sum with (item.index);
+    `checkh(i, 32'ha);
+    i = q.sum with (item * item.index);
+    `checkh(i, 32'h1e);
+    i = q.product with (item.index + 1);
+    `checkh(i, 32'h78);
+    i = q.and with (item.index | 8);
+    `checkh(i, 32'h8);
+    i = q.or with (item.index);
+    `checkh(i, 32'h7);
+    i = q.xor with (item.index);
+    `checkh(i, 32'h4);
+
+    begin
+      int d[3:1];
+      int u[1:3];
+      int n[-2:1];
+      d = '{7, 8, 9};
+      u = '{7, 8, 9};
+      n = '{4, 5, 6, 7};
+      i = d.sum with (item * item.index);
+      `checkh(i, 32'd46);
+      i = u.sum with (item * item.index);
+      `checkh(i, 32'd50);
+      i = n.sum with (item * item.index);
+      `checkh(i, -32'sd6);
+      i = n.sum with (int'(item.index > 0));
+      `checkh(i, 32'd1);
+      i = n.product with (item.index < 0 ? 2 : 3);
+      `checkh(i, 32'd36);
+      i = d.product with (item.index);
+      `checkh(i, 32'd6);
+      i = d.and with (item.index | 4);
+      `checkh(i, 32'h4);
+      i = n.or with (item.index);
+      `checkh(i, 32'hffffffff);
+      i = d.xor with (item * item.index);
+      `checkh(i, 32'hc);
+      i = n.sum with (item);
+      `checkh(i, 32'd22);
+    end
+
+    begin
+      int m[-3:-1];
+      real r;
+      m = '{1, 2, 3};
+      i = m.sum with (int'(item.index > 0));
+      `checkh(i, 32'd0);
+      r = m.sum with (real'(item.index));
+      `checkh(r == -6.0, 1'b1);
+      i = m.sum(o) with (o.index + q.sum(p) with (p.index));
+      `checkh(i, 32'd24);
+    end
+
+    begin
+      typedef struct {int val;} s_t;
+      s_t s[2:4];
+      s[2].val = 5;
+      s[3].val = 6;
+      s[4].val = 7;
+      i = s.sum with (item.val * item.index);
+      `checkh(i, 32'd56);
+    end
+
     // map method
     q = '{1, 2, 3, 4, 5};
     qv = q.map() with (item * 2);

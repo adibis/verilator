@@ -977,6 +977,12 @@ public:
         }
         puts("(");
         bool comma = false;
+        const AstUnpackArrayDType* const fromDtp
+            = VN_CAST(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        if (fromDtp && nodep->withp() && nodep->withp()->indexArgRefp()->isSigned()) {
+            puts(cvtToStr(fromDtp->lo()));
+            comma = true;
+        }
         int argNum = 0;
         for (AstNode* const subnodep : nodep->pinspList()) {
             if (comma) puts(", ");

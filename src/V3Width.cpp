@@ -264,6 +264,44 @@ public:
 
 //######################################################################
 
+// Classify the index reads in a 'with' body. A nested 'with' types the reads under it,
+// unless it declares an index of the same name, which hides this one.
+class WidthWithIndexVisitor final : public VNVisitorConst {
+    // STATE
+    const std::string m_name;  // Name of the index argument
+    bool m_nested = false;  // Under a nested 'with'
+    bool m_direct = false;  // Index read outside nested 'with's
+    bool m_captured = false;  // Index read inside a nested 'with'
+    bool m_other = false;  // Another 'with's index read outside nested 'with's
+
+    // VISITORS
+    void visit(AstWith* nodep) override {
+        if (nodep->indexArgRefp()->name() == m_name) return;
+        VL_RESTORER(m_nested);
+        m_nested = true;
+        iterateAndNextConstNull(nodep->exprp());
+    }
+    void visit(AstLambdaArgRef* nodep) override {
+        if (!nodep->index()) return;
+        if (nodep->name() == m_name) {
+            (m_nested ? m_captured : m_direct) = true;
+        } else if (!m_nested) {
+            m_other = true;
+        }
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit WidthWithIndexVisitor(const AstWith* withp)
+        : m_name{withp->indexArgRefp()->name()} {
+        iterateAndNextConstNull(withp->exprp());
+    }
+    bool onlyOwnIndexRead() const { return m_direct && !m_captured && !m_other; }
+};
+
+//######################################################################
+
 #define accept in_WidthVisitor_use_AstNode_iterate_instead_of_AstNode_accept
 
 //######################################################################
@@ -400,6 +438,7 @@ class WidthVisitor final : public VNVisitor {
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
+    bool m_inlineConstraint = false;  // Under an inline constraint block
     const bool m_paramsOnly;  // Computing parameter value; limit operation
     const bool m_doGenerate;  // Do errors later inside generate statement
     bool m_streamConcat = false;  // True if visiting arguments of stream concatenation
@@ -5517,6 +5556,12 @@ class WidthVisitor final : public VNVisitor {
         }
         return nullptr;
     }
+    AstWith* randomizeWithClause(AstNodeFTaskRef* nodep, AstNodeDType* adtypep) {
+        VL_RESTORER(m_inlineConstraint);
+        m_inlineConstraint = true;
+        return methodWithClause(nodep, false, false, adtypep->findVoidDType(),
+                                adtypep->findBitDType(), adtypep);
+    }
     void methodOkArguments(AstNodeFTaskRef* nodep, int minArg, int maxArg) {
         if (AstWith* const withp = nodep->withp()) {
             withp->v3error("'with' not legal on this method");
@@ -6241,8 +6286,7 @@ class WidthVisitor final : public VNVisitor {
         if (nodep->name() == "randomize") {
             VL_RESTORER(m_randomizeFromp);
             m_randomizeFromp = nodep->fromp();
-            withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                     adtypep->findBitDType(), adtypep);
+            withp = randomizeWithClause(nodep, adtypep);
             for (AstArg* const argp : nodep->argspList()) {
                 if (argp->exprp()) userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
             }
@@ -6413,9 +6457,13 @@ class WidthVisitor final : public VNVisitor {
         }
 
         if (methodId) {
-            AstWith* const withp
-                = methodWithClause(nodep, false, false, adtypep->subDTypep(),
-                                   nodep->findUInt32DType(), adtypep->subDTypep());
+            // Constraints keep their own lowering of the index
+            const bool declaredIndex = nodep->withp() && !m_constraintp && !m_inlineConstraint
+                                       && WidthWithIndexVisitor{nodep->withp()}.onlyOwnIndexRead();
+            AstWith* const withp = methodWithClause(nodep, false, false, adtypep->subDTypep(),
+                                                    declaredIndex ? nodep->findIntDType()
+                                                                  : nodep->findUInt32DType(),
+                                                    adtypep->subDTypep());
             methodOkArguments(nodep, 0, 0);
             if (withp) {
                 methodCallLValueRecurse(nodep, nodep->fromp(), VAccess::READ);
@@ -9259,8 +9307,7 @@ class WidthVisitor final : public VNVisitor {
             if (nodep->classOrPackagep() && nodep->classOrPackagep()->name() == "std") {
                 v3Global.useRandomizeMethods(true);
                 AstNodeDType* const adtypep = nodep->findBitDType();
-                withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                         adtypep->findBitDType(), adtypep);
+                withp = randomizeWithClause(nodep, adtypep);
                 for (const AstArg* const argp : nodep->argspList()) {
                     userIterateAndNext(argp->exprp(), WidthVP{SELF, BOTH}.p());
                 }
@@ -9275,8 +9322,7 @@ class WidthVisitor final : public VNVisitor {
                 AstClassRefDType* const adtypep
                     = new AstClassRefDType{nodep->fileline(), classp, nullptr};
                 v3Global.rootp()->typeTablep()->addTypesp(adtypep);
-                withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                         adtypep->findBitDType(), adtypep);
+                withp = randomizeWithClause(nodep, adtypep);
                 for (const AstArg* const argp : nodep->argspList()) {
                     userIterateAndNext(argp->exprp(), WidthVP{SELF, BOTH}.p());
                 }
