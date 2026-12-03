@@ -6714,6 +6714,7 @@ public:
     bool sameNode(const AstNode* samep) const override;
     inline bool sameNode(const AstVarRef* samep) const;
     inline bool sameNoLvalue(const AstVarRef* samep) const;
+    inline bool sameVar(const AstVarRef* samep) const;
     int instrCount() const override;
     string emitVerilog() override { V3ERROR_NA_RETURN(""); }
     string emitC() override { V3ERROR_NA_RETURN(""); }
