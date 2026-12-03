@@ -417,6 +417,8 @@ class WidthVisitor final : public VNVisitor {
     ContainingClassFinder m_containingClassFinder;  // Finds the class containing a node
     std::unordered_set<AstVar*> m_aliasedVars;  // Variables referenced in alias
     std::unordered_set<const AstVar*> m_seqUntypedFormals;  // Untyped formals of current sequence
+    std::unordered_map<const AstSequence*, AstSequence*>
+        m_seqTemplates;  // Unwidthed copies of sequences with an untyped formal
     std::unordered_set<const AstVar*> m_curModVars;  // Variables declared in current module
     std::unordered_map<const AstNodeDType*, AstNodeDType*>
         m_derivedDTypeps;  // Maps from a two-state dtype to a four-state counterpart
@@ -8924,33 +8926,78 @@ class WidthVisitor final : public VNVisitor {
         // An untyped formal may be assigned when its actual is a local variable
         // (IEEE 1800-2023 16.8.1, 16.10)
         VL_RESTORER_COPY(m_seqUntypedFormals);
-        m_seqUntypedFormals.clear();
         for (AstNode* const declp : nodep->declspList()) {
             const AstVar* const varp = VN_CAST(declp, Var);
             if (!varp || !varp->isInput()) continue;
-            const AstBasicDType* const basicp = VN_CAST(varp->childDTypep(), BasicDType);
+            AstBasicDType* basicp = VN_CAST(varp->childDTypep(), BasicDType);
+            if (basicp && basicp->untyped()) {
+                // Typed by each instance as its actual argument (IEEE 1800-2023 16.8.1)
+                if (nodep->isReferenced()) return;
+                AstBasicDType* const newp
+                    = new AstBasicDType{basicp->fileline(), VBasicDTypeKwd::LOGIC_IMPLICIT};
+                basicp->replaceWith(newp);
+                VL_DO_DANGLING(pushDeletep(basicp), basicp);
+                basicp = newp;
+            }
             if (basicp && basicp->implicit()) m_seqUntypedFormals.insert(varp);
         }
         userIterateAndNext(nodep->declsp(), nullptr);
         iterateCheckSelf(nodep, "SeqBody", nodep->exprp(), SELF, BOTH);
         nodep->didWidth(true);
     }
+    static bool hasUntypedFormal(const AstSequence* seqp) {
+        for (const AstNode* const declp : seqp->declspList()) {
+            const AstVar* const varp = VN_CAST(declp, Var);
+            if (varp && varp->basicp() && varp->basicp()->untyped()) return true;
+        }
+        return false;
+    }
     void visit(AstSchemaRef* nodep) override {
         if (nodep->didWidth()) return;
-        userIterate(nodep->schemap(), nullptr);
+        AstSequence* instSeqp = nullptr;
+        if (AstSequence* const seqp = VN_CAST(nodep->schemap(), Sequence)) {
+            const auto it = m_seqTemplates.find(seqp);
+            if (it != m_seqTemplates.end()) {
+                instSeqp = it->second->cloneTree(false);
+                seqp->addNextHere(instSeqp);
+                nodep->schemap(instSeqp);
+                // Not reported as referenced outside an assertion, as another copy may be inlined
+                seqp->isReferenced(false);
+                instSeqp->isReferenced(false);
+            } else if (!seqp->didWidth() && hasUntypedFormal(seqp)) {
+                m_seqTemplates.emplace(seqp, seqp->cloneTree(false));
+                instSeqp = seqp;
+            }
+        }
+        if (!instSeqp) userIterate(nodep->schemap(), nullptr);
+        VL_RESTORER_COPY(m_seqUntypedFormals);
         for (const auto& tconnect : V3Task::taskConnects(nodep)) {
-            const AstVar* const portp = tconnect.first;
+            AstVar* const portp = tconnect.first;
             const AstArg* const argp = tconnect.second;
             // An untyped formal preserves the actual argument's self-determined type, a typed
             // one casts it to its type (IEEE 1800-2023 16.8.1)
             if (portp->basicp() && portp->basicp()->untyped()) {
                 iterateCheckSelf(nodep, "Function Argument", argp->exprp(), SELF, BOTH);
+                if (instSeqp) {
+                    AstNodeDType* const untypedp = portp->childDTypep()->unlinkFrBack();
+                    const AstBasicDType* const basicp = argp->exprp()->dtypep()->basicp();
+                    if (basicp && basicp->untyped()) {
+                        portp->childDTypep(
+                            new AstBasicDType{portp->fileline(), VBasicDTypeKwd::LOGIC_IMPLICIT});
+                    } else {
+                        portp->dtypep(argp->exprp()->dtypep());
+                    }
+                    VL_DO_DANGLING(pushDeletep(untypedp), untypedp);
+                    m_seqUntypedFormals.insert(portp);
+                }
             } else {
+                if (instSeqp) userIterate(portp, nullptr);
                 userIterate(argp->exprp(), WidthVP{portp->dtypep(), PRELIM}.p());
                 iterateCheckAssign(nodep, "Function Argument", argp->exprp(), FINAL,
                                    portp->dtypep());
             }
         }
+        if (instSeqp) userIterate(instSeqp, nullptr);
         nodep->dtypeSetBit();
         nodep->didWidth(true);
     }
@@ -12587,7 +12634,9 @@ public:
             }
         }
     }
-    ~WidthVisitor() override = default;
+    ~WidthVisitor() override {
+        for (const auto& it : m_seqTemplates) it.second->deleteTree();
+    }
 };
 
 //######################################################################
