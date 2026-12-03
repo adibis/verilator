@@ -1,0 +1,8 @@
+%Error: t/t_randomize_with_super_bad.v:18:41: Can't find definition of variable/method: 'y'
+   18 |     void'(randomize() with { x == super.y; });
+      |                                         ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_randomize_with_super_bad.v:19:41: Can't find definition of task/function: 'g'
+   19 |     void'(randomize() with { x == super.g(); });
+      |                                         ^
+%Error: Exiting due to

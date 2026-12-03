@@ -4592,6 +4592,8 @@ class LinkDotResolveVisitor final : public VNVisitor {
     static bool isDotThisReference(const AstDot* nodep) {
         return VN_IS(nodep->lhsp(), ParseRef) && nodep->lhsp()->name() == "this";
     }
+    // Whether 'super.' is used in 'randomize() with' on this object
+    bool superOfThisRandomize() const { return m_ds.m_super && !m_randMethodCallp; }
 
     void visit(AstDot* nodep) override {
         // Legal under a DOT: AstDot, AstParseRef, AstPackageRef, AstNodeSel, AstPackArrayDType
@@ -4948,8 +4950,15 @@ class LinkDotResolveVisitor final : public VNVisitor {
             string baddot;
             VSymEnt* okSymp = nullptr;
             VSymEnt* lookupSymp = m_ds.m_dotSymp;
+            // In 'randomize() with' on this object, 'super.' reads a base class variable the
+            // derived class can see through the object, and resolves anything else as outside
+            // 'with' (IEEE 1800-2023 8.15, 8.18)
+            const VSymEnt* const superSymp = m_randSymp && superOfThisRandomize()
+                                                 ? lookupSymp->findIdFlat(nodep->name())
+                                                 : nullptr;
+            AstVar* const superVarp = superSymp ? VN_CAST(superSymp->nodep(), Var) : nullptr;
             // Restricted 'with (id_list)': only id_list names bind into target class.
-            if (m_randSymp
+            if (m_randSymp && (!superOfThisRandomize() || (superVarp && !superVarp->isHideLocal()))
                 && (!m_currentWithp || m_currentWithp->nameResolvesToTarget(nodep->name()))) {
                 foundp = m_randSymp->findIdFlat(nodep->name());
                 if (foundp && m_currentWithp && m_currentWithp->restricted()) {
@@ -4982,6 +4991,8 @@ class LinkDotResolveVisitor final : public VNVisitor {
                         = new AstLambdaArgRef{nodep->fileline(), "__Vrandwith_obj", false};
                     AstMemberRef* newp = new AstMemberRef{nodep->fileline(), lambdaRefp,
                                                           VFlagChildDType{}, nodep->name()};
+                    // The base class member wins over a derived member of the same name
+                    if (superVarp && !superVarp->isParam()) newp->varp(superVarp);
                     nodep->replaceWith(newp);
                     VL_DO_DANGLING(pushDeletep(nodep), nodep);
                     return;
@@ -6038,7 +6049,8 @@ class LinkDotResolveVisitor final : public VNVisitor {
                                                okSymp, true);  // Maybe nullptr
             }
             // Restricted 'with (id_list)': only id_list names bind into target class.
-            if (m_randSymp
+            // A 'super.' call without arguments binds in the base class
+            if (m_randSymp && (nodep->argsp() || !superOfThisRandomize())
                 && (!m_currentWithp || m_currentWithp->nameResolvesToTarget(nodep->name()))) {
                 VSymEnt* const foundp = m_randSymp->findIdFlat(nodep->name());
                 if (foundp && m_currentWithp) {

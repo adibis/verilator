@@ -104,4 +104,18 @@
                      t/t_class_local_bad.v:60:17: ... Location of definition
    22 |   static local task s_loc; endtask
       |                     ^~~~~
+%Error-ENCAPSULATED: t/t_class_local_bad.v:103:47: 'm_loc' is hidden as 'local' within this context (IEEE 1800-2023 8.18)
+                                                 : ... note: In instance 't'
+  103 |     bad(); void'(randomize() with {x == super.m_loc;});
+      |                                               ^~~~~
+                     t/t_class_local_bad.v:103:47: ... Location of definition
+   94 |   local int m_loc = 2;
+      |             ^~~~~
+%Error-ENCAPSULATED: t/t_class_local_bad.v:104:47: 'f_loc' is hidden as 'local' within this context (IEEE 1800-2023 8.18)
+                                                 : ... note: In instance 't'
+  104 |     bad(); void'(randomize() with {x == super.f_loc();});
+      |                                               ^~~~~
+                     t/t_class_local_bad.v:104:47: ... Location of definition
+   95 |   local function int f_loc(); return 3; endfunction
+      |                      ^~~~~
 %Error: Exiting due to

@@ -88,3 +88,19 @@ module t;
     $finish;
   end
 endmodule
+
+// 'super.' in randomize() with on this object sees what it sees outside 'with'
+class WithBase;
+  local int m_loc = 2;
+  local function int f_loc(); return 3; endfunction
+endclass
+
+class WithExt extends WithBase;
+  rand int x;
+  int m_loc = 9;
+  function int f_loc(); return 8; endfunction
+  task check;
+    bad(); void'(randomize() with {x == super.m_loc;});
+    bad(); void'(randomize() with {x == super.f_loc();});
+  endtask
+endclass
