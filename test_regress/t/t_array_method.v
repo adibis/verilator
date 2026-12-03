@@ -179,6 +179,42 @@ module t;
       `checkh(i, 32'd56);
     end
 
+    begin
+      bit [6:0] up[3:5];
+      bit [6:0] dn[5:3];
+      up = '{1, 2, 3};
+      dn = '{1, 2, 3};
+      i = q.sum(x) with (q.sum with (x.index));
+      `checkh(i, 32'd50);
+      i = up.sum(u) with (dn.sum(d) with (u.index * d.index));
+      `checkh(i, 32'd144);
+      i = dn.sum(d) with (up.sum(u) with (u.index * d.index));
+      `checkh(i, 32'd144);
+      i = up.sum(u) with ((dn.find_first_index(d) with (d.index == u.index)).size());
+      `checkh(i, 32'd3);
+      i = up.sum() with (item.index + (q.find(z) with (z > 100)).size());
+      `checkh(i, 32'd12);
+    end
+
+    begin
+      int ng[0:-1];
+      longint s;
+      ng = '{5, 6};
+      i = ng.sum(x) with (q.sum() with (x.index % 7));
+      `checkh(i, -32'sd5);
+      s = ng.sum(x) with (q.sum() with (longint'(x) * x.index));
+      `checkh(s, -64'sd30);
+    end
+
+    begin
+      int dq[$];
+      int m[int];
+      dq = '{10, 20};
+      m[0] = 1;
+      i = dq.sum(x) with (m.sum() with ((x.index - 1) < 0 ? 1 : 0));
+      `checkh(i, 32'd1);
+    end
+
     // map method
     q = '{1, 2, 3, 4, 5};
     qv = q.map() with (item * 2);

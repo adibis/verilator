@@ -264,30 +264,50 @@ public:
 
 //######################################################################
 
-// Classify the index reads in a 'with' body. A nested 'with' types the reads under it,
-// unless it declares an index of the same name, which hides this one.
+// Classify the index reads of a 'with' body.
 class WidthWithIndexVisitor final : public VNVisitorConst {
     // STATE
     const std::string m_name;  // Name of the index argument
-    bool m_nested = false;  // Under a nested 'with'
-    bool m_direct = false;  // Index read outside nested 'with's
-    bool m_captured = false;  // Index read inside a nested 'with'
-    bool m_other = false;  // Another 'with's index read outside nested 'with's
+    std::vector<std::string> m_bound;  // Index names of nested 'with's
+    bool m_underPositional = false;  // Under a nested 'with' whose index is a position
+    bool m_direct = false;  // Own index read outside nested 'with's
+    bool m_captured = false;  // Own index read inside a nested 'with'
+    bool m_positional = false;  // Own index read under a positional 'with'
+    bool m_otherDirect = false;  // Enclosing 'with's index read outside nested 'with's
+    std::set<std::string> m_outerNames;  // Enclosing 'with's indexes read
 
     // VISITORS
     void visit(AstWith* nodep) override {
-        if (nodep->indexArgRefp()->name() == m_name) return;
-        VL_RESTORER(m_nested);
-        m_nested = true;
+        m_bound.push_back(nodep->indexArgRefp()->name());
         iterateAndNextConstNull(nodep->exprp());
+        m_bound.pop_back();
     }
     void visit(AstLambdaArgRef* nodep) override {
         if (!nodep->index()) return;
-        if (nodep->name() == m_name) {
-            (m_nested ? m_captured : m_direct) = true;
-        } else if (!m_nested) {
-            m_other = true;
+        if (std::find(m_bound.begin(), m_bound.end(), nodep->name()) != m_bound.end()) return;
+        if (nodep->name() != m_name) {
+            m_outerNames.insert(nodep->name());
+            if (m_bound.empty()) m_otherDirect = true;
+        } else {
+            (m_bound.empty() ? m_direct : m_captured) = true;
+            if (m_underPositional) m_positional = true;
         }
+    }
+    void visit(AstNodeFTaskRef* nodep) override {
+        VL_RESTORER(m_underPositional);
+        if (nodep->withp() && (positionalIndex(nodep->name()) || keyedOrUnknown(nodep))) {
+            m_underPositional = true;
+        }
+        iterateChildrenConst(nodep);
+    }
+    // An associative key, or an array of unknown kind, is not combined with a declared index
+    static bool keyedOrUnknown(const AstNodeFTaskRef* nodep) {
+        const AstMethodCall* const callp = VN_CAST(nodep, MethodCall);
+        const AstVarRef* const refp = callp ? VN_CAST(callp->fromp(), VarRef) : nullptr;
+        const AstNodeDType* const dtypep = refp ? refp->varp()->subDTypep() : nullptr;
+        const AstNodeDType* const skipp = dtypep ? dtypep->skipRefp() : nullptr;
+        return !VN_IS(skipp, UnpackArrayDType) && !VN_IS(skipp, QueueDType)
+               && !VN_IS(skipp, DynArrayDType);
     }
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
 
@@ -297,7 +317,13 @@ public:
         : m_name{withp->indexArgRefp()->name()} {
         iterateAndNextConstNull(withp->exprp());
     }
-    bool onlyOwnIndexRead() const { return m_direct && !m_captured && !m_other; }
+    bool onlyOwnIndexRead() const { return m_direct && !m_captured && !m_otherDirect; }
+    bool ownIndexRead() const { return (m_direct || m_captured) && !m_positional; }
+    const std::set<std::string>& outerNames() const { return m_outerNames; }
+    static bool positionalIndex(const string& name) {
+        return name != "sum" && name != "product" && name != "and" && name != "or" && name != "xor"
+               && name != "randomize";
+    }
 };
 
 //######################################################################
@@ -434,11 +460,13 @@ class WidthVisitor final : public VNVisitor {
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
-    const AstWith* m_withp = nullptr;  // Current 'with' statement
+    std::vector<const AstWith*> m_withps;  // Enclosing 'with' statements, innermost last
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
     bool m_inlineConstraint = false;  // Under an inline constraint block
+    std::vector<const AstWith*> m_declaredWithps;  // 'with's whose index is the declared index
+    bool m_inFTask = false;  // Under a task or function body
     const bool m_paramsOnly;  // Computing parameter value; limit operation
     const bool m_doGenerate;  // Do errors later inside generate statement
     bool m_streamConcat = false;  // True if visiting arguments of stream concatenation
@@ -6433,6 +6461,24 @@ class WidthVisitor final : public VNVisitor {
         }
         v3Global.useRandomizeMethods(true);
     }
+    bool declaredWithIndex(const WidthWithIndexVisitor& visitor) const {
+        if (visitor.onlyOwnIndexRead()) return true;
+        // A task or function body may be lowered into a constraint by its caller
+        if (m_inFTask || !visitor.ownIndexRead()) return false;
+        // Every enclosing index read must itself be a declared index
+        for (const std::string& name : visitor.outerNames()) {
+            const auto it = std::find_if(m_withps.crbegin(), m_withps.crend(),
+                                         [&name](const AstWith* const enclosingp) {
+                                             return enclosingp->indexArgRefp()->name() == name;
+                                         });
+            if (it == m_withps.crend()
+                || std::find(m_declaredWithps.begin(), m_declaredWithps.end(), *it)
+                       == m_declaredWithps.end()) {
+                return false;
+            }
+        }
+        return true;
+    }
     void methodCallUnpack(AstMethodCall* nodep, AstUnpackArrayDType* adtypep) {
         enum : uint8_t {
             UNKNOWN = 0,
@@ -6459,11 +6505,13 @@ class WidthVisitor final : public VNVisitor {
         if (methodId) {
             // Constraints keep their own lowering of the index
             const bool declaredIndex = nodep->withp() && !m_constraintp && !m_inlineConstraint
-                                       && WidthWithIndexVisitor{nodep->withp()}.onlyOwnIndexRead();
+                                       && declaredWithIndex(WidthWithIndexVisitor{nodep->withp()});
+            if (declaredIndex) m_declaredWithps.push_back(nodep->withp());
             AstWith* const withp = methodWithClause(nodep, false, false, adtypep->subDTypep(),
                                                     declaredIndex ? nodep->findIntDType()
                                                                   : nodep->findUInt32DType(),
                                                     adtypep->subDTypep());
+            if (declaredIndex) m_declaredWithps.pop_back();
             methodOkArguments(nodep, 0, 0);
             if (withp) {
                 methodCallLValueRecurse(nodep, nodep->fromp(), VAccess::READ);
@@ -8804,6 +8852,10 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstNodeFTask* nodep) override {
         VL_RESTORER(m_underCast);
         m_underCast = false;  // A called function's body is outside the cast expression.
+        VL_RESTORER_CLEAR(m_withps);
+        VL_RESTORER_CLEAR(m_declaredWithps);
+        VL_RESTORER(m_inFTask);
+        m_inFTask = true;
         // Grab width from the output variable (if it's a function)
         if (nodep->didWidth()) return;
         if (nodep->doingWidth()) {
@@ -9496,8 +9548,7 @@ class WidthVisitor final : public VNVisitor {
         m_underCast = false;  // The lambda is checked independently of a cast of the result.
         // Should otherwise be underneath a method call
         AstNodeDType* const vdtypep = m_vup->dtypeNullSkipRefp();
-        VL_RESTORER(m_withp);
-        m_withp = nodep;
+        m_withps.push_back(nodep);
         userIterateChildren(nodep->indexArgRefp(), nullptr);
         userIterateChildren(nodep->valueArgRefp(), nullptr);
         if (!nodep->exprp()) {
@@ -9521,13 +9572,25 @@ class WidthVisitor final : public VNVisitor {
                                    nodep->dtypep());
             }
         }
+        m_withps.pop_back();
     }
     void visit(AstLambdaArgRef* nodep) override {
-        UASSERT_OBJ(m_withp, nodep, "LambdaArgRef not underneath 'with' lambda");
+        UASSERT_OBJ(!m_withps.empty(), nodep, "LambdaArgRef not underneath 'with' lambda");
+        const AstWith* withp = m_withps.back();
         if (nodep->index()) {
-            nodep->dtypeFrom(m_withp->indexArgRefp());
+            // A declared index read inside a nested 'with' keeps its type
+            const auto it = std::find_if(
+                m_withps.crbegin(), m_withps.crend(), [nodep](const AstWith* const enclosingp) {
+                    return enclosingp->indexArgRefp()->name() == nodep->name();
+                });
+            if (it != m_withps.crend()
+                && std::find(m_declaredWithps.begin(), m_declaredWithps.end(), *it)
+                       != m_declaredWithps.end()) {
+                withp = *it;
+            }
+            nodep->dtypeFrom(withp->indexArgRefp());
         } else {
-            nodep->dtypeFrom(m_withp->valueArgRefp());
+            nodep->dtypeFrom(withp->valueArgRefp());
         }
     }
     void visit(AstNetlist* nodep) override {
