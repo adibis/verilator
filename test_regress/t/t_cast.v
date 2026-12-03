@@ -37,6 +37,18 @@ module t;
   } abc_t;
   typedef int int_t;
   typedef logic idx_t;
+  typedef bit [3:0] bit4_t;
+  typedef bit [69:0] bit70_t;
+  typedef struct packed {
+    bit [1:0] hi;
+    bit [1:0] lo;
+  } bit_struct_t;
+  typedef enum bit [3:0] {
+    E4 = 4
+  } bit_enum_t;
+  typedef enum bit [3:0] {
+    E_CAST = bit4_t'(4'bx1z0)
+  } cast_enum_t;
 
   packed_t pdata;
   packed_t pdata_reg;
@@ -157,6 +169,35 @@ module t;
     if (r != 127.5) $stop;
     r = 2.0 / int'(i + 1);
     if (r != 1.0) $stop;
+
+    // A cast to a 2-state type converts X and Z bits to 0
+    if (bit4_t'(4'bx1z0) !== 4'b0100) $stop;
+    if (bit'(1'bx) !== 1'b0) $stop;
+    if (byte'(8'bxz10xz10) !== 8'b00100010) $stop;
+    if (shortint'(16'hzx34) !== 16'h0034) $stop;
+    if (int'(8'sbx0000001) !== 1) $stop;
+    if (int'(32'bx) + 1 !== 1) $stop;
+    if (longint'(65'bz) !== 64'h0) $stop;
+    if (bit70_t'(70'hx_ffff_zzzz_0000_1234) !== 70'h0_ffff_0000_0000_1234) $stop;
+    if (bit_struct_t'(4'bx1z0) !== 4'b0100) $stop;
+    if (bit_enum_t'(4'bx1z0) !== E4) $stop;
+    if (E_CAST !== 4'b0100) $stop;
+    if (bit4_t'(4'(4'bx1z0)) !== 4'b0100) $stop;
+    if (signed'(bit4_t'(4'bx1z0)) !== 4'sb0100) $stop;
+    if ((bit4_t'(4'bx1z0) == 4'b0100) !== 1'b1) $stop;
+    case (4'b0100)
+      bit4_t'(4'bx1z0): ;
+      default: $stop;
+    endcase
+    case (bit4_t'(4'bxz00))
+      4'b0000: ;
+      default: $stop;
+    endcase
+    if ($sformatf("%b", bit4_t'(4'bx1z0)) != "0100") $stop;
+    // A cast to a 4-state type keeps X and Z bits
+    if (mc_t'(4'bx1z0) !== 4'bx1z0) $stop;
+    if (4'(4'bx1z0) !== 4'bx1z0) $stop;
+    if (signed'(4'bx1z0) !== 4'sbx1z0) $stop;
 
     $write("*-* All Finished *-*\n");
     $finish;
