@@ -1,0 +1,70 @@
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:10:38: Unsupported: tolerance range in a self-determined context
+                                                          : ... note: In instance 't'
+   10 |   constraint c_unique {unique {x, y, [2 +/- 1]};}
+      |                                      ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:32:19: Unsupported: tolerance range with side effects
+                                                          : ... note: In instance 't'
+   32 |     if (3 inside {[f() +/- 2]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:33:19: Unsupported: tolerance range with side effects
+                                                          : ... note: In instance 't'
+   33 |     if (3 inside {[$urandom +/- 1]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:34:19: Unsupported: tolerance range with side effects
+                                                          : ... note: In instance 't'
+   34 |     if (3 inside {[2 +/- g()]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:36:20: Unsupported: tolerance range mixing real and integral types
+                                                          : ... note: In instance 't'
+   36 |     if (rr inside {[64'sd2 +/- 64'sd0]}) $stop;
+      |                    ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:38:20: Unsupported: tolerance range with a signed center and a possibly negative bound compared unsigned
+                                                          : ... note: In instance 't'
+   38 |     if (a8 inside {[2 +/- 4]}) $stop;
+      |                    ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:39:19: Unsupported: tolerance range center narrower than the compared value
+                                                          : ... note: In instance 't'
+   39 |     if (i inside {[a8 +/- 3]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:41:20: Unsupported: tolerance range center narrower than the compared value
+                                                          : ... note: In instance 't'
+   41 |     if (a8 inside {[a8 +/- 3], 1000}) $stop;
+      |                    ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:42:19: Unsupported: tolerance range mixing real and integral types
+                                                          : ... note: In instance 't'
+   42 |     if (r inside {[2 +/- 1]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:43:19: Unsupported: tolerance range mixing real and integral types
+                                                          : ... note: In instance 't'
+   43 |     if (i inside {[2.0 +/- 1]}) $stop;
+      |                   ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:45:22: Unsupported: tolerance range with side effects
+                                                          : ... note: In instance 't'
+   45 |     if (z inside {3, [f() +/- 1]}) $stop;
+      |                      ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:46:17: Unsupported: tolerance range with side effects
+                                                          : ... note: In instance 't'
+   46 |     if (z dist {[2 +/- f()] := 1}) $stop;
+      |                 ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:48:7: Unsupported: tolerance range mixing real and integral types
+                                                         : ... note: In instance 't'
+   48 |       [10.0 +/- 2.0]: $stop;
+      |       ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:52:18: Unsupported: tolerance range mixing real and integral types
+                                                          : ... note: In instance 't'
+   52 |     if (rr dist {[2 +/- 1] := 1}) $stop;
+      |                  ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:54:20: Unsupported: Unbounded ('$') outside of queue or string operations
+                                                          : ... note: In instance 't'
+   54 |     if (3 inside {[$ +/- 1]}) $stop;
+      |                    ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:55:26: Unsupported: Unbounded ('$') outside of queue or string operations
+                                                          : ... note: In instance 't'
+   55 |     if (3 inside {[2 +/- $]}) $stop;
+      |                          ^
+%Error-UNSUPPORTED: t/t_inside_tolerance_ctx_unsup.v:57:20: Unsupported: tolerance range with a signed center and a possibly negative bound compared unsigned
+                                                          : ... note: In instance 't'
+   57 |     if (a8 inside {[i +/- 3]}) $stop;
+      |                    ^
+%Error: Exiting due to
