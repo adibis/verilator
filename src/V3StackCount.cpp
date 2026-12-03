@@ -164,6 +164,7 @@ private:
             m_stackSize = 0;
             m_callMax = 0;
             m_inCFunc = true;
+            nodep->user2(1);  // A call cycle not marked recursive counts as no cost
             const VisitBase vb{this, nodep};
             iterateChildrenConst(nodep);
             nodep->user2(m_stackSize + m_callMax + 1);

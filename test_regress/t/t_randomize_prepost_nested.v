@@ -234,6 +234,62 @@ class FailDerived extends FailBase;
   endfunction
 endclass
 
+// --- randomize() of another object from pre/post_randomize ---
+
+class NestPost;
+  rand bit [6:0] v;
+  int pre_count;
+  int post_count;
+  NestPost other;
+  constraint c_v {v inside {[3 : 9]};}
+  function void pre_randomize;
+    pre_count++;
+  endfunction
+  function void post_randomize;
+    post_count++;
+    if (other != null) void'(other.randomize());
+  endfunction
+endclass
+
+class NestSelf;
+  rand bit [6:0] v;
+  int pre_count;
+  int post_count;
+  int depth;
+  function void pre_randomize;
+    pre_count++;
+  endfunction
+  function void post_randomize;
+    post_count++;
+    if (depth > 0) begin
+      depth--;
+      void'(randomize());
+    end
+  endfunction
+endclass
+
+class NestDerived extends NestPost;
+  int derived_pre_count;
+  constraint c_d {v > 5;}
+  function void pre_randomize;
+    derived_pre_count++;
+  endfunction
+endclass
+
+class NestPre;
+  rand bit [4:0] v;
+  int pre_count;
+  int post_count;
+  NestPre other;
+  function void pre_randomize;
+    pre_count++;
+    if (other != null) void'(other.randomize());
+  endfunction
+  function void post_randomize;
+    post_count++;
+  endfunction
+endclass
+
 module t;
 
   initial begin
@@ -346,6 +402,63 @@ module t;
       r = b.randomize() with {c == 5;};
       `checkd(r, 1);
       `checkd(d.post_count, 1);
+    end
+
+    // Test: randomize() of another object of the same class in post_randomize
+    begin
+      automatic NestPost a = new;
+      automatic NestPost b = new;
+      automatic bit [127:0] seen = 0;
+      a.other = b;
+      repeat (20) begin
+        r = a.randomize();
+        `checkd(r, 1);
+        `checkd(a.v inside {[3 : 9]}, 1'b1);
+        `checkd(b.v inside {[3 : 9]}, 1'b1);
+        seen[b.v] = 1'b1;
+      end
+      `checkd(a.pre_count, 20);
+      `checkd(a.post_count, 20);
+      `checkd(b.pre_count, 20);
+      `checkd(b.post_count, 20);
+      `checkd($countones(seen) > 2, 1'b1);
+    end
+
+    // Test: object randomizing itself from post_randomize
+    begin
+      automatic NestSelf a = new;
+      a.depth = 2;
+      r = a.randomize();
+      `checkd(r, 1);
+      `checkd(a.pre_count, 3);
+      `checkd(a.post_count, 3);
+    end
+
+    // Test: inherited post_randomize randomizing a derived object
+    begin
+      automatic NestDerived a = new;
+      automatic NestDerived b = new;
+      automatic NestPost h = a;
+      h.other = b;
+      r = h.randomize();
+      `checkd(r, 1);
+      `checkd(a.derived_pre_count, 1);
+      `checkd(b.derived_pre_count, 1);
+      `checkd(b.post_count, 1);
+      `checkd(b.v inside {[6 : 9]}, 1'b1);
+    end
+
+    // Test: randomize() of another object of the same class in pre_randomize
+    begin
+      automatic NestPre a = new;
+      automatic NestPre b = new;
+      a.other = b;
+      r = a.randomize();
+      `checkd(r, 1);
+      `checkd(a.pre_count, 1);
+      `checkd(a.post_count, 1);
+      `checkd(b.pre_count, 1);
+      `checkd(b.post_count, 1);
     end
 
     $write("*-* All Finished *-*\n");
