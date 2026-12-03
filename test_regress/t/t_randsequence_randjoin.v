@@ -67,6 +67,88 @@ module t;
     `check_within_30_percent(counts[3], COUNT * 1 / 1);
     `check_within_30_percent(counts[4], COUNT * 1 / 1);
 
+    // rand join picks one alternative of a production by weight
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 3 | count_2 := 1 | count_5 := 0;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_5: { ++counts[5]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 3 / 4);
+    `check_within_30_percent(counts[2], COUNT * 1 / 4);
+    `checkd(counts[3], COUNT);
+    `checkd(counts[5], 0);
+
+    // rand join keeps the order of the picked alternative
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      seq = 0;
+      randsequence(main)
+        main: rand join alt count_4;
+        alt: { seq = seq * 10 + 1; } { seq = seq * 10 + 2; } | { seq = seq * 10 + 3; };
+        count_4: { ++counts[4]; };
+      endsequence
+      if (seq == 12) ++counts[6];
+      else if (seq == 3) ++counts[7];
+      else `stop;
+    end
+    `checkd(counts[4], COUNT);
+    `check_within_30_percent(counts[6], COUNT * 1 / 2);
+    `check_within_30_percent(counts[7], COUNT * 1 / 2);
+
+    // rand join runs the code block of the picked alternative before its productions
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      x = 0;
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 1 { x = 1; } | count_2 := 1 { x = 2; };
+        count_1: { if (x == 1) ++counts[1]; };
+        count_2: { if (x == 2) ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `checkd(counts[1] + counts[2], COUNT);
+    `check_within_30_percent(counts[1], COUNT * 1 / 2);
+    `check_within_30_percent(counts[2], COUNT * 1 / 2);
+    `checkd(counts[3], COUNT);
+
+    // rand join runs the code block of the picked alternative once per pick
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt count_3;
+        alt: count_1 := 1 { ++counts[5]; } | count_2 := 3 { ++counts[6]; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 4);
+    `check_within_30_percent(counts[2], COUNT * 3 / 4);
+    `checkd(counts[5], counts[1]);
+    `checkd(counts[6], counts[2]);
+    `checkd(counts[3], COUNT);
+
+    // rand join of a production twice generates one alternative for each
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join alt alt;
+        alt: count_1 | repeat (2) count_2 | count_3 := 1 { int k; k = 3; counts[5] += k; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `checkd(counts[1] + counts[2] / 2 + counts[3], 2 * COUNT);
+    `checkd(counts[5], 3 * counts[3]);
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
