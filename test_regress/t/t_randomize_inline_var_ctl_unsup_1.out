@@ -1,10 +1,26 @@
-%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:20:35: Unsupported: Non-variable expression as 'randomize()' argument
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:34:35: Unsupported: Non-variable expression as 'randomize()' argument
                                                                 : ... note: In instance 't'
-   20 |     void'(foo.randomize(Foo::get().x));
+   34 |     void'(foo.randomize(Foo::get().x));
       |                                   ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
-%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:21:32: Unsupported: Non-variable expression as 'randomize()' argument
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:35:32: Unsupported: Non-variable expression as 'randomize()' argument
                                                                 : ... note: In instance 't'
-   21 |     void'(foo.randomize(foos[0].x));
+   35 |     void'(foo.randomize(foos[0].x));
       |                                ^
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:36:19: Unsupported: Inline random variable control with 'randomize()' called on an array element
+                                                                : ... note: In instance 't'
+   36 |     void'(foos[0].randomize(x, y));
+      |                   ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:37:17: Unsupported: Inline random variable control with 'randomize()' called on a hierarchical reference
+                                                                : ... note: In instance 't'
+   37 |     void'(u.foo.randomize(x));
+      |                 ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:42:38: Unsupported: Non-variable expression as 'randomize()' argument
+                                                                : ... note: In instance 't'
+   42 |       void'(baz.randomize(bar.foos[0].x));
+      |                                      ^
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_1.v:43:38: Unsupported: Non-variable expression as 'randomize()' argument
+                                                                : ... note: In instance 't'
+   43 |       void'(baz.bar.randomize(foos[1].x));
+      |                                      ^
 %Error: Exiting due to

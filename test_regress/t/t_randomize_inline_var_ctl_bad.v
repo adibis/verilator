@@ -17,12 +17,20 @@ class Bar;
   int y;
 endclass
 
+class Baz;
+  Foo foo = new;
+  Foo foo2 = new;
+  int z;
+endclass
+
 module t;
   initial begin
     automatic Foo foo = new;
     automatic Foo qux = new;
     automatic Bar bar = new;
     automatic int x;
+    automatic Baz baz = new;
     void'(foo.randomize(x, foo.x, null, qux.x, bar.y, 0 + 1, x ** 2));
+    void'(baz.foo.randomize(x, baz.z, baz.foo2.x));
   end
 endmodule

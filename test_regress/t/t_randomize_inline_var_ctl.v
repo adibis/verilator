@@ -70,6 +70,23 @@ class Boo extends Bar;
   rand int five;
 endclass
 
+class Leaf;
+  rand int six;
+endclass
+
+class Holder;
+  Leaf leaf = new;
+  rand int seven;
+endclass
+
+class Keeper;
+  Leaf leaf = new;
+  rand int eight;
+  function void unused();
+    void'(leaf.randomize(six));
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Boo boo = new;
@@ -149,6 +166,45 @@ module t;
       if (qux.baz.four != 30000) ok[2] = 1;
     end
     if (ok != 'b111) $stop;
+    ok = '0;
+    qux.baz.bar.zero = 40000;
+    qux.baz.bar.one = 50000;
+    qux.baz.bar.two = 60000;
+    for (int i = 0; i < 20; i++) begin
+      void'(qux.baz.bar.randomize(one));
+      if (qux.baz.bar.zero != 40000) $stop;
+      if (qux.baz.bar.one != 50000) ok[0] = 1;
+      if (qux.baz.bar.two != 60000) $stop;
+    end
+    qux.baz.bar.one = 70000;
+    for (int i = 0; i < 20; i++) begin
+      void'(qux.baz.bar.randomize(two));
+      if (qux.baz.bar.zero != 40000) $stop;
+      if (qux.baz.bar.one != 70000) $stop;
+      if (qux.baz.bar.two != 60000) ok[1] = 1;
+    end
+    if (qux.baz.bar.one.rand_mode() != 1) $stop;
+    if (ok != 'b011) $stop;
+
+    begin
+      automatic Holder holder = new;
+      automatic bit never = 0;
+      if (never) void'(holder.leaf.randomize(six));
+      holder.leaf.six = 80000;
+      for (int i = 0; i < 20; i++) begin
+        void'(holder.randomize());
+        if (holder.leaf.six != 80000) $stop;
+      end
+    end
+
+    begin
+      automatic Keeper keeper = new;
+      keeper.leaf.six = 90000;
+      for (int i = 0; i < 20; i++) begin
+        void'(keeper.randomize());
+        if (keeper.leaf.six != 90000) $stop;
+      end
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;

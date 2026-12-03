@@ -6180,12 +6180,27 @@ class WidthVisitor final : public VNVisitor {
             hasNonNullArgs = true;
             AstVar* fromVarp = nullptr;  // If it's a method call, the leftmost element
                                          // of the dot hierarchy
+            int receiverVars = 0;  // Number of variables in the method call target
+            const AstNodeExpr* receiverp = nullptr;  // Rest of the method call target to match
+            bool outsideReceiver = false;  // Argument is not below the method call target
             if (AstMethodCall* methodCallp = VN_CAST(nodep, MethodCall)) {
+                receiverp = methodCallp->fromp();
                 AstNodeExpr* fromp = methodCallp->fromp();
                 while (AstMemberRef* const memberRefp = VN_CAST(fromp, MemberRef)) {
                     fromp = memberRefp->fromp();
+                    ++receiverVars;
                 }
-                AstVarRef* const varrefp = VN_AS(fromp, VarRef);
+                ++receiverVars;
+                AstVarRef* const varrefp = VN_CAST(fromp, VarRef);
+                if (!varrefp) {
+                    nodep->v3warn(E_UNSUPPORTED,
+                                  "Unsupported: Inline random variable control with 'randomize()' "
+                                  "called on "
+                                      << (VN_IS(fromp, VarXRef) ? "a hierarchical reference"
+                                                                : "an array element"));
+                    VL_DO_DANGLING(pushDeletep(nodep->argsp()->unlinkFrBackWithNext()), argp);
+                    return;
+                }
                 fromVarp = varrefp->varp();
             }
             if (!VN_IS(exprp, VarRef) && !VN_IS(exprp, MemberRef)) {
@@ -6194,30 +6209,51 @@ class WidthVisitor final : public VNVisitor {
                 VL_DO_DANGLING(argp->unlinkFrBack()->deleteTree(), argp);
                 continue;
             }
+            int belowReceiver = 1;  // Number of the argument's variables below the target
+            const AstNodeExpr* basep = exprp;
+            while (const AstMemberRef* const memberRefp = VN_CAST(basep, MemberRef)) {
+                basep = memberRefp->fromp();
+                ++belowReceiver;
+            }
+            const AstVarRef* const baseRefp = VN_CAST(basep, VarRef);
+            if (!baseRefp) {
+                argp->v3warn(E_UNSUPPORTED,
+                             "Unsupported: Non-variable expression as 'randomize()' argument");
+                VL_DO_DANGLING(argp->unlinkFrBack()->deleteTree(), argp);
+                continue;
+            }
+            if (baseRefp->varp() == fromVarp) {
+                belowReceiver -= receiverVars;
+            } else {
+                // Not reached through the target, such as a static member: mark every variable
+                receiverp = nullptr;
+            }
             while (exprp) {
                 if (AstMemberRef* const memberRefp = VN_CAST(exprp, MemberRef)) {
                     randVarp = memberRefp->varp();
                     exprp = memberRefp->fromp();
                 } else {
-                    if (AstVarRef* const varrefp = VN_CAST(exprp, VarRef)) {
-                        randVarp = varrefp->varp();
-                    } else {
-                        argp->v3warn(
-                            E_UNSUPPORTED,
-                            "Unsupported: Non-variable expression as 'randomize()' argument");
-                        VL_DO_DANGLING(argp->unlinkFrBack()->deleteTree(), argp);
-                    }
+                    randVarp = VN_AS(exprp, VarRef)->varp();
                     exprp = nullptr;
                 }
-                // All variables in the dot hierarchy must be randomizable
-                if (randVarp && !randVarp->isRand()) randVarp->rand(VRandAttr::RAND_INLINE);
+                if (belowReceiver-- > 0) {
+                    // All variables in the dot hierarchy below the target must be randomizable
+                    if (randVarp && !randVarp->isRand()) randVarp->rand(VRandAttr::RAND_INLINE);
+                } else if (receiverp) {
+                    const AstMemberRef* const memberRefp = VN_CAST(receiverp, MemberRef);
+                    const AstVar* const receiverVarp
+                        = memberRefp ? memberRefp->varp() : VN_AS(receiverp, VarRef)->varp();
+                    if (receiverVarp != randVarp) outsideReceiver = true;
+                    receiverp = memberRefp ? memberRefp->fromp() : nullptr;
+                }
             }
             // randVarp is now the leftmost element from the dot hierarchy in argp->exprp()
-            if (randVarp == fromVarp) {
+            if (randVarp == fromVarp && !outsideReceiver) {
                 // The passed in variable is MemberRef'ected from the MethodCall target
-            } else if (classp->existsMember([&](const AstClass*, const AstVar* memberVarp) {
-                           return memberVarp == randVarp;
-                       })) {
+            } else if (!outsideReceiver
+                       && classp->existsMember([&](const AstClass*, const AstVar* memberVarp) {
+                              return memberVarp == randVarp;
+                          })) {
                 // The passed in variable is contained in the method call target
             } else {
                 // Passed in a constant or complex expression, or the above conditions are not
