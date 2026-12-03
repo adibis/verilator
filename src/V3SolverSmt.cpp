@@ -158,6 +158,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstVar* const m_genp;  // VlRandomizer variable of the class
     AstVar* m_randModeVarp;  // Relevant randmode state variable
     bool m_wantSingle = false;  // Whether to merge constraint expressions with LOGAND
+    bool m_inNestedWith = false;  // Lowering a reduction 'with' that contains another 'with'
     VMemberMap& m_memberMap;  // Member names cached for fast lookup
     bool m_structSel = false;  // Marks when inside structSel
                                // (used to format "%s.%s" for struct arrays and nested structs)
@@ -742,6 +743,27 @@ class ConstraintExprVisitor final : public VNVisitor {
             anyChild |= cp->user1();
         }
         nodep->user1(anyChild);
+    }
+
+    static std::pair<bool, bool> markReductionTerm(AstNode* nodep, const AstVar* loopVarp) {
+        if (VN_IS(nodep, Const)) return {false, false};
+        if (const AstNodeVarRef* const refp = VN_CAST(nodep, NodeVarRef)) {
+            if (refp->varp() == loopVarp) return {false, false};
+            return {refp->user1(), !refp->user1()};
+        }
+        bool solver = false;
+        bool state = false;
+        for (AstNode* const opp : {nodep->op1p(), nodep->op2p(), nodep->op3p(), nodep->op4p()}) {
+            for (AstNode* childp = opp; childp; childp = childp->nextp()) {
+                if (!VN_IS(childp, NodeExpr) && !VN_IS(childp, Arg)) continue;
+                const std::pair<bool, bool> childMark = markReductionTerm(childp, loopVarp);
+                solver |= childMark.first;
+                state |= childMark.second;
+            }
+        }
+        if (VN_IS(nodep, MemberRef)) return {nodep->user1(), !nodep->user1()};
+        nodep->user1(solver || !state);
+        return {solver, state};
     }
 
     // Prepend the bucket preamble stmts stored on user3p by lowerDistConstraints to the
@@ -2795,16 +2817,22 @@ class ConstraintExprVisitor final : public VNVisitor {
                 // enum-literal folding pass already ran -- re-fold the literals.
                 perElemExprp = V3Const::constifyEdit(perElemExprp);
 
-                perElemExprp->foreach([&](AstNode* nodep) {
-                    // Don't mark loop variable references as randomizable
-                    if (!VN_IS(nodep, Const)) {
-                        if (AstNodeVarRef* const vrefp = VN_CAST(nodep, NodeVarRef)) {
-                            if (vrefp->varp() != loopVarp) nodep->user1(true);
-                        } else {
-                            nodep->user1(true);
+                VL_RESTORER(m_inNestedWith);
+                m_inNestedWith |= perElemExprp->exists([](const AstWith*) { return true; });
+                if (m_inNestedWith || resultWidth > VL_QUADSIZE) {
+                    perElemExprp->foreach([&](AstNode* nodep) {
+                        // Don't mark loop variable references as randomizable
+                        if (!VN_IS(nodep, Const)) {
+                            if (AstNodeVarRef* const vrefp = VN_CAST(nodep, NodeVarRef)) {
+                                if (vrefp->varp() != loopVarp) nodep->user1(true);
+                            } else {
+                                nodep->user1(true);
+                            }
                         }
-                    }
-                });
+                    });
+                } else {
+                    markReductionTerm(perElemExprp, loopVarp);
+                }
 
                 // Apply the operator to the text so far and the element's term
                 AstNodeExpr* const openp = new AstConcatN{

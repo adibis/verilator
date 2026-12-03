@@ -182,6 +182,70 @@ class test_xor;
   endfunction
 endclass
 
+typedef struct {
+  int k;
+} state_cfg_t;
+
+class test_state;
+  rand bit [4:0] arr[5];
+  rand bit [6:0] keyed[int];
+  rand bit [6:0] dyn[];
+  rand bit [6:0] que[$];
+  rand bit [2:0] scale;
+  int lim = 2;
+  static int slim = 3;
+  state_cfg_t cfg = '{k: 3};
+  int wgt[3] = '{1, 0, 2};
+
+  constraint c_index {arr.sum() with (item.index >= lim ? int'(item) : 0) == 40;}
+  constraint c_static {arr.sum() with (item.index < slim ? int'(item) : 0) == 30;}
+  constraint c_product {arr.product() with (int'(item != 0) + cfg.k) == 1024;}
+  constraint c_and {arr.and() with (int'(item != 0) + lim) == 3;}
+  constraint c_or {arr.or() with (int'(item) & lim) == 2;}
+  constraint c_xor {arr.xor() with (int'(item) ^ cfg.k) == 3;}
+  constraint c_keyed {keyed.sum() with (item.index >= lim ? int'(item) : 0) == 50;}
+  constraint c_scale {keyed.sum() with (item.index == 4 ? int'(item) * scale : 0) == 24;}
+  constraint c_dyn {dyn.sum() with (int'(item) * cfg.k) == 60;}
+  constraint c_wgt {dyn.sum() with (int'(item) * wgt[item.index]) == 30;}
+  constraint c_que {que.sum() with (item.index > lim ? int'(item) : 0) == 9;}
+
+  function new();
+    keyed[-3] = 0;
+    keyed[4] = 0;
+    keyed[9] = 0;
+    dyn = new[3];
+    que = '{0, 0, 0, 0};
+  endfunction
+
+  function void verify();
+    int i;
+    int x;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(lim, 2);
+    `checkd(slim, 3);
+    `checkd(cfg.k, 3);
+    `checkd(int'(arr[2]) + int'(arr[3]) + int'(arr[4]), 40);
+    `checkd(int'(arr[0]) + int'(arr[1]) + int'(arr[2]), 30);
+    foreach (arr[idx]) if (arr[idx] == 0) `stop;
+    x = 0;
+    foreach (arr[idx]) x |= int'(arr[idx]) & 2;
+    `checkd(x, 2);
+    `checkd(arr[0] ^ arr[1] ^ arr[2] ^ arr[3] ^ arr[4], 0);
+    `checkd(int'(keyed[4]) + int'(keyed[9]), 50);
+    `checkd(int'(keyed[4]) * int'(scale), 24);
+    `checkd(int'(dyn[0]) + int'(dyn[1]) + int'(dyn[2]), 20);
+    `checkd(wgt[0] + wgt[1] + wgt[2], 3);
+    `checkd(int'(dyn[0]) + 2 * int'(dyn[2]), 30);
+    `checkd(que[3], 9);
+  endfunction
+endclass
+
+class test_state_inline;
+  rand bit [4:0] arr[4];
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -214,6 +278,33 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    begin
+      automatic test_state st = new();
+      automatic int seen[int];
+      repeat (20) begin
+        st.verify();
+        seen[int'(st.scale)] = 1;
+      end
+      if (seen.num() < 2) `stop;
+    end
+    begin
+      automatic test_state_inline sti = new();
+      automatic bit [4:0] sarr[4];
+      automatic int thr = 2;
+      automatic int i;
+      repeat (10) begin
+        i = sti.randomize() with { arr.sum() with (item.index >= thr ? int'(item) : 0) == 30; };
+        `checkd(i, 1);
+        `checkd(thr, 2);
+        `checkd(int'(sti.arr[2]) + int'(sti.arr[3]), 30);
+        i = std::randomize(sarr) with { sarr.sum() with (item.index < thr ? int'(item) : 0) == 25; };
+        `checkd(i, 1);
+        `checkd(thr, 2);
+        `checkd(int'(sarr[0]) + int'(sarr[1]), 25);
+      end
+    end
+    $display("state test PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;
