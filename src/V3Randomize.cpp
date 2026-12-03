@@ -1289,17 +1289,15 @@ class RandomizeVisitor final : public VNVisitor {
     }
     AstVar* getCreateRandModeVar(AstClass* const classp) {
         if (classp->user2p()) return VN_AS(classp->user2p(), Var);
-        if (AstClassExtends* const extendsp = classp->extendsp()) {
-            return getCreateRandModeVar(extendsp->classp());
-        }
+        if (AstClass* const superp = classp->superClassp()) return getCreateRandModeVar(superp);
         AstVar* const randModeVarp = createModeVar(classp, "__Vrandmode");
         classp->user2p(randModeVarp);
         return randModeVarp;
     }
     AstVar* getCreateConstraintModeVar(AstClass* const classp) {
         if (classp->user4p()) return VN_AS(classp->user4p(), Var);
-        if (AstClassExtends* const extendsp = classp->extendsp()) {
-            return getCreateConstraintModeVar(extendsp->classp());
+        if (AstClass* const superp = classp->superClassp()) {
+            return getCreateConstraintModeVar(superp);
         }
         AstVar* const constraintModeVarp = createModeVar(classp, "__Vconstraintmode");
         classp->user4p(constraintModeVarp);
@@ -1312,8 +1310,8 @@ class RandomizeVisitor final : public VNVisitor {
         if (AstVar* const staticModeVarp = m_modeVars.staticConstraintModeVarp(classp)) {
             return staticModeVarp;
         }
-        if (AstClassExtends* const extendsp = classp->extendsp()) {
-            return getCreateStaticConstraintModeVar(extendsp->classp());
+        if (AstClass* const superp = classp->superClassp()) {
+            return getCreateStaticConstraintModeVar(superp);
         }
         AstVar* const staticModeVarp = createStaticModeVar(classp, "__Vstaticconstraintmode");
         m_modeVars.addStaticConstraintModeVar(classp, staticModeVarp);
@@ -1326,8 +1324,8 @@ class RandomizeVisitor final : public VNVisitor {
         if (AstVar* const staticModeVarp = m_modeVars.staticRandModeVarp(classp)) {
             return staticModeVarp;
         }
-        if (AstClassExtends* const extendsp = classp->extendsp()) {
-            return getCreateStaticRandModeVar(extendsp->classp());
+        if (AstClass* const superp = classp->superClassp()) {
+            return getCreateStaticRandModeVar(superp);
         }
         AstVar* const staticModeVarp = createStaticModeVar(classp, "__Vstaticrandmode");
         m_modeVars.addStaticRandModeVar(classp, staticModeVarp);
@@ -1465,7 +1463,7 @@ class RandomizeVisitor final : public VNVisitor {
             if (staticRandModeCount > 0) {
                 getCreateStaticRandModeVar(classp);
                 AstClass* rootp = classp;
-                while (AstClassExtends* const ep = rootp->extendsp()) rootp = ep->classp();
+                while (AstClass* const superp = rootp->superClassp()) rootp = superp;
                 uint32_t& slot = rootStaticRandModeCount[rootp];
                 if (staticRandModeCount > slot) slot = staticRandModeCount;
             }

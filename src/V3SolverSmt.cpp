@@ -3170,8 +3170,8 @@ class SolverSmtLowering final : public V3SolverLowering {
     }
     void createRandomGenerator(AstClass* const classp) {
         if (classp->user3p()) return;
-        if (classp->extendsp()) {
-            createRandomGenerator(classp->extendsp()->classp());
+        if (AstClass* const superp = classp->superClassp()) {
+            createRandomGenerator(superp);
             return;
         }
         AstVar* const genp = new AstVar{classp->fileline(), VVarType::MEMBER, "constraint",
