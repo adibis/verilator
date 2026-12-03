@@ -5657,25 +5657,12 @@ let_port_list<nodep>:   // IEEE: let_port_list
 let_port_item<varp>:  // IEEE: let_port_Item
         //                      // IEEE: Expanded let_formal_type
                 yUNTYPED idAny/*formal_port_identifier*/ variable_dimensionListE exprEqE
-                        { $$ = new AstVar{$<fl>2, VVarType::VAR, *$2, VFlagChildDType{},
-                                          new AstBasicDType{$<fl>2, LOGIC_IMPLICIT}};
-                          $$->direction(VDirection::INOUT);
-                          if ($4) $$->valuep($4);
-                          PINNUMINC(); }
+                        { VARDTYPE_NDECL(nullptr);
+                          $$ = GRAMMARP->createLetPort($<fl>2, *$2, nullptr, $3, $4); }
         |       data_type idAny/*formal_port_identifier*/ variable_dimensionListE exprEqE
-                        { BBUNSUP($<fl>1, "Unsupported: let typed ports");
-                          $$ = new AstVar{$<fl>2, VVarType::VAR, *$2, VFlagChildDType{},
-                                          new AstBasicDType{$<fl>2, LOGIC_IMPLICIT}};
-                          $$->direction(VDirection::INOUT);
-                          if ($4) $$->valuep($4);
-                          PINNUMINC(); }
+                        { $$ = GRAMMARP->createLetPort($<fl>2, *$2, $1, $3, $4); }
         |       implicit_typeE id/*formal_port_identifier*/ variable_dimensionListE exprEqE
-                        { if ($1) BBUNSUP($<fl>1, "Unsupported: let typed ports");
-                          $$ = new AstVar{$<fl>2, VVarType::VAR, *$2, VFlagChildDType{},
-                                          new AstBasicDType{$<fl>2, LOGIC_IMPLICIT}};
-                          $$->direction(VDirection::INOUT);
-                          if ($4) $$->valuep($4);
-                          PINNUMINC(); }
+                        { $$ = GRAMMARP->createLetPort($<fl>2, *$2, $1, $3, $4); }
         ;
 
 //************************************************
