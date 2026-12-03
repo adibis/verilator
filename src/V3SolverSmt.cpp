@@ -2720,17 +2720,19 @@ class ConstraintExprVisitor final : public VNVisitor {
                     identity = "#b" + std::string(width, '0');
                 }
             } else {
-                // For without 'with' clause: use hex format, compute from element width
                 AstVarRef* const arrRefp = VN_CAST(nodep->fromp(), VarRef);
                 UASSERT_OBJ(arrRefp, nodep, "Array reduction in constraint has non-VarRef source");
                 AstVar* const arrVarp = arrRefp->varp();
                 AstNodeDType* elemDtp = arrVarp->dtypep()->skipRefp()->subDTypep();
                 const int elemWidth = elemDtp->width();
-                const int hexDigits = (elemWidth + 3) / 4;
+                // Binary only where hex digits cannot give the exact width
+                const bool hex = elemWidth % 4 == 0;
+                const std::string prefix = hex ? "#x" : "#b";
+                const size_t digits = hex ? elemWidth / 4 : elemWidth;
 
-                const std::string zeroIdentity = "#x" + std::string(hexDigits, '0');
-                const std::string oneIdentity = "#x" + std::string(hexDigits - 1, '0') + "1";
-                const std::string allOnesIdentity = "#x" + std::string(hexDigits, 'f');
+                const std::string zeroIdentity = prefix + std::string(digits, '0');
+                const std::string oneIdentity = prefix + std::string(digits - 1, '0') + "1";
+                const std::string allOnesIdentity = prefix + std::string(digits, hex ? 'f' : '1');
 
                 if (nodep->method() == VCMethod::ARRAY_R_SUM) {
                     smtOp = "bvadd";

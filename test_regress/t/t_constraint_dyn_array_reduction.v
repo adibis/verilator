@@ -66,6 +66,52 @@ module t;
     constraint c_prod {result == data.product();}
   endclass
 
+  class EmptyTest;
+    rand bit [6:0] data[];
+    rand bit [6:0] r_xor, r_sum, r_and, r_or, r_prod;
+    constraint c_size {data.size() == 0;}
+    constraint c_red {
+      r_xor == data.xor();
+      r_sum == data.sum();
+      r_and == data.and();
+      r_or == data.or();
+      r_prod == data.product();
+    }
+  endclass
+
+  class EmptyByteTest;
+    rand bit [7:0] data[];
+    rand bit [7:0] result, b00000001;
+    constraint c_size {data.size() == 0;}
+    constraint c_soft {
+      soft result == 8'd2;
+      soft result == data.product();
+    }
+  endclass
+
+  initial begin
+    static EmptyByteTest t_byte = new();
+    int randomize_result;
+    repeat (10) begin
+      randomize_result = t_byte.randomize() with { disable soft b00000001; };
+      `checkd(randomize_result, 1);
+      `checkh(t_byte.result, 8'h1)
+    end
+  end
+
+  initial begin
+    static EmptyTest t_empty = new();
+    int randomize_result;
+    repeat (10) begin
+      randomize_result = t_empty.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(t_empty.data.size(), 0);
+      `checkh(t_empty.r_xor, t_empty.data.xor())
+      `checkh(t_empty.r_sum, t_empty.data.sum())
+      `checkh(t_empty.r_or, t_empty.data.or())
+    end
+  end
+
   initial begin
     static XorTest t_xor = new();
     static SumTest t_sum = new();
