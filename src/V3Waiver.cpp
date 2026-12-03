@@ -71,7 +71,8 @@ void V3Waiver::addEntry(V3ErrorCode errorCode, const std::string& filename, cons
 
     std::stringstream entry;
     entry << "lint_off -rule " << errorCode.ascii() << " -file \"*"
-          << VString::quoteBackslash(filename) << "\" -match \"" << trimmsg << "\"";
+          << VString::quoteBackslash(filename) << "\" -match \""
+          << VString::quoteAny(VString::quoteBackslash(trimmsg), '"', '\\') << "\"";
     s_waiverList.push_back(entry.str());
 }
 
