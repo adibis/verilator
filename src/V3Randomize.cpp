@@ -2654,6 +2654,8 @@ class RandomizeVisitor final : public VNVisitor {
                 if (constrRefp->fromp()) {
                     fromp = constrRefp->fromp();
                     classp = VN_AS(fromp->dtypep()->skipRefp(), ClassRefDType)->classp();
+                } else if (constrp->isStatic()) {
+                    classp = VN_AS(constrp->user4p(), Class);
                 }
             } else if (fromp) {
                 classp = VN_AS(fromp->dtypep()->skipRefp(), ClassRefDType)->classp();
