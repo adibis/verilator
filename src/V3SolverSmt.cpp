@@ -3310,18 +3310,25 @@ class SolverSmtLowering final : public V3SolverLowering {
         return resExprp;
     }
 
-    static void addUpdateRandVarsStmts(AstFunc* const updatep, AstNode* const stmtsp) {
+    static void addUpdateRandVarsStmts(AstFunc* const updatep, AstNode* const stmtsp,
+                                       AstVar* const srcVarp, const bool skipArrays) {
         for (AstNode* const stmtp : VNList<AstNode>{stmtsp}) {
             if (AstBegin* const blockp = VN_CAST(stmtp, Begin)) {
-                addUpdateRandVarsStmts(updatep, blockp->stmtsp());
+                addUpdateRandVarsStmts(updatep, blockp->stmtsp(), srcVarp, skipArrays);
                 continue;
             }
             AstStmtExpr* const stmtExprp = VN_CAST(stmtp, StmtExpr);
             if (!stmtExprp) continue;
             AstCMethodHard* const methodp = VN_CAST(stmtExprp->exprp(), CMethodHard);
-            if (!methodp || methodp->method() != VCMethod::RANDOMIZER_WRITE_VAR) continue;
+            if (!methodp) continue;
+            if (methodp->method() == VCMethod::CLASS_SET_RANDMODE) {
+                updatep->addStmtsp(stmtExprp->cloneTree(false));
+                continue;
+            }
+            if (methodp->method() != VCMethod::RANDOMIZER_WRITE_VAR) continue;
 
-            AstNodeVarRef* const varRefp = VN_AS(methodp->pinsp(), NodeVarRef);
+            AstNodeVarRef* const varRefp = VN_CAST(methodp->pinsp(), NodeVarRef);
+            if (!varRefp) continue;
             if (varRefp->varp()->lifetime().isStatic()) {
                 // There is no need to update pointer to a static variable
                 continue;
@@ -3330,9 +3337,14 @@ class SolverSmtLowering final : public V3SolverLowering {
                 methodp->fileline(), methodp->fromp()->cloneTreePure(false),
                 VCMethod::RANDOMIZER_UPDATE_VAR, varRefp->cloneTreePure(false)};
             updateMethodp->dtypeSetVoid();
+            FileLine* const fl = methodp->fileline();
+            updateMethodp->addPinsp(
+                new AstMemberRef{fl, new AstVarRef{fl, srcVarp, VAccess::READ}, varRefp->varp()});
             AstNodeExpr* const namep = VN_AS(varRefp->nextp()->nextp(), NodeExpr);
             updateMethodp->addPinsp(namep->cloneTreePure(false));
             updateMethodp->method(VCMethod::RANDOMIZER_UPDATE_VAR);
+            // Arrays are skipped; randomize() records them again on each call
+            if (skipArrays) updateMethodp->addPinsp(new AstConst{fl, AstConst::BitFalse{}});
             updatep->addStmtsp(updateMethodp->makeStmt());
         }
     }
@@ -3341,17 +3353,25 @@ class SolverSmtLowering final : public V3SolverLowering {
         UASSERT_OBJ(!nodep->hasRandVarsUpdate(), nodep, "__VupdateRandVars already exists");
         AstFunc* const updatep = new AstFunc{nodep->fileline(), "__VupdateRandVars"};
         updatep->classMethod(true);
-        updatep->isVirtual(true);
         updatep->keepAlive(true);
         updatep->needsSyms(false);
         nodep->addMembersp(updatep);
         nodep->hasRandVarsUpdate(true);
+        FileLine* const fl = nodep->fileline();
+        AstClassRefDType* const srcDTypep = new AstClassRefDType{fl, nodep, nullptr};
+        srcDTypep->rawPointer(true);
+        v3Global.rootp()->typeTablep()->addTypesp(srcDTypep);
+        AstVar* const srcVarp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vsrcp", srcDTypep};
+        srcVarp->direction(VDirection::INPUT);
+        srcVarp->funcLocal(true);
+        updatep->addDeclsp(srcVarp);
 
         for (AstClass* classp = nodep; classp;
              classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
             AstNodeFTask* const newp = VN_AS(m_memberMap.findMember(classp, "new"), NodeFTask);
-            addUpdateRandVarsStmts(updatep, newp->stmtsp());
+            addUpdateRandVarsStmts(updatep, newp->stmtsp(), srcVarp, false);
         }
+        addUpdateRandVarsStmts(updatep, randomizep->stmtsp(), srcVarp, true);
     }
 
     // Rewrite a LogIf-of-Dist chain into nested AstConstraintIf. The outermost

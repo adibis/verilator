@@ -80,6 +80,75 @@ class Derv2 extends Derv;
 endclass
 
 
+class Goal;
+  typedef struct {rand bit [6:0] f;} goal_t;
+  rand goal_t s;
+  rand bit [6:0] y;
+  bit [6:0] goal;
+  constraint c_goal {
+    s.f == goal;
+    y == s.f;
+  }
+endclass
+
+class GoalArr;
+  typedef struct {
+    rand bit [6:0] f;
+    rand bit [6:0] a[2];
+  } mixed_t;
+  rand mixed_t sa;
+  rand bit [6:0] q[$];
+  rand bit [6:0] m[int];
+  rand bit [6:0] fa[3];
+  rand bit [6:0] da[];
+  constraint c_arr {
+    foreach (q[i]) q[i] < 7'd10;
+    foreach (m[k]) m[k] < 7'd10;
+    foreach (fa[i]) fa[i] < 7'd10;
+    foreach (da[i]) da[i] < 7'd10;
+    sa.f < 7'd10;
+    foreach (sa.a[i]) sa.a[i] < 7'd10;
+  }
+endclass
+
+class ShadowB;
+  typedef struct {rand bit [6:0] f;} sh_t;
+  rand sh_t s;
+  constraint c_b {s.f == 7'd3;}
+endclass
+
+class ShadowD extends ShadowB;
+  rand sh_t s;
+  constraint c_d {s.f < 7'd50;}
+endclass
+
+class ShadowArrB;
+  typedef struct {rand bit [3:0] f[2];} arr_t;
+  rand arr_t s;
+  constraint c_b {s.f[0] == 4'd3;}
+endclass
+
+class ShadowArrD extends ShadowArrB;
+  typedef struct {
+    rand bit [3:0] f;
+    rand bit [3:0] g;
+  } scal_t;
+  rand scal_t s;
+  constraint c_d {s.g == 4'd5;}
+endclass
+
+typedef struct {rand bit [6:0] x;} stat_t;
+
+class StaticB;
+  static rand stat_t h;
+  constraint c_b {h.x == 7'd3;}
+endclass
+
+class StaticD extends StaticB;
+  rand stat_t h;
+  constraint c_d {h.x < 7'd100;}
+endclass
+
 class Empty;
 endclass
 
@@ -121,6 +190,13 @@ module t;
   initial begin
     ClsRandC cr1, cr2;
     Empty empty1, empty2;
+    Goal src, cp;
+    GoalArr asrc, acp;
+    ShadowD sd, sd2;
+    ShadowB sb;
+    ShadowArrD sad, sad2;
+    ShadowArrB sab;
+    StaticD td, td2;
     bit [15:0] visited;
 
     derv = new;
@@ -152,6 +228,63 @@ module t;
       if (visited[cr2.x]) $stop;
       visited[cr2.x] = 1;
     end
+
+    src = new;
+    src.goal = 11;
+    if (src.randomize() != 1) $stop;
+    src.y.rand_mode(0);
+    cp = new src;
+    if (cp.y.rand_mode() != 0) $stop;
+    cp.y.rand_mode(1);
+    cp.goal = 37;
+    if (cp.randomize() != 1) $stop;
+    if (cp.s.f != 37 || cp.y != 37 || src.s.f != 11 || src.y != 11) $stop;
+    cp.s.f = 36;
+    if (cp.randomize(null) != 0) $stop;
+    cp.s.f = 37;
+    if (cp.randomize(null) != 1) $stop;
+    if (src.randomize(null) != 1) $stop;
+    cp.goal = 50;
+    if (cp.randomize() with {y > 7'd40;} != 1) $stop;
+    if (cp.s.f != 50 || cp.y != 50 || src.s.f != 11 || src.y != 11) $stop;
+    src = new;
+    src.goal = 5;
+    cp = new src;
+    if (cp.randomize() != 1 || cp.s.f != 5 || src.s.f != 0) $stop;
+    asrc = new;
+    if (asrc.randomize() != 1) $stop;
+    asrc.q.push_back(7'd50);
+    asrc.m[3] = 7'd50;
+    asrc.fa[2] = 7'd50;
+    asrc.da = new[1];
+    asrc.da[0] = 7'd50;
+    asrc.sa.f = 7'd50;
+    asrc.sa.a[1] = 7'd50;
+    acp = new asrc;
+    if (acp.q.size() != 1 || acp.q[0] != 50 || acp.m[3] != 50) $stop;
+    if (acp.fa[2] != 50 || acp.da.size() != 1 || acp.da[0] != 50) $stop;
+    if (acp.randomize() != 1 || acp.q[0] >= 10 || acp.m[3] >= 10) $stop;
+    if (acp.fa[2] >= 10 || acp.da[0] >= 10 || acp.sa.f >= 10 || acp.sa.a[1] >= 10) $stop;
+    if (asrc.sa.f != 50 || asrc.sa.a[1] != 50) $stop;
+    if (asrc.q[0] != 50 || asrc.m[3] != 50 || asrc.fa[2] != 50 || asrc.da[0] != 50) $stop;
+
+    sd = new;
+    if (sd.randomize() != 1) $stop;
+    sd2 = new sd;
+    sb = sd2;
+    if (sd2.randomize(null) != 1 || sb.s.f != 3) $stop;
+    if (sd2.randomize() != 1 || sb.s.f != 3 || sd2.s.f >= 50) $stop;
+    sad = new;
+    if (sad.randomize() != 1) $stop;
+    sad2 = new sad;
+    sab = sad2;
+    sab.s.f[0] = 4'd0;
+    if (sad2.randomize() != 1 || sab.s.f[0] != 3 || sad2.s.g != 5) $stop;
+    td = new;
+    if (td.randomize() != 1) $stop;
+    td2 = new td;
+    StaticB::h.x = 7'd0;
+    if (td2.randomize() != 1 || StaticB::h.x != 3 || td2.h.x >= 100) $stop;
 
     $write("*-* All Finished *-*\n");
     $finish;
