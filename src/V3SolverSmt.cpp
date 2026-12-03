@@ -948,6 +948,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return nullptr;
     }
 
+    // Encode a string key as the runtime does
+    AstCMethodHard* newStringKeyp(FileLine* const fl, AstNodeExpr* const keyp) const {
+        AstCMethodHard* const callp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READ},
+            VCMethod::RANDOMIZER_STRING_KEY, keyp};
+        callp->dtypeSetString();
+        return callp;
+    }
+
     void createWriteVarForClassFields(AstClass* const elemClassp, const std::string& smtName,
                                       AstVar* const iterVarp, const bool isUnpackedClassRefArray,
                                       AstNodeModule* const classOrPackagep, AstVar* const varp,
@@ -981,9 +990,10 @@ class ConstraintExprVisitor final : public VNVisitor {
                 writeVarp->addPinsp(memberRefp);
                 writeVarp->addPinsp(
                     new AstConst{fl, AstConst::Unsized64{}, static_cast<uint64_t>(memberWidth)});
-                writeVarp->addPinsp(
-                    new AstSFormatF{fl, smtName + "." + idxFmt + "." + memberVarp->name(), false,
-                                    new AstVarRef{fl, iterVarp, VAccess::READ}});
+                AstNodeExpr* keyp = new AstVarRef{fl, iterVarp, VAccess::READ};
+                if (keyp->dtypep()->skipRefp()->isString()) keyp = newStringKeyp(fl, keyp);
+                writeVarp->addPinsp(new AstSFormatF{
+                    fl, smtName + "." + idxFmt + "." + memberVarp->name(), false, keyp});
                 writeVarp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, 0ULL});
                 ifNonNullp->addThensp(writeVarp->makeStmt());
             }
@@ -1938,10 +1948,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         AstSFormatF* newp = nullptr;
         if (keyIsString) {
-            addStringNamePart(bitp);
             VNRelinker handle;
-            AstNodeExpr* const idxp = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false,
-                                                      nodep->bitp()->unlinkFrBack(&handle)};
+            AstCMethodHard* const keyp = newStringKeyp(fl, nodep->bitp()->unlinkFrBack(&handle));
+            addStringNamePart(keyp);
+            AstNodeExpr* const idxp
+                = new AstSFormatF{fl, (m_structSel ? "%32x" : "#x%32x"), false, keyp};
             handle.relink(idxp);
             newp = editSMT(nodep, nodep->fromp(), idxp);
         } else if (keyIsPackedString) {

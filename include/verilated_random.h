@@ -270,6 +270,7 @@ class VlRandomizer VL_NOT_FINAL {
     std::set<std::string> m_disabledVars;  // Variables with rand_mode off (skip write-back)
                                            // variables
     ArrayInfoMap m_arr_vars;  // Tracks each element in array structures for iteration
+    std::map<std::string, uint64_t> m_stringKeyIds;  // Numbers of long or NUL-holding keys
     // Arrays whose elements must be distinct grouped by unique constraint
     std::map<uint32_t, std::unordered_set<std::string>> m_uniqueArrays;
     const VlQueue<CData>* m_randmodep = nullptr;  // rand_mode state;
@@ -392,6 +393,15 @@ public:
 
     // ---  Process the key for associative array  ---
 
+    // Keys the 128-bit index cannot hold one-to-one get a number after a reserved prefix
+    std::string string_key(const std::string& key) {
+        if (key.size() <= 16 && key.find('\0') == std::string::npos) return key;
+        const uint64_t id = m_stringKeyIds.emplace(key, m_stringKeyIds.size()).first->second;
+        std::string result{"\x01\x00", 2};
+        for (int i = 9; i >= 0; --i) result += static_cast<char>((id >> (7 * i)) & 0x7f);
+        return result;
+    }
+
     // process_key: Handle integral keys (<= 32-bit)
     template <typename T_Key>
     typename std::enable_if<std::is_integral<T_Key>::value && (sizeof(T_Key) <= 4)>::type
@@ -449,15 +459,13 @@ public:
     typename std::enable_if<std::is_same<T_Key, std::string>::value>::type
     process_key(const T_Key& key, std::string& indexed_name, std::vector<size_t>& integral_index,
                 const std::string& base_name, size_t& idx_width) {
-        // Convert the input string to its ASCII hexadecimal representation
+        // Convert the encoded key to its ASCII hexadecimal representation
         std::ostringstream oss;
-        for (unsigned char c : key) {
+        for (unsigned char c : string_key(key)) {
             oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c);
         }
         std::string hex_str = oss.str();
-        // Ensure the hex string is exactly 128 bits (32 hex characters)
-        hex_str = hex_str.size() > 32 ? hex_str.substr(0, 32)
-                                      : std::string(32 - hex_str.size(), '0') + hex_str;
+        hex_str = std::string(32 - hex_str.size(), '0') + hex_str;
 
         // Split the hex string into 4 segments (32-bit per segment)
         integral_index.clear();
