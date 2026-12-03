@@ -26,6 +26,12 @@ module t;
     return i;
   endfunction
 
+  int calls;
+  function int weightfunc(int w);
+    ++calls;
+    return w;
+  endfunction
+
   initial begin
     if (randfunc() != 100) $stop;
 
@@ -81,6 +87,20 @@ module t;
     `check_within_30_percent(counts[1], (COUNT * 2 / 10));
     `check_within_30_percent(counts[2], (COUNT * 1 / 10));
     `check_within_30_percent(counts[7], (COUNT * 1 / 10));
+
+    for (int i = 0; i < 8; ++i) counts[i] = 0;
+    for (int i = 0; i < COUNT; ++i) begin
+      calls = 0;
+      randcase
+        weightfunc(1): counts[0]++;
+        weightfunc(0): counts[1]++;
+        weightfunc(3): counts[2]++;
+      endcase
+      `check_range(calls, 3, 3);
+    end
+    `check_range(counts[1], 0, 0);
+    `check_within_30_percent(counts[0], (COUNT * 1 / 4));
+    `check_within_30_percent(counts[2], (COUNT * 3 / 4));
 
     //
     $write("*-* All Finished *-*\n");
