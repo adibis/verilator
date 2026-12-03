@@ -1,6 +1,33 @@
-%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:24:12: Unsupported: enum next/prev with non-constant argument
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:24:12: Unsupported: enum next/prev with non-constant argument on enum with > 64 bits
                                                      : ... note: In instance 't'
    24 |     e.next(increment);
       |            ^~~~~~~~~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:24:5: Unsupported: enum next/prev method on enum with > 64 bits
+   24 |     e.next(increment);
+      |     ^
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:33:37: Unsupported: enum next/prev with non-constant argument in constraint or 'with' clause
+                                                     : ... note: In instance 't'
+   33 |     constraint c_step { x == y.next(r); }
+      |                                     ^
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:37:30: Unsupported: call in constraint or 'with' clause of function using enum next/prev with non-constant argument
+                                                     : ... note: In instance 't'
+   37 |     constraint c_call { x == nx(y, r); }
+      |                              ^~
+%Error: t/t_enum_type_methods_bad.v:43:19: Operator METHODCALL 'next' expects a numeric argument operand, but it has data type 'int$[0:1]' (IEEE 1800-2023 11.3)
+                                         : ... note: In instance 't'
+   43 |   initial ny = ny.next(narr);
+      |                   ^~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_enum_type_methods_bad.v:45:24: Argument of string type is not implicitly convertible to the destination data type (IEEE 1800-2023 6.16)
+                                         : ... note: In instance 't'
+                                         : ... Source data type: 'string'
+                                         : ... Destination data type: 'IData'
+                                         : ... Suggest use an explicit cast to the destination type
+   45 |   initial ny = ny.next(nstr);
+      |                        ^~~~
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:49:45: Unsupported: enum next/prev with non-constant argument in constraint or 'with' clause
+                                                     : ... note: In instance 't'
+   49 |     void'(o.randomize() with { x == ny.prev(nk); });
+      |                                             ^~
 %Error: Exiting due to

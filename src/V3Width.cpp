@@ -267,6 +267,34 @@ public:
 #define accept in_WidthVisitor_use_AstNode_iterate_instead_of_AstNode_accept
 
 //######################################################################
+// Turn off lint and style warnings in a subtree, on new file lines
+
+class WidthQuietVisitor final : public VNVisitor {
+    // STATE
+    std::unordered_map<FileLine*, FileLine*> m_quietFls;  // Quiet copy of each file line
+
+    // VISITORS
+    void visit(AstNode* nodep) override {
+        FileLine*& quietpr = m_quietFls[nodep->fileline()];
+        if (!quietpr) quietpr = quietFileLine(nodep->fileline());
+        nodep->fileline(quietpr);
+        iterateChildren(nodep);
+    }
+
+public:
+    // CONSTRUCTORS
+    explicit WidthQuietVisitor(AstNode* nodep) { iterate(nodep); }
+    static FileLine* quietFileLine(FileLine* flp) {
+        FileLine* const quietp = new FileLine{flp};
+        for (const V3ErrorCode::en code : {V3ErrorCode::I_LINT, V3ErrorCode::I_STYLE}) {
+            V3ErrorCode{code}.forDelegateCodes(
+                [quietp](V3ErrorCode subcode) { quietp->warnOff(subcode, true); });
+        }
+        return quietp;
+    }
+};
+
+//######################################################################
 
 // Check output/inout destinations after preliminary widthing.
 // Follow only destination operands, not expressions computing indices or sizes.
@@ -397,6 +425,7 @@ class WidthVisitor final : public VNVisitor {
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
+    std::unordered_set<const AstNodeFTask*> m_varStepFTasks;  // Functions with variable enum step
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
@@ -5604,24 +5633,43 @@ class WidthVisitor final : public VNVisitor {
             }
 
             uint32_t step = 1;
+            AstNodeExpr* varStepp = nullptr;
             if (nodep->name() != "name" && nodep->argsp()) {
-                AstNodeExpr* stepp = methodArg(nodep, 0);
-                VL_DO_DANGLING(V3Const::constifyParamsNoWarnEdit(stepp), stepp);
-                stepp = methodArg(nodep, 0);
                 nodep->fileline()->modifyWarnOff(V3ErrorCode::WIDTHEXPAND, true);
-                iterateCheckUInt32(nodep, "argument", stepp, BOTH);
-                if (!VN_IS(stepp, Const)) {
-                    stepp->v3warn(E_UNSUPPORTED,
-                                  "Unsupported: enum next/prev with non-constant argument");
-                    AstNodeExpr* const newp = new AstConst{stepp->fileline(), 1};
-                    stepp->replaceWith(newp);
-                    VL_DO_DANGLING(pushDeletep(stepp), stepp);
-                    stepp = newp;
+                if (adtypep->isWide() || m_constraintp || m_withp || enumStepIsConst(nodep)) {
+                    AstNodeExpr* stepp = methodArg(nodep, 0);
+                    if (stepp->isPure()) {
+                        VL_DO_DANGLING(V3Const::constifyParamsNoWarnEdit(stepp), stepp);
+                        stepp = methodArg(nodep, 0);
+                    }
+                    iterateCheckUInt32(nodep, "argument", stepp, BOTH);
+                    stepp = methodArg(nodep, 0);
+                    if (stepp->isPure()) stepp = V3Const::constifyEdit(stepp);
+                    if (const AstConst* const constp = VN_CAST(stepp, Const)) {
+                        step = constp->toUInt();
+                    } else if (adtypep->isWide()) {
+                        stepp->v3warn(E_UNSUPPORTED,
+                                      "Unsupported: enum next/prev with non-constant"
+                                      " argument on enum with > 64 bits");
+                    } else {
+                        stepp->v3warn(E_UNSUPPORTED,
+                                      "Unsupported: enum next/prev with non-constant"
+                                      " argument in constraint or 'with' clause");
+                    }
+                } else if (enumStepArg(nodep)) {
+                    varStepp = methodArg(nodep, 0)->unlinkFrBack();
+                    if (m_ftaskp) m_varStepFTasks.insert(m_ftaskp);
+                } else {
+                    nodep->v3error(ucfirst(nodep->prettyOperatorName())
+                                   << " expects a numeric argument operand, but it has data type "
+                                   << methodArg(nodep, 0)->dtypep()->prettyDTypeNameQ()
+                                   << " (IEEE 1800-2023 11.3)");
                 }
-                step = VN_AS(stepp, Const)->toUInt();
             }
             AstNodeExpr* const newp
-                = enumSelect(nodep->fromp()->unlinkFrBack(), adtypep, attrType, step);
+                = varStepp
+                      ? enumStepSelect(nodep->fromp()->unlinkFrBack(), adtypep, attrType, varStepp)
+                      : enumSelect(nodep->fromp()->unlinkFrBack(), adtypep, attrType, step);
             nodep->replaceWith(newp);
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
         } else {
@@ -9035,6 +9083,15 @@ class WidthVisitor final : public VNVisitor {
         UASSERT_OBJ(nodep->taskp(), nodep, "Unlinked");
         if (nodep->didWidth()) return;
         userIterate(nodep->taskp(), nullptr);
+        if (m_varStepFTasks.count(nodep->taskp())) {
+            if (m_constraintp || m_withp) {
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: call in constraint or 'with' clause of"
+                                             " function using enum next/prev with non-constant"
+                                             " argument");
+            } else if (m_ftaskp) {
+                m_varStepFTasks.insert(m_ftaskp);
+            }
+        }
         //
         // And do the arguments to the task/function too
         do {
@@ -11803,12 +11860,14 @@ class WidthVisitor final : public VNVisitor {
         // for this enum, for next/prev moving 'step' items. The reference is cached, so the
         // table is built only once.
         UASSERT_OBJ(nodep->originalOrThisDTypep()->itemsp(), nodep, "enum without items");
-        std::vector<const AstEnumItem*> items;  // For next/prev, the items in order
+        std::vector<const AstEnumItem*> items;  // The items in order, for tables indexed by item
         size_t offset = 0;  // For next/prev, how many items to move forwards
-        if (attrType == VAttrType::ENUM_NEXT || attrType == VAttrType::ENUM_PREV) {
+        if (attrType != VAttrType::ENUM_NAME && attrType != VAttrType::ENUM_VALID) {
             for (const AstEnumItem* const itemp : nodep->originalOrThisDTypep()->itemspList()) {
                 items.push_back(itemp);
             }
+        }
+        if (attrType == VAttrType::ENUM_NEXT || attrType == VAttrType::ENUM_PREV) {
             // Moving 'step' items wraps around the enum (IEEE 1800-2023 6.19.5.3), and moving
             // backwards is moving forwards by the remaining items, so e.g. next(1), next(N + 1)
             // and prev(N - 1) of N items share one table
@@ -11831,6 +11890,8 @@ class WidthVisitor final : public VNVisitor {
             // would be worth it for larger tables which perhaps could be
             // better handled with equation generation?
             basep = nodep->findBitDType();
+        } else if (attrType == VAttrType::ENUM_ORDINAL) {
+            basep = nodep->findUInt32DType();
         } else {
             basep = nodep->dtypep();
         }
@@ -11848,8 +11909,10 @@ class WidthVisitor final : public VNVisitor {
         AstConst* defaultp = nullptr;
         if (attrType == VAttrType::ENUM_NAME) {
             defaultp = new AstConst{flp, AstConst::String{}, ""};
-        } else if (attrType == VAttrType::ENUM_NEXT) {
+        } else if (attrType == VAttrType::ENUM_NEXT || attrType == VAttrType::ENUM_ITEMS) {
             defaultp = new AstConst{flp, V3Number{nodep, nodep->width(), 0}};
+        } else if (attrType == VAttrType::ENUM_ORDINAL) {
+            defaultp = new AstConst{flp, static_cast<uint32_t>(2 * items.size())};
         } else if (attrType == VAttrType::ENUM_VALID) {
             defaultp = new AstConst{flp, AstConst::BitFalse{}};
         } else {
@@ -11858,7 +11921,11 @@ class WidthVisitor final : public VNVisitor {
 
         // Find valid values and populate
         std::map<uint64_t, AstNodeExpr*> values;
-        {
+        if (attrType == VAttrType::ENUM_ITEMS) {
+            for (size_t i = 0; i < 2 * items.size(); ++i) {
+                values[i] = items[i % items.size()]->valuep()->cloneTree(false);
+            }
+        } else {
             uint64_t ordinal = 0;
             size_t idx = 0;
             for (const AstEnumItem* const itemp : nodep->originalOrThisDTypep()->itemspList()) {
@@ -11874,6 +11941,8 @@ class WidthVisitor final : public VNVisitor {
                             = items[(idx + offset) % items.size()]->valuep()->cloneTree(false);
                     } else if (attrType == VAttrType::ENUM_VALID) {
                         values[i] = new AstConst{flp, AstConst::BitTrue{}};
+                    } else if (attrType == VAttrType::ENUM_ORDINAL) {
+                        values[i] = new AstConst{flp, static_cast<uint32_t>(idx)};
                     } else {
                         nodep->v3fatalSrc("Bad case");
                     }
@@ -11982,9 +12051,63 @@ class WidthVisitor final : public VNVisitor {
             newp->dtypeSetString();
         } else if (attrType == VAttrType::ENUM_VALID) {
             newp->dtypeSetBit();
+        } else if (attrType == VAttrType::ENUM_ORDINAL) {
+            newp->dtypeSetUInt32();
         } else {
             newp->dtypeFrom(adtypep);  // To prevent a later ENUMVALUE
         }
+        return newp;
+    }
+    bool enumStepArg(AstMethodCall* nodep) {
+        // Argument passing is an assignment-like context (IEEE 1800-2023 10.8)
+        AstNodeDType* const stepDTypep = nodep->findUInt32DType();
+        userIterate(methodArg(nodep, 0), WidthVP{stepDTypep, PRELIM}.p());
+        const AstNodeDType* const dtypep = methodArg(nodep, 0)->dtypep()->skipRefToEnump();
+        if (!dtypep->isIntegralOrPacked() && !dtypep->isDouble()) return false;
+        iterateCheckAssign(nodep, "argument", methodArg(nodep, 0), FINAL, stepDTypep);
+        return true;
+    }
+    bool enumStepIsConst(AstMethodCall* nodep) {
+        // Whether the step takes the constant path: it is a literal or a string, or it folds to a
+        // constant when typed as an argument. Checked on a copy with warnings off.
+        AstNodeExpr* const stepp = methodArg(nodep, 0);
+        if (VN_IS(stepp, Const)) return true;
+        if (!stepp->isPure()) return false;
+        FileLine* const flp = nodep->fileline();
+        nodep->fileline(WidthQuietVisitor::quietFileLine(flp));
+        AstNodeExpr* const copyp = stepp->cloneTree(false);
+        { WidthQuietVisitor{copyp}; }
+        stepp->replaceWith(copyp);
+        bool isConst = false;
+        if (enumStepArg(nodep)) {
+            V3Const::constifyParamsNoWarnEdit(methodArg(nodep, 0));
+            isConst = VN_IS(methodArg(nodep, 0), Const);
+        } else {
+            isConst = methodArg(nodep, 0)->isString();
+        }
+        AstNodeExpr* const typedp = methodArg(nodep, 0);
+        typedp->replaceWith(stepp);
+        VL_DO_DANGLING(pushDeletep(typedp), typedp);
+        nodep->fileline(flp);
+        return isConst;
+    }
+    AstNodeExpr* enumStepSelect(AstNodeExpr* nodep, AstEnumDType* adtypep, VAttrType attrType,
+                                AstNodeExpr* stepp) {
+        // Items repeat twice so ordinal plus step needs no wrap; non-members select defaults.
+        FileLine* const flp = nodep->fileline();
+        const uint32_t num = adtypep->originalOrThisDTypep()->itemCount();
+        AstNodeExpr* offsetp = new AstModDiv{flp, stepp, new AstConst{flp, num}};
+        if (attrType == VAttrType::ENUM_PREV) {
+            offsetp = new AstSub{flp, new AstConst{flp, num}, offsetp};
+        }
+        AstNodeExpr* const ordinalp = enumSelect(nodep, adtypep, VAttrType::ENUM_ORDINAL);
+        const int selwidth = V3Number::log2b(3 * num) + 1;  // Width to address the table
+        AstVarRef* const tabRefp
+            = enumVarRefp(adtypep, VAttrType::ENUM_ITEMS, false, (1ULL << selwidth) - 1);
+        AstSel* const indexp = new AstSel{flp, new AstAdd{flp, ordinalp, offsetp}, 0, selwidth};
+        indexp->didWidth(true);  // The step is already typed as an argument
+        AstNodeExpr* const newp = new AstArraySel{flp, tabRefp, indexp};
+        newp->dtypeFrom(adtypep);
         return newp;
     }
     AstNodeExpr* enumTestValid(AstNodeExpr* valp, AstEnumDType* enumDtp) {
