@@ -173,6 +173,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
     std::unordered_set<std::string>
         m_rangeConstrainedEnums;  // Enums with a declared-values constraint
+    AstNodeStmt* m_enumArrayRangesp = nullptr;  // Declared-values constraints of enum arrays
     // First expression found under an inside index
     AstNode* m_firstExpressionInsideIndexp = nullptr;
     AstBegin* m_foreachBodyp = nullptr;  // Holder of the body of the innermost constraint-foreach
@@ -272,10 +273,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     };
     NestedAccessPath* m_nestedAccessp = nullptr;  // Indicates state of nested access
 
-    // Emit enum range hard constraint for a single variable
-    AstNodeExpr* createEnumConstraint(FileLine* const fl, const std::string& smtName,
-                                      AstEnumDType* const enumDtp, AstVar* const genVarp) {
-        AstNodeModule* const genModp = VN_AS(genVarp->user2p(), NodeModule);
+    static std::string enumRangeText(const std::string& smtName, AstEnumDType* const enumDtp) {
         const int width = enumDtp->width();
         std::string constraint = "(__Vbv (or";
         for (AstEnumItem* const itemp : enumDtp->originalOrThisDTypep()->itemspList()) {
@@ -284,14 +282,116 @@ class ConstraintExprVisitor final : public VNVisitor {
                           + cvtToStr(width) + "))";
         }
         constraint += "))";
-        AstCMethodHard* const callp = new AstCMethodHard{
-            fl, new AstVarRef{fl, genModp, genVarp, VAccess::READWRITE}, VCMethod::RANDOMIZER_HARD,
-            new AstConst{fl, AstConst::String{}, constraint}};
+        return constraint;
+    }
+    // Emit enum range hard constraint
+    AstNodeExpr* createEnumConstraint(FileLine* const fl, const std::string& smtName,
+                                      AstNodeExpr* const textp, AstVar* const genVarp) {
+        AstNodeModule* const genModp = VN_AS(genVarp->user2p(), NodeModule);
+        AstCMethodHard* const callp
+            = new AstCMethodHard{fl, new AstVarRef{fl, genModp, genVarp, VAccess::READWRITE},
+                                 VCMethod::RANDOMIZER_HARD, textp};
         // hard() pin layout is asserted in EmitCFunc: the variable list is always pin 2
         callp->addPinsp(new AstCExpr{fl, AstCExpr::Pure{}, "{\"" + smtName + "\"}"});
         callp->dtypeSetVoid();
         return callp;
     };
+
+    static AstEnumDType* arrayEnumDTypep(AstNodeDType* dtypep) {
+        AstNodeDType* elemDtp = dtypep->skipRefToEnump();
+        // Only an outermost associative dimension is registered with the sort of its keys
+        if (const AstAssocArrayDType* const assocp = VN_CAST(elemDtp, AssocArrayDType)) {
+            const AstNodeDType* const keyDtp = assocp->keyDTypep()->skipRefp();
+            if (!keyDtp->isIntegralOrPacked() || keyDtp->width() != 32) return nullptr;
+            elemDtp = assocp->subDTypep()->skipRefToEnump();
+        }
+        while (VN_IS(elemDtp, UnpackArrayDType) || VN_IS(elemDtp, DynArrayDType)
+               || VN_IS(elemDtp, QueueDType)) {
+            elemDtp = elemDtp->subDTypep()->skipRefToEnump();
+        }
+        AstEnumDType* const enumDtp = VN_CAST(elemDtp, EnumDType);
+        // An enum holding every value of its width needs no constraint
+        if (enumDtp && enumDtp->width() < 32
+            && enumDtp->originalOrThisDTypep()->itemCount() == (1ULL << enumDtp->width())) {
+            return nullptr;
+        }
+        return enumDtp;
+    }
+    AstNodeStmt* createEnumArrayConstraint(AstNodeVarRef* const refp, AstEnumDType* const enumDtp,
+                                           AstVar* const genVarp) {
+        FileLine* const fl = refp->fileline();
+        std::string elemFmt = refp->name();
+        AstVar* loopVarsp = nullptr;
+        AstNodeExpr* idxsp = nullptr;
+        int depth = 0;
+        for (AstNodeDType* dtp = refp->varp()->dtypep()->skipRefToEnump(); dtp != enumDtp;
+             dtp = dtp->subDTypep()->skipRefToEnump()) {
+            const AstAssocArrayDType* const assocp = VN_CAST(dtp, AssocArrayDType);
+            AstNodeDType* const idxDtp = assocp ? assocp->keyDTypep() : refp->findIntDType();
+            AstVar* const loopVarp
+                = new AstVar{fl, VVarType::BLOCKTEMP, "__Venum" + cvtToStr(depth++), idxDtp};
+            AstNodeExpr* idxp = new AstVarRef{fl, loopVarp, VAccess::READ};
+            // Fixed size dimensions are zero based in the solver
+            const AstUnpackArrayDType* const unpackp = VN_CAST(dtp, UnpackArrayDType);
+            if (const uint32_t lo = unpackp ? unpackp->lo() : 0) {
+                idxp = new AstSub{fl, idxp, new AstConst{fl, AstConst::WidthedValue{}, 32, lo}};
+                idxp->dtypeSetInt();
+            }
+            elemFmt = "(select " + elemFmt + " #x%x)";
+            loopVarsp = AstNode::addNext(loopVarsp, loopVarp);
+            idxsp = AstNode::addNext(idxsp, idxp);
+        }
+        AstSFormatF* const textp
+            = new AstSFormatF{fl, "(let ((__Venum %s)) " + enumRangeText("__Venum", enumDtp) + ")",
+                              false, new AstSFormatF{fl, elemFmt, false, idxsp}};
+        AstNodeVarRef* const arrayRefp = refp->cloneTree(false);
+        arrayRefp->access(VAccess::READ);
+        AstNodeStmt* stmtp = new AstBegin{
+            fl, m_uniqueNames.get("__VrandBlock"),
+            new AstForeach{fl, new AstForeachHeader{fl, arrayRefp, loopVarsp},
+                           createEnumConstraint(fl, refp->name(), textp, genVarp)->makeStmt()},
+            true};
+        const RandomizeMode randMode = {.asUQuad = refp->varp()->user1()};
+        if (randMode.usesMode) {
+            AstNodeExpr* modesp = newStaticRandModeRefp(refp->varp());
+            if (!modesp) {
+                modesp = new AstVarRef{fl, VN_AS(m_randModeVarp->user2p(), NodeModule),
+                                       m_randModeVarp, VAccess::READ};
+            }
+            AstDynArraySel* const enabledp
+                = new AstDynArraySel{fl, modesp, new AstConst{fl, randMode.index}};
+            enabledp->dtypeSetUInt32();
+            stmtp = new AstIf{fl, enabledp, stmtp};
+        }
+        return stmtp;
+    }
+
+    void addEnumRangeConstraint(AstNodeVarRef* const refp, AstVar* const varp,
+                                const std::string& smtName, const bool viaMember) {
+        if (m_nestedAccessp) return;
+        AstEnumDType* const enumDtp = VN_CAST(varp->dtypep()->skipRefToEnump(), EnumDType);
+        AstEnumDType* const elemEnumDtp
+            = enumDtp || viaMember || varp->isRandC() ? nullptr : arrayEnumDTypep(varp->dtypep());
+        if (!enumDtp && !elemEnumDtp) return;
+        if (!m_rangeConstrainedEnums.emplace(smtName).second) return;
+        AstVar* genVarp = m_genp;
+        if (m_classp && m_classp->user3p()) genVarp = VN_AS(m_classp->user3p(), Var);
+        UASSERT_OBJ(genVarp, refp, "No 'randomize' variable in m_genp or m_classp");
+        FileLine* const fl = refp->fileline();
+        if (!enumDtp) {
+            // Lowered with the items, so a disabled constraint emits nothing per element
+            m_enumArrayRangesp = AstNode::addNext(
+                m_enumArrayRangesp, createEnumArrayConstraint(refp, elemEnumDtp, genVarp));
+            return;
+        }
+        AstConst* const textp
+            = new AstConst{fl, AstConst::String{}, enumRangeText(smtName, enumDtp)};
+        AstBegin* targetp = m_inlineInitBlockp;
+        if (!targetp) {
+            targetp = newInitBlockp(SmtUtil::getCreateConstraintSetupFunc(m_classp, m_memberMap));
+        }
+        targetp->addStmtsp(createEnumConstraint(fl, smtName, textp, genVarp)->makeStmt());
+    }
 
     // Routes nested sub-objects with static rand vars when the outer class has none.
     AstVar* findStaticRandModeVarMember(AstClass* classp) const {
@@ -1355,20 +1455,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // even when its rand_mode is used
         if ((!randMode.usesMode || foreignStatic) && editFormat(nodep)) return;
 
-        AstEnumDType* enumDtp = VN_CAST(varp->dtypep()->skipRefToEnump(), EnumDType);
-        if (enumDtp && !m_nestedAccessp && m_rangeConstrainedEnums.emplace(smtName).second) {
-            AstVar* genVarp = m_genp;
-            if (m_classp && m_classp->user3p()) genVarp = VN_AS(m_classp->user3p(), Var);
-            UASSERT_OBJ(genVarp, nodep, "No 'randomize' variable in m_genp or m_classp");
-            AstNodeExpr* enumRangeExprp
-                = createEnumConstraint(nodep->fileline(), smtName, enumDtp, genVarp);
-            AstBegin* targetp = m_inlineInitBlockp;
-            if (!targetp) {
-                targetp
-                    = newInitBlockp(SmtUtil::getCreateConstraintSetupFunc(m_classp, m_memberMap));
-            }
-            targetp->addStmtsp(enumRangeExprp->makeStmt());
-        }
+        addEnumRangeConstraint(nodep, varp, smtName, memberRefp);
 
         VNRelinker relinker;
         nodep->unlinkFrBack(&relinker);
@@ -2461,6 +2548,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                     initp->addStmtsp(new AstStmtExpr{fl, writeVarCallp});
                 }
 
+                addEnumRangeConstraint(varRefp, varp, varp->name(), false);
+
                 // A solver-sized container is resized between solve passes; joining the
                 // size-constrained set gets its element table refreshed in between
                 if (varp->user4p() && m_sizeConstrainedArraysp) {
@@ -3058,7 +3147,7 @@ class ConstraintExprVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit ConstraintExprVisitor(AstClass* classp, VMemberMap& memberMap, AstNode* nodep,
+    explicit ConstraintExprVisitor(AstClass* classp, VMemberMap& memberMap, AstBegin* holderp,
                                    AstBegin* inlineInitp, AstVar* genp, AstVar* randModeVarp,
                                    std::set<std::string>& writtenVars,
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
@@ -3080,11 +3169,13 @@ public:
         // directives as runtime AstIf statements and append them to the
         // constraint-items chain so they reach the setup task body.  The SMT
         // visitor skips these via visit(AstNodeStmt) above.
+        AstNode* const nodep = holderp->declsp();
         if (AstNode* const hoistListp
             = nodep ? extractConditionalDisableSofts(nodep, nullptr) : nullptr) {
             nodep->addNext(hoistListp);
         }
         iterateAndNextNull(nodep);
+        if (m_enumArrayRangesp) holderp->addDeclsp(m_enumArrayRangesp);
     }
 };
 
@@ -4133,9 +4224,9 @@ public:
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
                     ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                        classp,        m_memberMap,  holderp,       nullptr,
+                        genp,          randModeVarp, m_writtenVars, &m_uniqueConstraintId,
+                        m_uniqueNames, randomizep,   &sizeArrays,   prepareArraysTaskp};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4400,10 +4491,9 @@ public:
         // class-level size-constrained arrays.
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
-        ConstraintExprVisitor{
-            classp,        m_memberMap,  holderp->declsp(), setupBlockp,
-            localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+        ConstraintExprVisitor{classp,        m_memberMap,  holderp,       setupBlockp,
+                              localGenp,     randModeVarp, m_writtenVars, &m_uniqueConstraintId,
+                              m_uniqueNames, nullptr,      &allSizeArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -4548,16 +4638,9 @@ public:
             AstBegin* const elementSetupBlockp
                 = new AstBegin{fl, "__Vsetup_constraints", capturedClonep, true};
             randomizeFuncp->addStmtsp(elementSetupBlockp);
-            ConstraintExprVisitor{classp,
-                                  m_memberMap,
-                                  capturedClonep->declsp(),
-                                  elementSetupBlockp,
-                                  localGenp,
-                                  randModeVarp,
-                                  m_writtenVars,
-                                  &m_uniqueConstraintId,
-                                  m_uniqueNames,
-                                  nullptr};
+            ConstraintExprVisitor{
+                classp,       m_memberMap,   capturedClonep,        elementSetupBlockp, localGenp,
+                randModeVarp, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames,      nullptr};
             SmtUtil::replaceWithLowered(capturedClonep);
 
             // Pin the sizes so the final solve can't move them
@@ -4604,9 +4687,9 @@ public:
         randomizeFuncp->addStmtsp(setupBlockp);
         {
             expandUniqueElementList(holderp->declsp());
-            ConstraintExprVisitor{
-                nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+            ConstraintExprVisitor{nullptr,       m_memberMap, holderp,       setupBlockp,
+                                  stdrandp,      nullptr,     m_writtenVars, &m_uniqueConstraintId,
+                                  m_uniqueNames, nullptr};
             SmtUtil::replaceWithLowered(holderp);
         }
         AstCExpr* const solverCallp = new AstCExpr{fl};
