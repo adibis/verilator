@@ -45,4 +45,43 @@
            a = ?32?h3
    51 |   localparam BFATAL = f_bad_fatal(3);
       |                       ^~~~~~~~~~~
+%Error: t/t_func_const_bad.v:62:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_nonparam_index'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:64:32: ... Location of non-constant VARREF 'modvar': Language violation: reference to non-function-local variable
+        t/t_func_const_bad.v:62:19: ... Called from 'f_bad_nonparam_index()' with parameters:
+           a = ?32?h3
+   62 |   localparam B5 = f_bad_nonparam_index(3);
+      |                   ^~~~~~~~~~~~~~~~~~~~
+%Error: t/t_func_const_bad.v:69:39: Expecting expression to be constant, but variable isn't const: 'modidx'
+                                  : ... note: In instance 't'
+   69 |   localparam B6 = f_bad_index_arg(TBL[modidx]);
+      |                                       ^~~~~~
+%Error: t/t_func_const_bad.v:69:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_index_arg'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:69:39: ... Location of non-constant VARREF 'modidx': Language violation: reference to non-function-local variable
+   69 |   localparam B6 = f_bad_index_arg(TBL[modidx]);
+      |                   ^~~~~~~~~~~~~~~
+%Error: t/t_func_const_bad.v:70:40: Expecting expression to be constant, but variable isn't const: 'modidx'
+                                  : ... note: In instance 't'
+   70 |   localparam B7 = f_bad_index_args(TBL[modidx], 1);
+      |                                        ^~~~~~
+%Error: t/t_func_const_bad.v:70:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_index_args'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:70:40: ... Location of non-constant VARREF 'modidx': Language violation: reference to non-function-local variable
+   70 |   localparam B7 = f_bad_index_args(TBL[modidx], 1);
+      |                   ^~~~~~~~~~~~~~~~
+%Error: t/t_func_const_bad.v:79:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_index_case'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:81:15: ... Location of non-constant VARREF 'modidx': Language violation: reference to non-function-local variable
+        t/t_func_const_bad.v:79:19: ... Called from 'f_bad_index_case()' with parameters:
+           a = ?32?h3
+   79 |   localparam B8 = f_bad_index_case(3);
+      |                   ^~~~~~~~~~~~~~~~
+%Error: t/t_func_const_bad.v:89:19: Expecting expression to be constant, but can't determine constant for FUNCREF 'f_bad_index_bit'
+                                  : ... note: In instance 't'
+        t/t_func_const_bad.v:93:12: ... Location of non-constant VARREF 'modidx': Language violation: reference to non-function-local variable
+        t/t_func_const_bad.v:89:19: ... Called from 'f_bad_index_bit()' with parameters:
+           a = ?32?h3
+   89 |   localparam B9 = f_bad_index_bit(3);
+      |                   ^~~~~~~~~~~~~~~
 %Error: Exiting due to
