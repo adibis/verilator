@@ -26,6 +26,9 @@ class UniqueMultipleArray;
     unique {uniq_val_wild};
   }
 
+  rand bit [15:0] uniq_val_rows_101[2][101]; // unsupported (row size > 100)
+  constraint unique_row_c {unique {uniq_val_rows_101[1]};}
+
 endclass : UniqueMultipleArray
 
 module t;
