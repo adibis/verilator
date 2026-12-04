@@ -170,6 +170,14 @@ class ConstraintExprVisitor final : public VNVisitor {
     bool m_hardItem = false;  // Hard item, not from a dist, without a random-position select
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
+    AstNodeExpr* m_elementsExistp = nullptr;  // Elements read by the current constraint exist
+    // Condition, by its operand, under which the operand being converted is read
+    struct PathGuard final {
+        AstNodeExpr* condp;  // Converted condition, or unconverted when computable
+        bool negate;  // The operand is read when the condition fails
+        bool computable;  // Condition computed before solving
+    };
+    std::vector<PathGuard> m_pathGuards;  // Guards of the operand being converted
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
@@ -272,6 +280,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     };
     NestedAccessPath* m_nestedAccessp = nullptr;  // Indicates state of nested access
+    static constexpr int RAND_INDEX_ELEMENTS_MAX = 16;  // Largest array lowered as a choice
 
     // Emit enum range hard constraint for a single variable
     AstNodeExpr* createEnumConstraint(FileLine* const fl, const std::string& smtName,
@@ -554,6 +563,32 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return exprp;
     }
+    // Converted constraint that holds only when the elements it reads exist
+    AstNodeExpr* newExistsAndp(AstNodeExpr* const existp, AstNodeExpr* const constraintp) {
+        AstLogAnd* const andp = new AstLogAnd{constraintp->fileline(), existp, constraintp};
+        andp->user1(true);
+        return VN_AS(iterateSubtreeReturnEdits(andp), NodeExpr);
+    }
+    // Condition under which the operand being converted is read
+    AstNodeExpr* newPathCondp() {
+        AstNodeExpr* pathp = nullptr;
+        for (const PathGuard& guard : m_pathGuards) {
+            FileLine* const fl = guard.condp->fileline();
+            AstNodeExpr* termp = guard.condp->cloneTreePure(false);
+            if (guard.computable) termp = getConstFormat(termp);
+            if (guard.negate) {
+                termp = new AstLogNot{fl, termp};
+                termp->user1(true);
+            }
+            if (pathp) {
+                pathp = new AstLogAnd{fl, pathp, termp};
+                pathp->user1(true);
+            } else {
+                pathp = termp;
+            }
+        }
+        return pathp;
+    }
     AstSFormatF* editSMT(AstNodeExpr* nodep, AstNodeExpr* lhsp = nullptr,
                          AstNodeExpr* rhsp = nullptr, AstNodeExpr* thsp = nullptr) {
         // Replace incomputable (result-dependent) expression with SMT expression
@@ -577,18 +612,25 @@ class ConstraintExprVisitor final : public VNVisitor {
                          NodeExpr);
             lhsCondp = m_conditionp;
         }
+        // The later operands of a short-circuit operator or of ?: are read only under the first
+        const bool guarded = VN_IS(nodep, LogAnd) || VN_IS(nodep, LogOr) || VN_IS(nodep, LogIf)
+                             || VN_IS(nodep, Cond);
         if (rhsp) {
             VL_RESTORER(m_conditionp);
             m_conditionp = nullptr;
+            if (guarded) m_pathGuards.push_back({lhsp, VN_IS(nodep, LogOr), false});
             rhsp = VN_AS(iterateSubtreeReturnEdits(rhsp->backp() ? rhsp->unlinkFrBack() : rhsp),
                          NodeExpr);
+            if (guarded) m_pathGuards.pop_back();
             rhsCondp = m_conditionp;
         }
         if (thsp) {
             VL_RESTORER(m_conditionp);
             m_conditionp = nullptr;
+            if (guarded) m_pathGuards.push_back({lhsp, true, false});
             thsp = VN_AS(iterateSubtreeReturnEdits(thsp->backp() ? thsp->unlinkFrBack() : thsp),
                          NodeExpr);
+            if (guarded) m_pathGuards.pop_back();
             thsCondp = m_conditionp;
         }
 
@@ -1277,6 +1319,68 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     }
 
+    static bool usesRandMode(const AstVar* const varp) {
+        const RandomizeMode randMode = {.asUQuad = varp->user1()};
+        return randMode.usesMode;
+    }
+    // Array type when a member read through a solver-chosen index into a rand fixed-size array
+    // of class handles is lowered as a choice among the elements' members, else nullptr
+    const AstUnpackArrayDType* elementChoiceDTypep(const AstMemberRef* const nodep,
+                                                   const AstArraySel* const arraySelp,
+                                                   const AstVar* const arrayVarp,
+                                                   const AstClass* const elemClassp) const {
+        if (!arraySelp->bitp()->user1() || !arrayVarp->rand().isRandomizable()) return nullptr;
+        // An index read through a handle keeps the nested access lowering, and the cost linear;
+        // decided before the index is converted, so not by a flag set while converting it
+        if (arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) return nullptr;
+        const AstUnpackArrayDType* const adtypep
+            = VN_AS(arrayVarp->dtypep()->skipRefp(), UnpackArrayDType);
+        if (adtypep->elementsConst() > RAND_INDEX_ELEMENTS_MAX
+            || !indexAsWrittenp(arraySelp, adtypep->lo())) {
+            return nullptr;
+        }
+        // Forms with separate bugs: rand_mode(), a derived element's constraints, non-integral
+        if (!nodep->dtypep()->skipRefp()->isIntegralOrPacked() || usesRandMode(nodep->varp())
+            || usesRandMode(arrayVarp) || elemClassp->isExtended()) {
+            return nullptr;
+        }
+        return adtypep;
+    }
+    // Member of a fixed-size array element at a solver-chosen index, as a choice among the
+    // members at each constant index. An index past the array selects a null handle, whose
+    // member does not exist (IEEE 1800-2023 8.4), so the constraint reading it must not hold.
+    AstNodeExpr* newElementChoicep(AstMemberRef* const nodep, AstArraySel* const arraySelp,
+                                   const AstUnpackArrayDType* const adtypep) {
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* const bitp = arraySelp->bitp();
+        AstNodeExpr* const writtenIndexp = indexAsWrittenp(arraySelp, adtypep->lo());
+        AstNodeExpr* choicep = new AstConst{fl, AstConst::WidthedValue{}, nodep->width(), 0};
+        for (uint32_t i = adtypep->elementsConst(); i-- > 0;) {
+            AstConst* const indexp = new AstConst{fl, AstConst::WidthedValue{}, bitp->width(), i};
+            AstMemberRef* const elemp = nodep->cloneTree(false);
+            // The clone selects through the same ArraySel as the member read
+            AstNodeExpr* const elemBitp = VN_AS(elemp->fromp(), ArraySel)->bitp();
+            elemBitp->replaceWith(indexp->cloneTree(false));
+            VL_DO_DANGLING(elemBitp->deleteTree(), elemBitp);
+            AstEq* const eqp = new AstEq{fl, bitp->cloneTreePure(false), indexp};
+            eqp->user1(true);
+            choicep = new AstCond{fl, eqp, elemp, choicep};
+            choicep->user1(true);
+        }
+        if (mayBeInvalid(writtenIndexp, adtypep)) {
+            AstNodeExpr* existp = newInArrayp(
+                newRebasedIndexp(writtenIndexp->cloneTreePure(false), adtypep->lo()), adtypep);
+            if (!m_pathGuards.empty()) {
+                existp = new AstLogIf{fl, newPathCondp(), existp};
+                existp->user1(true);
+            }
+            m_elementsExistp
+                = m_elementsExistp ? new AstLogAnd{fl, m_elementsExistp, existp} : existp;
+            m_elementsExistp->user1(true);
+        }
+        return choicep;
+    }
+
     // VISITORS
     void visit(AstNodeVarRef* nodep) override {
         AstVar* varp = nodep->varp();
@@ -1814,8 +1918,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         if (!nodep->condp()->user1()) {
             // Do not burden the solver if cond computable: (cond ? "then" : "else")
+            m_pathGuards.push_back({nodep->condp(), false, true});
             iterate(nodep->thenp());
+            m_pathGuards.back().negate = true;
             iterate(nodep->elsep());
+            m_pathGuards.pop_back();
             UASSERT_OBJ(
                 nodep->thenp()->isString() && nodep->elsep()->isString(), nodep,
                 "Branches of conditional expression in constraint not converted to strings");
@@ -2023,18 +2130,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         return adtypep->lo() || indexp->isSigned()
                || indexp->width() > V3Number::log2b(adtypep->elementsConst());
     }
-    // Read an element at an index checked against the array's range, zero outside it
-    // (IEEE 1800-2023 7.4.6)
-    void selectInRange(AstArraySel* nodep, AstNodeExpr* indexp,
-                       const AstUnpackArrayDType* adtypep) {
-        FileLine* const fl = nodep->fileline();
-        const int lo = adtypep->lo();
+    // Index as written, widened so that it cannot wrap, minus the array's low bound
+    static AstNodeExpr* newRebasedIndexp(AstNodeExpr* const indexp, const int lo) {
+        FileLine* const fl = indexp->fileline();
         const int posWidth = std::max(indexp->width(), 32) + 1;
-        AstNodeExpr* const oldp = nodep->bitp()->unlinkFrBack();
-        if (indexp != oldp) {
-            indexp->unlinkFrBack();
-            VL_DO_DANGLING(pushDeletep(oldp), oldp);
-        }
         AstNodeExpr* posp = indexp->isSigned()
                                 ? static_cast<AstNodeExpr*>(new AstExtendS{fl, indexp, posWidth})
                                 : new AstExtend{fl, indexp, posWidth};
@@ -2049,11 +2148,30 @@ class ConstraintExprVisitor final : public VNVisitor {
             rebasep->user1(true);
             posp = rebasep;
         }
+        return posp;
+    }
+    // Whether a rebased index selects an element of the array
+    static AstNodeExpr* newInArrayp(AstNodeExpr* const posp,
+                                    const AstUnpackArrayDType* const adtypep) {
         AstLt* const validp
-            = new AstLt{fl, posp->cloneTreePure(false),
-                        new AstConst{fl, AstConst::WidthedValue{}, posWidth,
+            = new AstLt{posp->fileline(), posp,
+                        new AstConst{posp->fileline(), AstConst::WidthedValue{}, posp->width(),
                                      static_cast<uint32_t>(adtypep->elementsConst())}};
         validp->user1(true);
+        return validp;
+    }
+    // Read an element at an index checked against the array's range, zero outside it
+    // (IEEE 1800-2023 7.4.6)
+    void selectInRange(AstArraySel* nodep, AstNodeExpr* indexp,
+                       const AstUnpackArrayDType* adtypep) {
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* const oldp = nodep->bitp()->unlinkFrBack();
+        if (indexp != oldp) {
+            indexp->unlinkFrBack();
+            VL_DO_DANGLING(pushDeletep(oldp), oldp);
+        }
+        AstNodeExpr* const posp = newRebasedIndexp(indexp, adtypep->lo());
+        AstNodeExpr* const validp = newInArrayp(posp->cloneTreePure(false), adtypep);
         AstSel* const elemIndexp = new AstSel{fl, posp, 0, 32};
         elemIndexp->user1(true);
         nodep->bitp(elemIndexp);
@@ -2210,9 +2328,23 @@ class ConstraintExprVisitor final : public VNVisitor {
                 AstNodeDType* const arrayDtp = arraySelp->fromp()->dtypep()->skipRefp();
                 AstNodeDType* const elemDtp
                     = arrayDtp->subDTypep() ? arrayDtp->subDTypep()->skipRefp() : nullptr;
-                if (elemDtp && VN_IS(elemDtp, ClassRefDType)) {
-                    const bool isSimple
-                        = nodep->fromp() == rootNodep && VN_IS(arraySelp->fromp(), VarRef);
+                if (const AstClassRefDType* const elemRefDtp = VN_CAST(elemDtp, ClassRefDType)) {
+                    const AstVarRef* const arrayRefp = VN_CAST(arraySelp->fromp(), VarRef);
+                    const bool isSimple = nodep->fromp() == rootNodep && arrayRefp;
+                    AstArraySel* const fixedSelp = VN_CAST(arraySelp, ArraySel);
+                    const AstUnpackArrayDType* const choiceDtp
+                        = isSimple && fixedSelp
+                              ? elementChoiceDTypep(nodep, fixedSelp, arrayRefp->varp(),
+                                                    elemRefDtp->classp())
+                              : nullptr;
+                    if (choiceDtp) {
+                        AstNodeExpr* const choicep
+                            = newElementChoicep(nodep, fixedSelp, choiceDtp);
+                        nodep->replaceWith(choicep);
+                        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                        iterateAndNextNull(choicep);
+                        return;
+                    }
                     if (!isSimple && !m_nestedAccessp) {
                         m_nestedAccessp = new NestedAccessPath(nodep->cloneTree(false),
                                                                &m_firstExpressionInsideIndexp);
@@ -2649,7 +2781,13 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
+        VL_RESTORER(m_elementsExistp);
+        VL_RESTORER_CLEAR(m_pathGuards);
+        m_elementsExistp = nullptr;
         iterateChildren(nodep);
+        if (m_elementsExistp) {
+            nodep->exprp(newExistsAndp(m_elementsExistp, nodep->exprp()->unlinkFrBack()));
+        }
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -3183,6 +3321,7 @@ public:
             nodep->addNext(hoistListp);
         }
         iterateAndNextNull(nodep);
+        UASSERT(!m_elementsExistp, "Array element read outside a constraint item");
     }
 };
 
