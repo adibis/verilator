@@ -212,6 +212,15 @@ static bool isPreSolveLocation(const AstNodeExpr* nodep) {
         return false;
     }
     if (VN_IS(nodep, NodeVarRef)) return true;
+    // A call is evaluated before solving (IEEE 1800-2023 18.5.12)
+    if (const AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef)) {
+        const AstMethodCall* const callp = VN_CAST(refp, MethodCall);
+        if (callp && !isPreSolveValue(callp->fromp())) return false;
+        for (const AstArg* const argp : refp->argspList()) {
+            if (!isPreSolveValue(argp->exprp())) return false;
+        }
+        return true;
+    }
     if (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) {
         return isPreSolveValue(refp->fromp());
     }

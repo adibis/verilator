@@ -48,6 +48,25 @@ class Arrays;
   constraint c_field {st.p == s;}
 endclass
 
+class Call;
+  rand Hold o;
+  Hold s[2];
+  bit k = 1;
+  rand bit [14:0] x;
+  constraint c_call {o.h == get_s(k).h;}
+  function Hold get_s(bit i);
+    return s[i];
+  endfunction
+  function new();
+    o = new;
+    o.h = new;
+    foreach (s[i]) begin
+      s[i] = new;
+      s[i].h = new;
+    end
+  endfunction
+endclass
+
 module t;
   initial begin
     begin
@@ -101,6 +120,27 @@ module t;
       `checkd(ok, 0);
       r.c_fixed.constraint_mode(0);
       ok = r.randomize();
+      `checkd(ok, 1);
+    end
+    begin
+      automatic Call cl = new;
+      automatic int ok;
+      automatic int seen_x = 0;
+      ok = cl.randomize();
+      `checkd(ok, 0);
+      cl.s[1].h = cl.o.h;
+      repeat (20) begin
+        ok = cl.randomize();
+        `checkd(ok, 1);
+        `checkd(cl.o.h == cl.s[1].h, 1);
+        if (cl.x != 0) seen_x = 1;
+      end
+      `checkd(seen_x, 1);
+      cl.k = 0;
+      ok = cl.randomize();
+      `checkd(ok, 0);
+      cl.c_call.constraint_mode(0);
+      ok = cl.randomize();
       `checkd(ok, 1);
     end
     $write("*-* All Finished *-*\n");
