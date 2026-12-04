@@ -10964,10 +10964,13 @@ class WidthVisitor final : public VNVisitor {
         AstNodeDType* const expDTypep = underp->dtypep();
         underp = iterateCheck(parentp, side, underp, SELF, FINAL, expDTypep, EXTEND_EXP);
         AstNodeDType* const checkDtp = expDTypep->skipRefToEnump();
+        const AstBasicDType* const basicp = VN_CAST(checkDtp, BasicDType);
+        const bool untyped = basicp && basicp->untyped();
         // Sampling functions may still reference an untyped property formal here.
         // V3AssertPre checks the actual type after property argument substitution.
-        if (!checkDtp->isIntegralOrPacked()
-            && !(deferUntyped && checkDtp->basicp() && checkDtp->basicp()->untyped())) {
+        if (untyped && !deferUntyped) {
+            m_propNeedsActualTypes = true;
+        } else if (!checkDtp->isIntegralOrPacked() && !(deferUntyped && untyped)) {
             parentp->v3error(ucfirst(parentp->prettyOperatorName())
                              << " expects a numeric " << side << " operand, but it has data type "
                              << checkDtp->prettyDTypeNameQ() << " (IEEE 1800-2023 11.3)");
