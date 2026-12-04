@@ -3091,6 +3091,116 @@ public:
 };
 
 //######################################################################
+// Turn lint off on a copy of a constraint condition, as the original was linted
+
+class ConstraintGuardLintOffVisitor final : public VNVisitor {
+    FileLine* const m_flp;  // Location of the whole copy, with lint off
+
+    void visit(AstNode* nodep) override {
+        nodep->fileline(m_flp);
+        iterateChildren(nodep);
+    }
+
+public:
+    explicit ConstraintGuardLintOffVisitor(AstNode* nodep)
+        : m_flp{new FileLine{nodep->fileline()}} {
+        for (const V3ErrorCode code :
+             {V3ErrorCode::CMPCONST, V3ErrorCode::SELRANGE, V3ErrorCode::UNSIGNED}) {
+            m_flp->warnOff(code, true);
+        }
+        iterate(nodep);
+    }
+};
+
+//######################################################################
+// Guards under which the size of each array is referenced in a constraint block
+
+class ConstraintSizeGuardVisitor final : public VNVisitorConst {
+    // STATE
+    const std::unordered_map<const AstVar*, AstVar*>& m_arrays;  // Size variable -> its array
+    // Array -> disjunction of the guards of its size references, none if one is unguarded
+    std::unordered_map<const AstVar*, AstNodeExpr*>& m_guardps;
+    std::vector<std::pair<AstNodeExpr*, bool>> m_conds;  // Enclosing conditions, true if negated
+    bool m_inForeach = false;  // Under foreach, whose conditions may read the loop variables
+    bool m_unusable = false;  // Condition reads a resized array or calls a function
+    // Deeper conditions are dropped, which only keeps sizes less often
+    static constexpr size_t MAX_GUARD_DEPTH = 4;
+
+    // METHODS
+    AstNodeExpr* newGuardp() const {
+        AstNodeExpr* guardp = nullptr;
+        for (const std::pair<AstNodeExpr*, bool>& cond : m_conds) {
+            FileLine* const fl = cond.first->fileline();
+            AstNodeExpr* condp = cond.first->cloneTreePure(false);
+            if (cond.second) condp = new AstLogNot{fl, condp};
+            guardp = guardp ? new AstLogAnd{fl, guardp, condp} : condp;
+        }
+        return guardp;
+    }
+    // Iterate the condition, then return whether the guarded items can rely on it
+    bool iterateCond(AstNodeExpr* condp) {
+        VL_RESTORER(m_unusable);
+        m_unusable = false;
+        iterateConst(condp);
+        return !m_unusable && !m_inForeach && m_conds.size() < MAX_GUARD_DEPTH;
+    }
+    void iterateGuarded(AstNodeExpr* condp, bool negate, bool useCond, AstNode* nodep) {
+        VL_RESTORER_COPY(m_conds);
+        if (useCond) m_conds.emplace_back(condp, negate);
+        iterateAndNextConstNull(nodep);
+    }
+
+    // VISITORS
+    void visit(AstConstraintIf* nodep) override {
+        const bool useCond = iterateCond(nodep->condp());
+        iterateGuarded(nodep->condp(), false, useCond, nodep->thensp());
+        iterateGuarded(nodep->condp(), true, useCond, nodep->elsesp());
+    }
+    void visit(AstLogIf* nodep) override {
+        const bool useCond = iterateCond(nodep->lhsp());
+        iterateGuarded(nodep->lhsp(), false, useCond, nodep->rhsp());
+    }
+    void visit(AstNodeFTaskRef* nodep) override {
+        m_unusable = true;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstConstraintForeach* nodep) override {
+        VL_RESTORER(m_inForeach);
+        m_inForeach = true;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNodeVarRef* nodep) override {
+        if (nodep->varp()->user4p()) m_unusable = true;
+        const auto it = m_arrays.find(nodep->varp());
+        if (it == m_arrays.end()) return;
+        AstNodeExpr* guardp = newGuardp();
+        const auto pair = m_guardps.emplace(it->second, guardp);
+        if (pair.second) return;
+        AstNodeExpr*& prevp = pair.first->second;
+        const AstLogOr* const lastOrp = VN_CAST(prevp, LogOr);
+        if (prevp && guardp && !prevp->sameTree(guardp)
+            && !(lastOrp && lastOrp->rhsp()->sameTree(guardp))) {
+            prevp = new AstLogOr{guardp->fileline(), prevp, guardp};
+        } else if (prevp && !guardp) {
+            VL_DO_CLEAR(prevp->deleteTree(), prevp = nullptr);
+        } else if (guardp) {
+            VL_DO_DANGLING(guardp->deleteTree(), guardp);
+        }
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    ConstraintSizeGuardVisitor(AstNode* itemsp, const AstNode* endp,
+                               const std::unordered_map<const AstVar*, AstVar*>& arrays,
+                               std::unordered_map<const AstVar*, AstNodeExpr*>& guardps)
+        : m_arrays{arrays}
+        , m_guardps{guardps} {
+        for (AstNode* itemp = itemsp; itemp != endp; itemp = itemp->nextp()) iterateConst(itemp);
+    }
+};
+
+//######################################################################
 // SMT-LIB solver back-end
 
 class SolverSmtLowering final : public V3SolverLowering {
@@ -3099,6 +3209,13 @@ class SolverSmtLowering final : public V3SolverLowering {
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     std::unordered_map<const AstConstraint*, VInsertionSet<AstVar*>> m_sizeRefArrays;
+    // First implicit size >= 0 item appended to each constraint
+    std::unordered_map<const AstConstraint*, const AstNode*> m_sizeGteZerops;
+    // Per constraint, guards of the size references of each array
+    std::unordered_map<const AstConstraint*, std::unordered_map<const AstVar*, AstNodeExpr*>>
+        m_sizeGuardps;
+    // Size-only solve: statements keeping unconstrained sizes, run before resizing
+    std::unordered_map<const AstClass*, AstNodeStmt*> m_sizeKeepps;
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
 
     // METHODS
@@ -3974,6 +4091,12 @@ class SolverSmtLowering final : public V3SolverLowering {
             VL_DO_DANGLING(pushDeletep(sizeFreep), sizeFreep);
             return;
         }
+        randomizep->addStmtsp(newKeepSizep(fl, arrVarp));
+        randomizep->addStmtsp(
+            new AstIf{fl, new AstLogNot{fl, sizeFreep}, newPinSizeVariable(fl, arrVarp, genp)});
+    }
+
+    static AstAssign* newKeepSizep(FileLine* const fl, AstVar* const arrVarp) {
         AstVar* const sizeVarp = VN_AS(arrVarp->user4p(), Var);
         AstNodeModule* const arrClassp = VN_AS(arrVarp->user2p(), NodeModule);
         AstNodeModule* const sizeClassp = VN_AS(sizeVarp->user2p(), NodeModule);
@@ -3984,9 +4107,24 @@ class SolverSmtLowering final : public V3SolverLowering {
         AstCMethodHard* const currentSizep = new AstCMethodHard{
             fl, new AstVarRef{fl, arrClassp, arrVarp, VAccess::READ}, sizeMethod};
         currentSizep->dtypep(sizeVarp->dtypep());
-        randomizep->addStmtsp(new AstAssign{fl, sizeWritep, currentSizep});
-        randomizep->addStmtsp(
-            new AstIf{fl, new AstLogNot{fl, sizeFreep}, newPinSizeVariable(fl, arrVarp, genp)});
+        return new AstAssign{fl, sizeWritep, currentSizep};
+    }
+
+    void collectSizeGuards(const AstConstraint* constrp, const VInsertionSet<AstVar*>& arrays,
+                           std::unordered_map<const AstVar*, AstNodeExpr*>& guardps) {
+        std::unordered_map<const AstVar*, AstVar*> sizeArrays;
+        for (AstVar* const arrVarp : arrays) {
+            sizeArrays.emplace(VN_AS(arrVarp->user4p(), Var), arrVarp);
+        }
+        const auto gteIt = m_sizeGteZerops.find(constrp);
+        ConstraintSizeGuardVisitor{constrp->itemsp(),
+                                   gteIt == m_sizeGteZerops.end() ? nullptr : gteIt->second,
+                                   sizeArrays, guardps};
+        for (const auto& it : guardps) {
+            if (!it.second) continue;
+            ConstraintGuardLintOffVisitor{it.second};
+            pushDeletep(it.second);
+        }
     }
 
     void collectSizeConstrainedArrays(AstClass* classp,
@@ -4106,7 +4244,9 @@ public:
 
                 // Since size variable is signed int, we need additional constraint
                 // to make sure it is always >= 0.
-                constrp->addItemsp(createSizeGteZeroConstraint(fl, sizeVarp));
+                AstConstraintExpr* const gteZerop = createSizeGteZeroConstraint(fl, sizeVarp);
+                m_sizeGteZerops.emplace(constrp, gteZerop);
+                constrp->addItemsp(gteZerop);
             }
             AstVarRef* const sizeVarRefp = new AstVarRef{fl, VN_AS(sizeVarp->user2p(), NodeModule),
                                                          sizeVarp, VAccess::READ};
@@ -4127,6 +4267,9 @@ public:
             AstTask* const prepareArraysTaskp = createPrepareConstrainedArraysTask(nodep);
             VInsertionSet<AstVar*> sizeRefArrays;
             std::unordered_map<AstVar*, AstNodeExpr*> sizeFreeps;
+            // Whether an enabled constraint references the size where it applies
+            std::unordered_map<AstVar*, AstNodeExpr*> sizeActiveps;
+            std::unordered_set<const AstVar*> guardedArrays;  // Some size reference is guarded
             nodep->foreachMember([&](AstClass* const classp, AstConstraint* const constrp) {
                 AstTask* taskp = VN_AS(constrp->user2p(), Task);
                 if (!taskp) {
@@ -4136,8 +4279,23 @@ public:
 
                 const auto refsIt = m_sizeRefArrays.find(constrp);
                 if (refsIt != m_sizeRefArrays.end()) {
+                    std::unordered_map<const AstVar*, AstNodeExpr*>& guardps
+                        = m_sizeGuardps[constrp];
+                    if (constrp->itemsp()) collectSizeGuards(constrp, refsIt->second, guardps);
                     for (AstVar* const arrVarp : refsIt->second) {
                         AstNodeExpr* const modep = newConstraintModeRead(nodep, constrp);
+                        AstNodeExpr* activep = modep->cloneTreePure(false);
+                        const auto guardIt = guardps.find(arrVarp);
+                        if (guardIt != guardps.end() && guardIt->second) {
+                            activep
+                                = newGateAnd(fl, activep, guardIt->second->cloneTreePure(false));
+                            guardedArrays.emplace(arrVarp);
+                        }
+                        const auto activePair = sizeActiveps.emplace(arrVarp, activep);
+                        if (!activePair.second) {
+                            activePair.first->second
+                                = newGateOr(fl, activePair.first->second, activep);
+                        }
                         const auto pair = sizeFreeps.emplace(arrVarp, modep);
                         if (pair.second) {
                             sizeRefArrays.insert(arrVarp);
@@ -4254,14 +4412,27 @@ public:
                 for (AstVar* const sharedp : {pair.first->second, arrVarp}) {
                     pushDeletep(sizeFreeps[sharedp]);
                     sizeFreeps[sharedp] = new AstConst{fl, AstConst::BitTrue{}};
+                    guardedArrays.erase(sharedp);
                 }
             }
+            AstNodeStmt* keepsp = nullptr;
+            std::vector<AstVar*> keptArrays;
             for (AstVar* const arrVarp : sizeRefArrays) {
                 addFrozenSizePin(fl, arrVarp, randomizep, genp, randModeVarp, sizeFreeps[arrVarp]);
+                AstNodeExpr* const activep = sizeActiveps[arrVarp];
+                if (!guardedArrays.count(arrVarp)) {
+                    if (activep) VL_DO_DANGLING(pushDeletep(activep), activep);
+                    continue;
+                }
+                // Keep the size of an array when no enabled size constraint applies
+                keepsp = AstNode::addNextNull(
+                    keepsp, new AstIf{fl, new AstLogNot{fl, activep}, newKeepSizep(fl, arrVarp)});
+                keptArrays.push_back(arrVarp);
             }
 
             if (!sizeArrayVars.empty()) {
                 AstVar* const sizeOkVarp = addSizeSolvep(randomizep, genp);
+                if (keepsp) randomizep->addStmtsp(keepsp);
                 if (AstTask* const resizeAllTaskp
                     = VN_AS(m_memberMap.findMember(nodep, "__Vresize_constrained_arrays"), Task)) {
                     randomizep->addStmtsp(
@@ -4270,6 +4441,11 @@ public:
                 }
                 addConstraintRebuild(randomizep, genp, genp, sizeArrayVars,
                                      (new AstTaskRef{fl, setupAllTaskp})->makeStmt());
+                for (AstVar* const arrVarp : keptArrays) {
+                    if (!sizeArrayVars.exists(arrVarp)) {
+                        randomizep->addStmtsp(newPinSizeVariable(fl, arrVarp, genp));
+                    }
+                }
 
                 AstVar* const finalOkVarp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vfinal_ok",
                                                        nodep->findBasicDType(VBasicDTypeKwd::BIT)};
@@ -4282,6 +4458,7 @@ public:
                                        new AstVarRef{fl, finalOkVarp, VAccess::READ}};
             } else {
                 beginValp = newSolverCallp(genp);
+                if (keepsp) m_sizeKeepps.emplace(nodep, keepsp);
             }
             if (randModeVarp) {
                 AstNodeModule* const randModeClassp = VN_AS(randModeVarp->user2p(), Class);
@@ -4310,6 +4487,8 @@ public:
         // Size-only resize fallback (no element constraint, so no two-pass phase).
         // Must run after the solver .next() that sets the size variable.
         if (needsSizePhase) return;
+        const auto keepIt = m_sizeKeepps.find(nodep);
+        if (keepIt != m_sizeKeepps.end()) randomizep->addStmtsp(keepIt->second);
         if (AstTask* const resizeAllTaskp
             = VN_AS(m_memberMap.findMember(nodep, "__Vresize_constrained_arrays"), Task)) {
             AstTaskRef* const resizeTaskRefp = new AstTaskRef{nodep->fileline(), resizeAllTaskp};
