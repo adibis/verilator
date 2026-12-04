@@ -1276,6 +1276,28 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     }
 
+    // Base of a select without its truncation to the index width; nullptr when the rebasing
+    // for a range not ending at bit 0, an ascending range, an element width or -: may wrap it
+    AstNodeExpr* selBasep(AstSel* nodep) {
+        const VNumRange& range = nodep->declRange();
+        if (nodep->declElWidth() != 1 || (range.ranged() && (range.lo() || range.ascending()))) {
+            return nullptr;
+        }
+        AstNodeExpr* basep = nodep->lsbp();
+        if (const AstSel* const truncp = VN_CAST(basep, Sel)) {
+            if (!truncp->declRange().ranged() && truncp->fromp()->width() > truncp->width()) {
+                basep = truncp->fromp();
+            }
+        }
+        if (const AstSub* const subp = VN_CAST(basep, Sub)) {
+            const AstConst* const constp = VN_CAST(subp->rhsp(), Const);
+            if (nodep->widthConst() > 1 && constp && constp->toSInt() == nodep->widthConst() - 1) {
+                return nullptr;
+            }
+        }
+        return basep;
+    }
+
     // VISITORS
     void visit(AstNodeVarRef* nodep) override {
         AstVar* varp = nodep->varp();
@@ -1833,6 +1855,37 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
+        AstNodeExpr* const basep = nodep->lsbp()->user1() ? selBasep(nodep) : nullptr;
+        if (basep) {
+            // SMT extract bounds are constants: shift {from, width zeros} right by base + width,
+            // so bits outside the vector read 0 (IEEE 1800-2023 11.5.1)
+            const int width = nodep->widthConst();
+            const int posWidth = basep->width() + 33;
+            AstNodeExpr* const oldp = nodep->lsbp()->unlinkFrBack();
+            if (basep != oldp) {
+                basep->unlinkFrBack();
+                VL_DO_DANGLING(pushDeletep(oldp), oldp);
+            }
+            AstNodeExpr* const extp
+                = basep->isSigned()
+                      ? static_cast<AstNodeExpr*>(new AstExtendS{fl, basep, posWidth})
+                      : new AstExtend{fl, basep, posWidth};
+            extp->user1(true);
+            AstAdd* const idxp = new AstAdd{fl, extp,
+                                            new AstConst{fl, AstConst::WidthedValue{}, posWidth,
+                                                         static_cast<uint32_t>(width)}};
+            idxp->dtypeFrom(extp);
+            idxp->user1(true);
+            AstNodeExpr* const fromp = nodep->fromp()->unlinkFrBack();
+            AstConcat* const catp
+                = new AstConcat{fl, fromp, new AstConst{fl, AstConst::WidthedValue{}, width, 0}};
+            catp->user1(fromp->user1());
+            AstShiftR* const shiftp = new AstShiftR{fl, catp, idxp};
+            shiftp->dtypeFrom(catp);
+            shiftp->user1(true);
+            nodep->fromp(shiftp);
+            nodep->lsbp(new AstConst{fl, 0});
+        }
         AstNodeExpr* const msbp = new AstSFormatF{
             fl, "%1d", false,
             new AstAdd{fl, nodep->lsbp()->cloneTreePure(false),
