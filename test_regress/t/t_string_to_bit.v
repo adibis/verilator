@@ -20,6 +20,7 @@ module t (
   string str1;
   string str2;
   string str3;
+  string str4;
 
   typedef bit [31:0] bit_t;
   typedef logic [31:0] logic_t;
@@ -32,6 +33,9 @@ module t (
   wide_t wdata[4];
   bit [255:0] wide256;
   bit [63:0] quad64;
+  bit_t bdata4;
+  quad_t qdata4;
+  wide_t wdata4;
 
   initial begin
     str0 = "sm";
@@ -90,6 +94,7 @@ module t (
       str2 = "ziggylonglonglongtruncate";
       str3 = "";
       wide256 = 256'h7a;
+      str4 = "A\232B\360C";
     end
     else if (cyc == 2) begin
       bdata[0] = bit_t'(str0);
@@ -108,6 +113,9 @@ module t (
       wdata[1] = wide_t'(str1);
       wdata[2] = wide_t'(str2);
       wdata[3] = wide_t'(str3);
+      bdata4 = bit_t'(str4);
+      qdata4 = quad_t'(str4);
+      wdata4 = wide_t'(str4);
     end
     else if (cyc == 3) begin
       `checks(bdata[0], "z");
@@ -130,6 +138,9 @@ module t (
       `checkh(256'(13'(str1)) ^ wide256, 256'h413);
       quad64 = 64'(33'(str1));
       `checkh(quad64, 64'h6d656469);
+      `checkh(bdata4, 32'h9a42f043);
+      `checkh(qdata4, 56'h419a42f043);
+      `checkh(wdata4, 88'h419a42f043);
     end
     //
     else if (cyc == 99) begin
