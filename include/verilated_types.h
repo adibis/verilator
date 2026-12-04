@@ -2217,7 +2217,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> min(T_Func with_func) const {
         const auto it = std::min_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
@@ -2229,7 +2229,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> max(T_Func with_func) const {
         const auto it = std::max_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
