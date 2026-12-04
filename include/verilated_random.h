@@ -283,6 +283,10 @@ class VlRandomizer VL_NOT_FINAL {
     std::vector<std::pair<std::string, std::string>>
         m_solveBefore;  // Solve-before ordering pairs (beforeVar, afterVar)
     bool m_checkOnly = false;  // Set for randomize(null)
+    // Arrays the solver sizes: array name, size variable name, current size, retry size limit,
+    // whether the size is frozen
+    std::vector<std::tuple<const char*, const char*, IData, IData, bool>> m_sizedArrays;
+    bool m_sizesFree = false;  // Retrying a size solve without the arrays' element terms
     bool isFrozenVar(const std::string& name,
                      const VlRandomVar& var) const;  // true if this var is currently frozen
     bool hasFrozenVar() const;  // true if any var is currently rand_mode(0)-frozen
@@ -320,6 +324,7 @@ class VlRandomizer VL_NOT_FINAL {
     void emitDeclares(std::ostream& os, bool pinCurrent) const;
     void emitAsserts(std::ostream& os, const std::vector<std::string>& extras, bool named) const;
     bool nextFlat(VlRNG& rngr, VlSolverSession& sess, const std::vector<std::string>& uniqueExprs);
+    bool namesSizedArray(size_t constraint) const;
 
     // --- UniGen2 (a near-uniform constrained randomization sampler) fields ---
     // Implementation based on the following paper:
@@ -961,6 +966,12 @@ public:
         hard(std::move(constraint), {name});
     }
     void disable_soft(const std::string& varName);
+    // An unsatisfiable size solve is retried once for the sizes alone
+    void sized_array(const char* arrayName, const char* sizeName, IData current, IData limit,
+                     bool frozen) {
+        m_sizedArrays.emplace_back(arrayName, sizeName, current, limit, frozen);
+    }
+    bool sizes_freed() const { return m_sizesFree; }
     void clearConstraints();
     void clearAll();  // Clear both constraints and variables
     void markRandc(const std::string& name);  // Mark variable as randc for cyclic tracking

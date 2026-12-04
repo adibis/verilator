@@ -1077,10 +1077,22 @@ void VlRandomizer::emitDeclares(std::ostream& os, bool pinCurrent) const {
     }
 }
 
+bool VlRandomizer::namesSizedArray(size_t constraint) const {
+    const size_t begin = constraint ? m_constraintVarEnds[constraint - 1] : 0;
+    for (size_t i = begin; i < m_constraintVarEnds[constraint]; ++i) {
+        for (const auto& sized : m_sizedArrays) {
+            if (!std::strcmp(m_constraintVarNames[i], std::get<0>(sized))) return true;
+        }
+    }
+    return false;
+}
+
 void VlRandomizer::emitAsserts(std::ostream& os, const std::vector<std::string>& extras,
                                bool named) const {
     int j = 0;
-    for (const std::string& constraint : m_constraints) {
+    for (size_t k = 0; k < m_constraints.size(); ++k) {
+        if (m_sizesFree && namesSizedArray(k)) continue;
+        const std::string& constraint = m_constraints[k];
         if (named) {
             os << "(assert (! (= #b1 " << constraint << ") :named __Vcons" << j++ << "))\n";
         } else {
@@ -1108,7 +1120,9 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
     std::iostream& os = sess.os();
     // Randc retry: if unsat due to randc exhaustion, clear history and retry once
     const bool hasRandc = !m_randcVarNames.empty();
-    for (int attempt = 0; attempt < (hasRandc ? 2 : 1); ++attempt) {
+    // Not with randc: its history is cleared between the two solves, so a retry could repeat it
+    const bool sizesRetry = !m_sizedArrays.empty() && !m_checkOnly && !hasRandc;
+    for (int attempt = 0; attempt < 1 + hasRandc + sizesRetry; ++attempt) {
         os << "(set-option :produce-models true)\n";
         if (!solverSamples()) {
             // Lets the scalar pin path learn which free-bit assumptions conflict.
@@ -1121,6 +1135,15 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
         emitDefines(os);
         emitDeclares(os, m_checkOnly);
         emitAsserts(os, uniqueExprs, false);
+        if (m_sizesFree) {
+            for (const auto& sized : m_sizedArrays) {
+                os << "(assert (" << (std::get<4>(sized) ? "=" : "bvule") << " "
+                   << std::get<1>(sized) << " (_ bv"
+                   << (std::get<4>(sized) ? std::get<2>(sized)
+                                          : std::max(std::get<2>(sized), std::get<3>(sized)))
+                   << " 32)))\n";
+            }
+        }
 
         // randc exclusions vs. a pinned current value would make every check
         // trivially UNSAT after the first cycle.
@@ -1133,6 +1156,17 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
         if (status != VlSolverStatus::SAT) {
             if (status != VlSolverStatus::UNSAT) return false;
             os << "(reset)\n";
+            if (sizesRetry && attempt == 0) {
+                m_sizesFree = true;
+                // Each size is kept unless a constraint needs another, as the lowest-priority soft
+                for (const auto& sized : m_sizedArrays) {
+                    m_softConstraints.insert(m_softConstraints.begin(),
+                                             "(__Vbv (= "s + std::get<1>(sized) + " (_ bv"
+                                                 + std::to_string(std::get<2>(sized)) + " 32)))");
+                }
+                continue;
+            }
+            m_sizesFree = false;
             // If randc vars have used values, this may be cycle exhaustion - retry
             if (hasRandc && !m_randcUsedValues.empty() && attempt == 0) {
                 m_randcUsedValues.clear();
@@ -1634,6 +1668,11 @@ bool VlRandomizer::applyModel(VlSolverSession& sess) VL_REQUIRES(sess.m_mutex) {
     size_t requested = 0;
     std::stringstream getValueStr;
     for (const auto& var : m_vars) {
+        if (m_sizesFree
+            && std::none_of(m_sizedArrays.begin(), m_sizedArrays.end(),
+                            [&](const auto& sized) { return var.first == std::get<1>(sized); })) {
+            continue;
+        }
         if (var.second->dimension() > 0) {
             auto arrVarsp = std::make_shared<const ArrayInfoMap>(m_arr_vars);
             var.second->setArrayInfo(arrVarsp);
@@ -1804,6 +1843,8 @@ void VlRandomizer::disable_soft(const std::string& varName) {
 }
 
 void VlRandomizer::clearConstraints() {
+    m_sizedArrays.clear();
+    m_sizesFree = false;
     m_constraints.clear();
     m_constraintVarNames.clear();
     m_constraintVarEnds.clear();
