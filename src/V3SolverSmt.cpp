@@ -3096,6 +3096,7 @@ public:
 class SolverSmtLowering final : public V3SolverLowering {
     // STATE
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
+    bool m_objectRng = false;  // Lowering an object's randomize(), which has its own generator
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
@@ -3650,6 +3651,15 @@ class SolverSmtLowering final : public V3SolverLowering {
         return new AstConstraintIf{fl, gatep, chainp, buildFrozenMembership(distp, buckets)};
     }
 
+    // Draw from the object's generator in an object's randomize() (IEEE 1800-2023 18.14),
+    // else from the process's
+    AstNodeExpr* newDistRand64p(AstDist* distp) const {
+        if (m_objectRng) return new AstRandRNG{distp->fileline(), distp->findUInt64DType()};
+        AstNodeExpr* const randp = new AstRand{distp->fileline(), nullptr, false};
+        randp->dtypeSetUInt64();
+        return randp;
+    }
+
     AstNodeExpr* newUniformRangePick(AstDist* distp, const AstInsideRange* irp) {
         FileLine* const fl = distp->fileline();
         AstNodeExpr* const distExprCopyp = distp->exprp()->cloneTreePure(false);
@@ -3675,8 +3685,7 @@ class SolverSmtLowering final : public V3SolverLowering {
             rangeSzp = new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1ULL},
                                   new AstSub{fl, hi64p, lo64p}};
         }
-        AstNodeExpr* const rand64p = new AstRand{fl, nullptr, false};
-        rand64p->dtypeSetUInt64();
+        AstNodeExpr* const rand64p = newDistRand64p(distp);
         AstNodeExpr* const offsetp
             = new AstCCast{fl, new AstModDiv{fl, rand64p, rangeSzp}, distWidth};
         AstNodeExpr* const valuep = new AstAdd{fl, irp->lhsp()->cloneTreePure(false), offsetp};
@@ -3831,8 +3840,7 @@ class SolverSmtLowering final : public V3SolverLowering {
             bucketVarp->isInternal(true);
             taskp->addDeclsp(bucketVarp);
 
-            AstNodeExpr* const randp = new AstRand{fl, nullptr, false};
-            randp->dtypeSetUInt64();
+            AstNodeExpr* const randp = newDistRand64p(distp);
             addStmt(new AstAssign{
                 fl, new AstVarRef{fl, bucketVarp, VAccess::WRITE},
                 new AstAdd{
@@ -4097,6 +4105,8 @@ public:
     }
     AstNodeExpr* lowerClassRandomize(AstClass* nodep, AstFunc* randomizep,
                                      AstVar* randModeVarp) override {
+        VL_RESTORER(m_objectRng);
+        m_objectRng = true;
         m_distNum = 0;
         FileLine* const fl = nodep->fileline();
         AstNodeExpr* beginValp = nullptr;
@@ -4268,6 +4278,8 @@ public:
     void lowerInlineRandomize(AstNodeFTaskRef* nodep, AstClass* classp, AstFunc* randomizeFuncp,
                               AstNode* capturedTreep, const AstVar* thisVarp,
                               AstNodeExpr* basicRandomizeFuncCallp) override {
+        VL_RESTORER(m_objectRng);
+        m_objectRng = true;
         AstVar* const classGenp = SmtUtil::getRandomGenerator(classp);
         AstVar* const localGenp
             = new AstVar{nodep->fileline(), VVarType::BLOCKTEMP, "randomizer",

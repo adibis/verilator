@@ -297,7 +297,7 @@
            "rhsp": [
             {"type":"MODDIV","addr":"(XF)","loc":"d,25:12,25:16","dtypep":"(PF)",
              "lhsp": [
-              {"type":"RAND","addr":"(YF)","loc":"d,25:12,25:16","dtypep":"(PF)"}
+              {"type":"RANDRNG","addr":"(YF)","loc":"d,25:12,25:16","dtypep":"(PF)"}
             ],
              "rhsp": [
               {"type":"VARREF","name":"__Vdist_total0","addr":"(ZF)","loc":"d,25:12,25:16","dtypep":"(PF)","access":"RD","varp":"(OF)"}
@@ -416,7 +416,7 @@
                   {"type":"CONST","name":"64'h1","addr":"(AI)","loc":"d,25:12,25:16","dtypep":"(OC)"}
                 ],
                  "rhsp": [
-                  {"type":"RAND","addr":"(BI)","loc":"d,25:12,25:16","dtypep":"(PF)"}
+                  {"type":"RANDRNG","addr":"(BI)","loc":"d,25:12,25:16","dtypep":"(PF)"}
                 ]}
               ]},
               {"type":"VARREF","name":"__Vdist_bucket0","addr":"(CI)","loc":"d,25:12,25:16","dtypep":"(PF)","access":"RD","varp":"(QF)"},
@@ -432,7 +432,7 @@
                     {"type":"CONST","name":"64'h3","addr":"(HI)","loc":"d,25:12,25:16","dtypep":"(OC)"}
                   ],
                    "rhsp": [
-                    {"type":"RAND","addr":"(II)","loc":"d,25:12,25:16","dtypep":"(PF)"}
+                    {"type":"RANDRNG","addr":"(II)","loc":"d,25:12,25:16","dtypep":"(PF)"}
                   ]}
                 ]}
               ]},
