@@ -222,8 +222,8 @@ class AssertElabVisitor final : public VNVisitor {
     }
     // Replace formal argument references under bodyp with the actual arguments of schemaRefp,
     // and retarget property-local variable references per localVarMap
-    void substituteArgs(AstNode* bodyp, AstSchemaRef* schemaRefp,
-                        const std::unordered_map<const AstVar*, AstVar*>& localVarMap) {
+    AstNode* substituteArgs(AstNode* bodyp, AstSchemaRef* schemaRefp,
+                            const std::unordered_map<const AstVar*, AstVar*>& localVarMap) {
         const V3TaskConnects tconnects = V3Task::taskConnects(schemaRefp);
         std::unordered_map<const AstVar*, AstNodeExpr*> portMap;
         for (const auto& tconnect : tconnects) {
@@ -237,7 +237,11 @@ class AssertElabVisitor final : public VNVisitor {
                 if (refp->access().isWriteOrRW()) {
                     V3LinkLValue::linkLValueSet(actualp, refp->access());
                 }
-                refp->replaceWith(actualp);
+                if (refp == bodyp) {
+                    bodyp = actualp;
+                } else {
+                    refp->replaceWith(actualp);
+                }
                 VL_DO_DANGLING(pushDeletep(refp), refp);
                 return;
             }
@@ -246,6 +250,7 @@ class AssertElabVisitor final : public VNVisitor {
         });  // LCOV_EXCL_LINE -- gcov attributes lambda's implicit return to `})`
         // Cycle delays with a formal argument are checked once it is substituted
         checkInstanceDelays(bodyp, schemaRefp);
+        return bodyp;
     }
     // Clone the body of a property instance, with the actual arguments substituted
     AstPropSpec* cloneProperty(AstSchemaRef* schemaRefp, const AstProperty* propp) {
@@ -333,8 +338,7 @@ class AssertElabVisitor final : public VNVisitor {
         // Clone the body expression since the sequence may be referenced multiple times
         AstNodeExpr* const clonedp = seqp->exprp()->cloneTree(false);
         coverageOff(clonedp);
-        substituteArgs(clonedp, schemaRefp, {});
-        schemaRefp->replaceWith(clonedp);
+        schemaRefp->replaceWith(substituteArgs(clonedp, schemaRefp, {}));
         VL_DO_DANGLING(pushDeletep(schemaRefp), schemaRefp);
         // V3AssertPre reports sequences still referenced after inlining as unsupported
         seqp->isReferenced(false);
