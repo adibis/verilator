@@ -6,8 +6,10 @@
 
 module t;
   // Data type keys are legal in array patterns (IEEE 1800-2023 10.9.1), but only
-  // supported in structure patterns
-  int unpk[1] = '{int : 1};
+  // supported in structure and fixed-size array patterns
+  logic [3:0] vec = '{logic : 1, default : 0};
+  int fixq[2][$] = '{int : 7};
+  struct {int q[$];} fixs[2] = '{int : 8};
   int assoc[int] = '{int : 2};
   int wild[*] = '{int : 3};
   int dt[] = '{int : 4};

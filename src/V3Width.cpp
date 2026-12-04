@@ -7067,6 +7067,53 @@ class WidthVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(elemDefaultp), elemDefaultp);
         return valuep;
     }
+    // Return a new item for the array elements no index key sets, or nullptr if only the default
+    // applies (IEEE 1800-2023 10.9.1)
+    AstPatternItem* patternUnkeyedItemp(const std::vector<AstPatternItem*>& typeKeyps,
+                                        AstPatternItem* defaultp, const AstNodeDType* elemDTypep) {
+        AstPatternItem* matchp = nullptr;
+        for (AstPatternItem* const patp : typeKeyps) {
+            if (VN_AS(patp->keyp(), NodeDType)->matchingDType(elemDTypep)) matchp = patp;
+        }
+        if (matchp) return matchp->cloneTree(false);
+        if (!patternTypeKeyMatches(typeKeyps, elemDTypep)) return nullptr;
+        AstPattern* const nestedp = new AstPattern{typeKeyps.front()->fileline(), nullptr};
+        for (AstPatternItem* const patp : typeKeyps) nestedp->addItemsp(patp->cloneTree(false));
+        if (defaultp) nestedp->addItemsp(defaultp->cloneTree(false));
+        return new AstPatternItem{nestedp->fileline(), nestedp, nullptr, nullptr};
+    }
+    // Whether a data-type key matches the type, or an element or member at any depth inside it
+    static bool patternTypeKeyMatches(const std::vector<AstPatternItem*>& typeKeyps,
+                                      const AstNodeDType* dtypep) {
+        for (const AstPatternItem* const patp : typeKeyps) {
+            if (VN_AS(patp->keyp(), NodeDType)->matchingDType(dtypep)) return true;
+        }
+        dtypep = dtypep->skipRefp();
+        if (const AstNodeArrayDType* const arrayp = VN_CAST(dtypep, NodeArrayDType)) {
+            return patternTypeKeyMatches(typeKeyps, arrayp->subDTypep());
+        }
+        if (const AstStructDType* const structp = VN_CAST(dtypep, StructDType)) {
+            for (const AstMemberDType* const memp : structp->memberspList()) {
+                if (patternTypeKeyMatches(typeKeyps, memp->subDTypep())) return true;
+            }
+        }
+        return false;
+    }
+    // Whether the type has a dynamic array, queue or associative array in any of its fixed-size
+    // array elements or structure members
+    static bool hasUnsizedArray(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefp();
+        if (dtypep->isDynamicallySized()) return !VN_IS(dtypep, BasicDType);
+        if (const AstNodeArrayDType* const arrayp = VN_CAST(dtypep, NodeArrayDType)) {
+            return hasUnsizedArray(arrayp->subDTypep());
+        }
+        if (const AstStructDType* const structp = VN_CAST(dtypep, StructDType)) {
+            for (const AstMemberDType* const memp : structp->memberspList()) {
+                if (hasUnsizedArray(memp->subDTypep())) return true;
+            }
+        }
+        return false;
+    }
     // Return dtypep as an unpacked array if its elements are of type elemDtp, else nullptr.
     static const AstUnpackArrayDType* spliceArrayDTypep(const AstNodeDType* dtypep,
                                                         const AstNodeDType* elemDtp) {
@@ -7123,6 +7170,24 @@ class WidthVisitor final : public VNVisitor {
             patternConcatArray(nodep, VN_AS(arrayDtp, UnpackArrayDType));
             return;
         }
+        std::vector<AstPatternItem*> typeKeyps;  // Data-type keyed members, in order
+        for (AstPatternItem *patp = nodep->itemsp(), *nextp; patp; patp = nextp) {
+            nextp = VN_AS(patp->nextp(), PatternItem);
+            if (AstNodeDType* const keyDTypep = VN_CAST(patp->keyp(), NodeDType)) {
+                userIterate(keyDTypep, WidthVP{SELF, BOTH}.p());
+                typeKeyps.push_back(patp->unlinkFrBack());
+            }
+        }
+        if (!typeKeyps.empty() && hasUnsizedArray(arrayDtp->subDTypep())) {
+            typeKeyps.front()->keyp()->v3warn(
+                E_UNSUPPORTED, "Unsupported: Data-type key in array assignment pattern");
+            for (AstPatternItem* const patp : typeKeyps) VL_DO_DANGLING(pushDeletep(patp), patp);
+            nodep->replaceWith(new AstConst{nodep->fileline(), AstConst::BitFalseErroring{}});
+            return;
+        }
+        AstPatternItem* const unkeyedp
+            = typeKeyps.empty() ? nullptr
+                                : patternUnkeyedItemp(typeKeyps, defaultp, arrayDtp->subDTypep());
         const VNumRange range = arrayDtp->declRange();
         PatVecMap patmap = patVectorMap(nodep, range);
         UINFO(9, "ent " << range.left() << " to " << range.right());
@@ -7133,7 +7198,11 @@ class WidthVisitor final : public VNVisitor {
             AstNodeExpr* valuep = nullptr;
             const auto it = patmap.find(ent);
             if (it == patmap.end()) {
-                if (defaultp) {
+                if (unkeyedp) {
+                    AstPatternItem* const itemp = unkeyedp->cloneTree(false);
+                    valuep = patternMemberValueIterate(itemp, arrayDtp->subDTypep());
+                    VL_DO_DANGLING(pushDeletep(itemp), itemp);
+                } else if (defaultp) {
                     valuep = patternDefaultValuep(defaultp, arrayDtp->subDTypep());
                 } else {
                     nodep->v3error("Assignment pattern missed initializing elements: " << ent);
@@ -7176,6 +7245,8 @@ class WidthVisitor final : public VNVisitor {
             }
         }
         if (!patmap.empty()) nodep->v3error("Assignment pattern with too many elements");
+        for (AstPatternItem* const patp : typeKeyps) VL_DO_DANGLING(pushDeletep(patp), patp);
+        if (unkeyedp) VL_DO_DANGLING(pushDeletep(unkeyedp), unkeyedp);
         if (missed && VN_IS(newp, ConsArray)) {
             VL_DO_DANGLING(pushDeletep(newp), newp);
             newp = new AstConst{nodep->fileline(), AstConst::BitFalseErroring{}};
