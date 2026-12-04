@@ -954,8 +954,15 @@ class ConstraintExprVisitor final : public VNVisitor {
                                       AstIf* const ifNonNullp) const {
         FileLine* const fl = varp->fileline();
         AstNodeModule* const varClassp = VN_AS(varp->user2p(), NodeModule);
-        const std::string idxFmt
-            = isUnpackedClassRefArray ? "%0x" : keyHexFormat(iterVarp->dtypep()->skipRefp());
+        std::string idxFmt = keyHexFormat(iterVarp->dtypep()->skipRefp());
+        if (isUnpackedClassRefArray) {
+            // Padded like a constraint's index, which has the width addressing the array
+            const AstUnpackArrayDType* const adtypep
+                = VN_AS(varp->dtypep()->skipRefp(), UnpackArrayDType);
+            const int msb = adtypep->hi() + std::max(0, -adtypep->lo());
+            const int digits = (V3Number::log2b(msb) + 4) / 4;
+            idxFmt = "%" + std::to_string(digits > 1 ? digits : 0) + "x";
+        }
 
         for (const AstClass* cp = elemClassp; cp;
              cp = cp->extendsp() ? cp->extendsp()->classp() : nullptr) {
