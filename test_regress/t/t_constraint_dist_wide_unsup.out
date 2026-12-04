@@ -1,0 +1,18 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_wide_unsup.v:9:19: Unsupported: dist range wider than 64 bits with a variable bound or a bound above 64 bits
+                                                         : ... note: In instance 't'
+    9 |   constraint c {x dist {[65'h1_0000_0000_0000_0000 : 65'h1_0000_0000_0000_0005] := 1, 65'd20 := 1};}
+      |                   ^~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_dist_wide_unsup.v:14:19: Unsupported: dist range wider than 64 bits with a variable bound or a bound above 64 bits
+                                                          : ... note: In instance 't'
+   14 |   constraint c {x dist {[65'sh1_ffff_ffff_ffff_fffe : 65'sd1] := 1, 65'sd5 := 4};}
+      |                   ^~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_wide_unsup.v:21:19: Unsupported: dist range wider than 64 bits with a variable bound or a bound above 64 bits
+                                                          : ... note: In instance 't'
+   21 |   constraint c {x dist {[lo : hi] :/ 1, 65'd20 := 1};}
+      |                   ^~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_wide_unsup.v:28:7: Unsupported: dist range wider than 64 bits with a variable bound or a bound above 64 bits
+                                                         : ... note: In instance 't'
+   28 |     x dist {[65'd3 : hi] := 1, 65'd20 := 1};
+      |       ^~~~
+%Error: Exiting due to
