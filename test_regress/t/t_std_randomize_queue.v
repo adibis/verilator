@@ -22,6 +22,18 @@ module t_std_randomize_queue;
 
   int i;
 
+  int side_calls = 0;
+  function automatic int side_size();
+    ++side_calls;
+    void'($urandom_range(0, 9));
+    return 3;
+  endfunction
+  int nested_z;
+  function automatic int nested_size();
+    void'(std::randomize(nested_z) with { nested_z inside {[1 : 9]}; });
+    return 3;
+  endfunction
+
   initial begin
     int randomize_result;
 
@@ -71,6 +83,179 @@ module t_std_randomize_queue;
       end
       // With 15 random 8-bit values, expect most non-zero
       if (non_zero < 10) `stop;
+    end
+
+    // Test: Size constraints resize a queue and a dynamic array before their elements are solved
+    begin
+      bit [6:0] qs[$];
+      bit [4:0] ds[];
+      bit [3:0] x;
+      automatic int size = 5;
+      automatic int differ = 0;
+      ds = new[8];
+      repeat (20) begin
+        randomize_result = std::randomize(qs, ds, x) with {
+          qs.size() == 3;
+          size == ds.size();
+          soft ds.size() == 5;
+          x < 4'd9;
+          x <= 4'(q8.size()) + 4'd8;
+          foreach (ds[j]) ds[j] > 5'(j);
+          unique {ds};
+        };
+        `checkd(randomize_result, 1);
+        `checkd(qs.size(), 3);
+        `checkd(ds.size(), 5);
+        `checkd(x < 4'd9, 1'b1);
+        foreach (ds[j]) begin
+          `checkd(ds[j] > 5'(j), 1'b1);
+          for (int k = j + 1; k < 5; ++k) `checkd(ds[j] != ds[k], 1'b1);
+        end
+        if (qs[0] != qs[1] || qs[1] != qs[2]) differ++;
+      end
+      if (differ < 10) `stop;
+    end
+
+    // Test: A bounded queue is resized up to its bound, never past it
+    begin
+      localparam int QMAX = 4;
+      bit [3:0] bq[$:QMAX - 1];
+      bq = '{4'd1};
+      randomize_result = std::randomize(bq) with { bq.size() == 4; };
+      `checkd(randomize_result, 1);
+      `checkd(bq.size(), 4);
+      bq = '{4'd1};
+      randomize_result = std::randomize(bq) with { bq.size() == 5; };
+      `checkd(randomize_result, 0);
+      `checkd(bq.size(), 1);
+      `checkd(bq[0], 4'd1);
+    end
+
+    // Test: Elements read after the resize at constant and foreach indices, also in rows
+    begin
+      bit [6:0] cq[$];
+      bit [4:0] rq[$][2];
+      bit [4:0] rd[][3];
+      automatic int differ = 0;
+      repeat (20) begin
+        cq = {};
+        randomize_result = std::randomize(cq) with {
+          cq.size() == 3;
+          cq[2] == 7'h55;
+          foreach (cq[j]) if (j < 2) cq[j] < 7'd9;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cq.size(), 3);
+        `checkd(cq[2], 7'h55);
+        `checkd(cq[0] < 7'd9 && cq[1] < 7'd9, 1'b1);
+        rq = {};
+        randomize_result = std::randomize(rq) with {
+          rq.size() == 2;
+          foreach (rq[j, k]) rq[j][k] > 5'(j + k);
+        };
+        `checkd(randomize_result, 1);
+        `checkd(rq.size(), 2);
+        foreach (rq[j, k]) `checkd(rq[j][k] > 5'(j + k), 1'b1);
+        rd = new[1];
+        randomize_result = std::randomize(rd) with {
+          rd.size() == 2;
+          foreach (rd[j]) foreach (rd[j][k]) rd[j][k] != 5'd0;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(rd.size(), 2);
+        foreach (rd[j, k]) `checkd(rd[j][k] != 5'd0, 1'b1);
+        if (rd[0][0] != rd[1][2]) differ++;
+      end
+      if (differ < 10) `stop;
+    end
+
+    // Test: A read that can be out of bounds after the resize returns 0 and keeps the arrays
+    begin
+      bit [7:0] oq[$];
+      bit [7:0] od[][2];
+      int idx;
+      oq = {};
+      randomize_result = std::randomize(oq) with { oq.size() == 1; oq[3] == 8'haa; };
+      `checkd(randomize_result, 0);
+      `checkd(oq.size(), 0);
+      randomize_result = std::randomize(oq, idx) with {
+        oq.size() == 1;
+        idx == 3;
+        oq[idx] == 8'haa;
+      };
+      `checkd(randomize_result, 0);
+      `checkd(oq.size(), 0);
+      od = new[0];
+      randomize_result = std::randomize(od, idx) with {
+        od.size() == 1;
+        idx == 2;
+        od[0][idx] == 8'haa;
+      };
+      `checkd(randomize_result, 0);
+      `checkd(od.size(), 0);
+      randomize_result = std::randomize(od) with {
+        od.size() == 1;
+        foreach (od[j, k]) od[k][j] == 8'haa;
+      };
+      `checkd(randomize_result, 0);
+      `checkd(od.size(), 0);
+    end
+
+    // Test: An index narrowed by a cast or a bit select into a resized queue
+    begin
+      bit [7:0] nq[$];
+      nq = {};
+      randomize_result = std::randomize(nq) with {
+        nq.size() == 3;
+        foreach (nq[j]) nq[3'(j)] != 8'd13;
+      };
+      `checkd(nq.size(), randomize_result != 0 ? 3 : 0);
+      foreach (nq[j]) `checkd(nq[j] != 8'd13, 1'b1);
+      nq = {};
+      randomize_result = std::randomize(nq) with {
+        nq.size() == 3;
+        foreach (nq[j]) nq[j[1:0]] != 8'd13;
+      };
+      `checkd(nq.size(), randomize_result != 0 ? 3 : 0);
+      foreach (nq[j]) `checkd(nq[j] != 8'd13, 1'b1);
+      nq = '{8'd1, 8'd2, 8'd3};
+      randomize_result = std::randomize(nq) with {
+        nq.size() == 3;
+        foreach (nq[j]) nq[3'(j)] != 8'd13;
+      };
+      `checkd(nq.size(), 3);
+      foreach (nq[j]) `checkd(nq[j] != 8'd13, 1'b1);
+    end
+
+    // Test: Resizing an enum queue keeps its elements in the enum domain
+    begin
+      typedef enum bit [2:0] {
+        EA = 1,
+        EB = 2,
+        EE = 5
+      } e_t;
+      e_t eq[$];
+      eq = {};
+      randomize_result = std::randomize(eq) with { eq.size() == 4; };
+      `checkd(eq.size(), randomize_result != 0 ? 4 : 0);
+      foreach (eq[j]) `checkd(eq[j] inside {EA, EB, EE}, 1'b1);
+    end
+
+    // Test: A size given by a function with side effects calls it once per call
+    begin
+      bit [7:0] fq[$];
+      fq = '{8'd1, 8'd2, 8'd3};
+      repeat (3) begin
+        randomize_result = std::randomize(fq) with {
+          fq.size() == side_size();
+          foreach (fq[j]) fq[j] < 8'd50;
+        };
+        `checkd(randomize_result, 1);
+      end
+      `checkd(side_calls, 3);
+      fq = {};
+      randomize_result = std::randomize(fq) with { fq.size() == nested_size(); };
+      `checkd(fq.size(), randomize_result != 0 ? 3 : 0);
     end
 
     $write("*-* All Finished *-*\n");
