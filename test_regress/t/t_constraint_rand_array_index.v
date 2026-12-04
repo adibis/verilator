@@ -120,9 +120,71 @@ class NonRandUnsupTest;
   rand int x;
   UnpackedElem elems[3];
   NonRandHolder holders[2];
+  int keyed[int];
+  int pending[$];
   constraint c_elem { elems[i].f == 4'd7; }
   constraint c_holder { holders[i].used[0] == 1; }
+  constraint c_key { keyed[int'({<<{i}})] == 1; keyed[pending[i]] == 1; }
   constraint c_x { x inside {[1:9]}; }
+endclass
+
+// Random index into non-random associative arrays
+class NonRandAssocTest;
+  rand int idx;
+  bit en;
+  bit [1:0] a[int];
+  constraint cc { idx inside {[0:3]}; a[idx] == 0; }
+  constraint cg { en -> a[idx + 1] == 3; }
+  function new();
+    a[0] = 1;
+    a[1] = 1;
+    a[2] = 0;
+    a[3] = 1;
+  endfunction
+endclass
+
+class NonRandAssocKeyTest;
+  rand byte bi;
+  rand longint li;
+  rand bit [99:0] wi;
+  rand bit [2:0] di;
+  rand bit [2:0] ei;
+  bit [6:0] ab[byte];
+  bit [64:0] al[longint];
+  bit [6:0] aw[bit [99:0]];
+  bit [6:0] dflt[bit [2:0]];
+  bit [6:0] empty[bit [2:0]];
+  constraint c {
+    ab[bi] == 7'h2b;
+    al[li] == 65'h1_0000_0000_0000_0005;
+    aw[wi] == 7'h2b;
+    dflt[di] == 7'd9;
+    empty[ei] == 0;
+  }
+  function new();
+    ab[-3] = 7'h2b;
+    ab[3] = 7'h2a;
+    ab[4] = 7'h2b;
+    al[3] = 65'h5;
+    al[64'h1_0000_0003] = 65'h1_0000_0000_0000_0005;
+    aw[5] = 7'h2b;
+    aw[100'h8_0000_0000_0000_0000_0000_0005] = 7'h2b;
+    aw[100'h8_0000_0000_0000_0000_0000_0006] = 7'h2a;
+    dflt = '{default: 7'd9};
+    dflt[1] = 7'd1;
+    dflt[2] = 7'd9;
+  endfunction
+endclass
+
+class NonRandAssocUpdateTest;
+  rand int idx;
+  int n;
+  bit [3:0] a[int];
+  constraint c { a[idx] == 4'hb; }
+  function void pre_randomize();
+    a.delete(n - 1);
+    a[n] = 4'hb;
+  endfunction
 endclass
 
 module t;
@@ -247,11 +309,85 @@ module t;
     int ok;
     obj.c_elem.constraint_mode(0);
     obj.c_holder.constraint_mode(0);
+    obj.c_key.constraint_mode(0);
     repeat (5) begin
       ok = obj.randomize();
       `checkd(ok, 1);
       `check_range(obj.x, 1, 9);
     end
+  end
+
+  initial begin
+    static NonRandAssocTest obj = new;
+    int ok;
+    repeat (8) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.idx, 2);
+    end
+    obj.en = 1;
+    obj.a[0] = 0;
+    obj.a[1] = 3;
+    repeat (5) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.idx, 0);
+    end
+  end
+
+  initial begin
+    static NonRandAssocKeyTest obj = new;
+    int ok;
+    int seen_b[int];
+    int seen_d[int];
+    int seen_e[int];
+    repeat (40) begin
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.ab[obj.bi], 7'h2b);
+      `checkd(obj.li, 64'h1_0000_0003);
+      `checkd(obj.aw[obj.wi], 7'h2b);
+      `checkd(obj.dflt[obj.di], 7'd9);
+      `checkd(obj.di != 1, 1);
+      seen_b[int'(obj.bi)] = 1;
+      seen_d[int'(obj.di)] = 1;
+      seen_e[int'(obj.ei)] = 1;
+    end
+    `checkd(seen_b.num(), 2);
+    `checkd(seen_d.num() > 2, 1);
+    `checkd(seen_e.num() > 2, 1);
+    `checkd(obj.dflt.num(), 2);
+    `checkd(obj.empty.num(), 0);
+    ok = obj.randomize() with { bi > 0; wi != 5; };
+    `checkd(ok, 1);
+    `checkd(obj.bi, 4);
+    `checkd(obj.wi, 100'h8_0000_0000_0000_0000_0000_0005);
+  end
+
+  initial begin
+    static NonRandAssocUpdateTest obj = new;
+    int ok;
+    for (int i = 0; i < 5; ++i) begin
+      obj.n = 10 + i;
+      ok = obj.randomize();
+      `checkd(ok, 1);
+      `checkd(obj.idx, 10 + i);
+      `checkd(obj.a.num(), 1);
+    end
+  end
+
+  initial begin
+    static bit [4:0] table5[int] = '{-7: 5'd9, 2: 5'd1, 40: 5'd9};
+    int idx;
+    int ok;
+    int seen[int];
+    repeat (20) begin
+      ok = std::randomize(idx) with { table5[idx] == 5'd9; };
+      `checkd(ok, 1);
+      `checkd(table5[idx], 5'd9);
+      seen[idx] = 1;
+    end
+    `checkd(seen.num(), 2);
   end
 
   initial begin

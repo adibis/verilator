@@ -983,6 +983,43 @@ public:
         if (random) return "(select " + name + " " + idx + ")";
         return arraySelect(arr, width, idx);
     }
+    // SMT select of an associative array element, the default when missing
+    template <typename T_Key, typename T_Value>
+    static std::string arraySelect(const VlAssocArray<T_Key, T_Value>& arr, int width,
+                                   int keyWidth, const std::string& idx) {
+        std::ostringstream os;
+        os << "(let ((__Vidx " << idx << ")) ";
+        emitKeySearch(os, arr.begin(), arr.size(), width, keyWidth, arr.atDefault());
+        os << ')';
+        return os.str();
+    }
+    // Binary search over entries whose keys ascend as unsigned values
+    template <typename T_It, typename T_Value>
+    static void emitKeySearch(std::ostream& os, T_It beginIt, int n, int width, int keyWidth,
+                              const T_Value& defaultValue) {
+        if (n == 0) {
+            VlRandomVar::emitBits(os, width, &defaultValue);
+            return;
+        }
+        if (n == 1) {
+            os << "(ite (= __Vidx ";
+            VlRandomVar::emitBits(os, keyWidth, &beginIt->first);
+            os << ") ";
+            VlRandomVar::emitBits(os, width, &beginIt->second);
+            os << ' ';
+            VlRandomVar::emitBits(os, width, &defaultValue);
+            os << ')';
+            return;
+        }
+        const T_It midIt = std::next(beginIt, n / 2);
+        os << "(ite (bvult __Vidx ";
+        VlRandomVar::emitBits(os, keyWidth, &midIt->first);
+        os << ") ";
+        emitKeySearch(os, beginIt, n / 2, width, keyWidth, defaultValue);
+        os << ' ';
+        emitKeySearch(os, midIt, n - n / 2, width, keyWidth, defaultValue);
+        os << ')';
+    }
     void disable_soft(const std::string& varName);
     void clearConstraints();
     void clearAll();  // Clear both constraints and variables

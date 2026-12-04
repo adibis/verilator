@@ -540,14 +540,70 @@ class ConstraintExprVisitor final : public VNVisitor {
         while (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) nodep = refp->fromp();
         return VN_IS(nodep, VarRef);
     }
+    static bool hasRandVarRef(const AstNodeExpr* nodep) {
+        return nodep->exists([](const AstNodeVarRef* vrefp) {
+            return vrefp->varp()->rand().isRandomizable() || vrefp->varp()->isStdRandomizeArg();
+        });
+    }
+    static bool hasEnum(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefToEnump();
+        if (VN_IS(dtypep, EnumDType)) return true;
+        const AstNodeUOrStructDType* const structp = VN_CAST(dtypep, NodeUOrStructDType);
+        if (!structp) return false;
+        for (const AstMemberDType* itemp = structp->membersp(); itemp;
+             itemp = VN_AS(itemp->nextp(), MemberDType)) {
+            if (hasEnum(itemp->subDTypep())) return true;
+        }
+        return false;
+    }
+    // Key of variables or elements with no enum members, and SMT operators other than / and %
+    static bool isSolverKey(const AstNodeExpr* nodep) {
+        if (!hasRandVarRef(nodep)) return true;
+        if (const AstVarRef* const refp = VN_CAST(nodep, VarRef)) {
+            // Enum ranges follow the reference's type, which casts and aggregates can drop
+            return !hasEnum(refp->dtypep()) && !hasEnum(refp->varp()->dtypep());
+        }
+        if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+            const AstNodeExpr* const fromp = selp->fromp();
+            if (!VN_IS(fromp, VarRef) || !isSolverKey(selp->bitp())) return false;
+            if (!hasRandVarRef(fromp)) return !selp->emitSMT().empty();
+            const AstQueueSel* const queueSelp = VN_CAST(selp, QueueSel);
+            return (VN_IS(selp, ArraySel) || VN_IS(selp, DynArraySel)
+                    || (queueSelp && !queueSelp->fromBack()))
+                   && !hasEnum(fromp->dtypep()->skipRefp()->subDTypep());
+        }
+        if (nodep->emitSMT().empty() || VN_IS(nodep, Div) || VN_IS(nodep, DivS)
+            || VN_IS(nodep, ModDiv) || VN_IS(nodep, ModDivS)) {
+            return false;
+        }
+        if (const AstSel* const selp = VN_CAST(nodep, Sel)) {
+            return !hasRandVarRef(selp->lsbp()) && isSolverKey(selp->fromp());
+        }
+        if (const AstNodeUniop* const uniopp = VN_CAST(nodep, NodeUniop)) {
+            return isSolverKey(uniopp->lhsp());
+        }
+        if (const AstNodeBiop* const biopp = VN_CAST(nodep, NodeBiop)) {
+            return isSolverKey(biopp->lhsp()) && isSolverKey(biopp->rhsp());
+        }
+        if (const AstNodeTriop* const triopp = VN_CAST(nodep, NodeTriop)) {
+            return isSolverKey(triopp->lhsp()) && isSolverKey(triopp->rhsp())
+                   && isSolverKey(triopp->thsp());
+        }
+        return false;
+    }
     AstSFormatF* getConstFormat(AstNodeExpr* nodep) {
         if (nodep == m_randIndexedArrayp && isValueSelectable(nodep)) {
             FileLine* const fl = nodep->fileline();
-            const int width = nodep->dtypep()->skipRefp()->subDTypep()->width();
+            const AstNodeDType* const dtypep = nodep->dtypep()->skipRefp();
+            const int width = dtypep->subDTypep()->width();
             m_valuesSelectp = new AstCMethodHard{
                 fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READ},
                 VCMethod::RANDOMIZER_ARRAY_SELECT, nodep};
             m_valuesSelectp->addPinsp(new AstConst{fl, static_cast<uint32_t>(width)});
+            if (const AstAssocArrayDType* const assocp = VN_CAST(dtypep, AssocArrayDType)) {
+                const int keyWidth = assocp->keyDTypep()->width();
+                m_valuesSelectp->addPinsp(new AstConst{fl, static_cast<uint32_t>(keyWidth)});
+            }
             m_valuesSelectp->dtypeSetString();
             return new AstSFormatF{fl, "%s", false, m_valuesSelectp};
         }
@@ -1941,6 +1997,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         const bool keyIsPackedString = VN_IS(bitp, CvtPackString);
         const bool keyIsString = !keyIsPackedString && keyDtp->isString();
         const bool keyIsIntegral = keyDtp->isIntegralOrPacked();
+        if (keyIsIntegral && !nodep->fromp()->user1() && isValueSelectable(nodep->fromp())
+            && hasRandVarRef(bitp) && isSolverKey(bitp)) {
+            VL_RESTORER(m_randIndexedArrayp);
+            VL_RESTORER(m_valuesSelectp);
+            m_randIndexedArrayp = nodep->fromp();
+            selectFromValues(editSMT(nodep, nodep->fromp(), bitp));
+            VL_DO_DANGLING(origp->deleteTree(), origp);
+            return;
+        }
         const bool elemMemberRef = VN_IS(nodep->backp(), MemberRef);
         AstAssocArrayDType* const assocDtp
             = VN_AS(nodep->fromp()->dtypep()->skipRefp(), AssocArrayDType);
@@ -2030,12 +2095,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // which can be over-marked in sum/with expansion contexts). A
         // std::randomize() with-clause argument carries no rand qualifier of
         // its own but is still part of the solve.
-        bool indexIsRand = false;
-        nodep->bitp()->foreach([&](const AstNodeVarRef* vrefp) {
-            if (vrefp->varp()->rand().isRandomizable() || vrefp->varp()->isStdRandomizeArg()) {
-                indexIsRand = true;
-            }
-        });
+        const bool indexIsRand = hasRandVarRef(nodep->bitp());
         if (m_nestedAccessp) {
             AstNodeExpr* const bitp = nodep->bitp()->cloneTreePure(false);
             AstNodeExpr* const bitFormatp
