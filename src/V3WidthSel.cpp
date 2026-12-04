@@ -44,6 +44,10 @@ class WidthSelVisitor final : public VNVisitor {
     //  on if widthing top-down or just for parameters.
 #define iterateChildren DO_NOT_iterateChildern_IN_V3WidthSel
 
+    // STATE
+    const AstWith* const m_withp;  // The 'with' whose items a select position may read
+    const bool m_unsupItem;  // Reading such an item is unsupported
+
     // METHODS
 
     void checkConstantOrReplace(AstNode* nodep, const string& message) {
@@ -494,7 +498,8 @@ class WidthSelVisitor final : public VNVisitor {
         UINFO(6, "SELPLUS/MINUS " << nodep);
         // Below 2 lines may change nodep->widthp()
         UINFOTREE(9, nodep, "", "SELPM0");
-        V3Width::widthParamsEdit(nodep->rhsp());  // constifyEdit doesn't ensure widths finished
+        // constifyEdit doesn't ensure widths finished
+        V3Width::widthParamsEdit(nodep->rhsp(), m_withp, m_unsupItem);
         V3Const::constifyEdit(nodep->rhsp());  // May relink pointed to node, ok if not const
         V3Const::constifyParamsEdit(nodep->thsp());  // May relink pointed to node
         checkConstantOrReplace(nodep->thsp(),
@@ -609,7 +614,9 @@ class WidthSelVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    WidthSelVisitor() = default;
+    WidthSelVisitor(const AstWith* withp, bool unsupItem)
+        : m_withp{withp}
+        , m_unsupItem{unsupItem} {}
     ~WidthSelVisitor() override = default;
     AstNode* mainAcceptEdit(AstNode* nodep) { return iterateSubtreeReturnEdits(nodep); }
 };
@@ -617,9 +624,9 @@ public:
 //######################################################################
 // Width class functions
 
-AstNode* V3Width::widthSelNoIterEdit(AstNode* nodep) {
+AstNode* V3Width::widthSelNoIterEdit(AstNode* nodep, const AstWith* withp, bool unsupItem) {
     UINFO(4, __FUNCTION__ << ": " << nodep);
-    WidthSelVisitor visitor;
+    WidthSelVisitor visitor{withp, unsupItem};
     nodep = visitor.mainAcceptEdit(nodep);
     return nodep;
 }
