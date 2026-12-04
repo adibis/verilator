@@ -182,6 +182,39 @@ class test_xor;
   endfunction
 endclass
 
+class test_partsel;
+  rand bit [2:0] idx[3];
+  rand bit [14:0] p;
+  rand bit [7:0] q;
+
+  constraint c {
+    foreach (idx[i]) idx[i] < 6;
+    // Indexed part-selects whose base reads the item or its index
+    idx.sum() with (int'(p[item * 2 +: 3])) == 11;
+    idx.sum() with (int'(p[item.index * 3 + 6 +: 3])) == 9;
+    idx.sum() with (int'(q[item +: 3])) == 10;
+  }
+
+  function void verify();
+    int s1 = 0;
+    int s2 = 0;
+    int s3 = 0;
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+
+    foreach (idx[k]) begin
+      s1 += int'(p[idx[k] * 2 +: 3]);
+      s2 += int'(p[k * 3 + 6 +: 3]);
+      s3 += int'(q[idx[k] +: 3]);
+    end
+    `checkd(s1, 11);
+    `checkd(s2, 9);
+    `checkd(s3, 10);
+  endfunction
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -214,6 +247,20 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    // Test part-select
+    begin
+      test_partsel partsel_inst;
+      int seen;
+      partsel_inst = new();
+      seen = 0;
+      repeat (20) begin
+        partsel_inst.verify();
+        seen |= 1 << partsel_inst.idx[0];
+      end
+      if ($countones(seen) < 2) `stop;
+    end
+    $display("part-select test PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;

@@ -9477,6 +9477,8 @@ class WidthVisitor final : public VNVisitor {
         }
     }
     void visit(AstLambdaArgRef* nodep) override {
+        // An indexed part-select base is widthed again outside its 'with'
+        if (!m_withp && nodep->dtypep()) return;
         UASSERT_OBJ(m_withp, nodep, "LambdaArgRef not underneath 'with' lambda");
         if (nodep->index()) {
             nodep->dtypeFrom(m_withp->indexArgRefp());

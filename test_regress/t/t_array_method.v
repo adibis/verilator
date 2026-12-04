@@ -137,6 +137,29 @@ module t;
       `checkh(p, 4'd1);
     end
 
+    // Indexed part-select based on the 'with' item
+    begin
+      bit [2:0] q[$];
+      bit [14:0] p;
+      // verilator lint_off ASCRANGE
+      bit [1:15] pa;
+      // verilator lint_on ASCRANGE
+      int r[$];
+      q = '{3, 1, 6, 0};
+      p = 15'h1b39;
+      pa = 15'h1b39;
+      i = q.sum() with (int'(p[item * 2 +: 3]));
+      `checkh(i, 32'd12);
+      i = q.sum() with (int'(p[item * 2 + 2 -: 3]));
+      `checkh(i, 32'd12);
+      i = q.sum() with (int'(p[item.index * 3 +: 3]));
+      `checkh(i, 32'd17);
+      i = q.sum() with (int'(pa[item + 1 +: 3]));
+      `checkh(i, 32'd13);
+      r = q.find_index() with (p[item * 2 +: 2] == 2'd2);
+      `checkp(r, "'{'h1}");
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
