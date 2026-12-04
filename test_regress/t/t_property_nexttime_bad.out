@@ -1,0 +1,14 @@
+%Error: t/t_property_nexttime_bad.v:13:51: nexttime count is not a non-negative elaboration-time constant (IEEE 1800-2023 16.12.10)
+                                         : ... note: In instance 't'
+   13 |   assert property (@(posedge clk) a |-> nexttime [cyc] b);
+      |                                                   ^~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_property_nexttime_bad.v:14:51: nexttime count is not a non-negative elaboration-time constant (IEEE 1800-2023 16.12.10)
+                                         : ... note: In instance 't'
+   14 |   assert property (@(posedge clk) a |-> nexttime [-1] b);
+      |                                                   ^
+%Error: t/t_property_nexttime_bad.v:15:51: nexttime count is not a non-negative elaboration-time constant (IEEE 1800-2023 16.12.10)
+                                         : ... note: In instance 't'
+   15 |   assert property (@(posedge clk) a |-> nexttime [1'bx] b);
+      |                                                   ^~~~
+%Error: Exiting due to

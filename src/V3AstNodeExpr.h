@@ -2073,6 +2073,22 @@ public:
     bool sameNode(const AstNode* /*samep*/) const override { return true; }
     int instrCount() const override { return widthInstrs(); }
 };
+class AstNexttime final : public AstNodeExpr {
+    // nexttime [n] property (IEEE 1800-2023 16.12.10), lowered after property inlining
+    // @astgen op1 := propp : AstNodeExpr
+    // @astgen op2 := countp : Optional[AstNodeExpr]  // nullptr without [n]
+public:
+    AstNexttime(FileLine* fl, AstNodeExpr* propp, AstNodeExpr* countp)
+        : ASTGEN_SUPER_Nexttime(fl) {
+        this->propp(propp);
+        this->countp(countp);
+        dtypeSetBit();
+    }
+    ASTGEN_MEMBERS_AstNexttime;
+    string emitVerilog() override { V3ERROR_NA_RETURN(""); }
+    string emitC() override { V3ERROR_NA_RETURN(""); }
+    bool cleanOut() const override { V3ERROR_NA_RETURN(""); }
+};
 class AstPExpr final : public AstNodeExpr {
     // Property expression
     // @astgen op1 := bodyp : AstBegin
