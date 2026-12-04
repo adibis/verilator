@@ -63,6 +63,23 @@ class Outer;
   constraint c {m.l.v == 5'd21;}
 endclass
 
+class ArrHolder;
+  rand Sub fa[3];
+  rand Sub da[];
+  rand Sub qa[$];
+  rand Sub aa[int];
+  rand bit [3:0] y;
+  constraint c {
+    foreach (fa[i]) fa[i].x == 7'(y) + 7'(i);
+    foreach (da[i]) da[i].x == 7'd20 + 7'(i);
+    foreach (qa[i]) qa[i].x == 7'd40 + 7'(i);
+    foreach (aa[k]) aa[k].x == 7'(k);
+  }
+  function new;
+    foreach (fa[i]) fa[i] = new;
+  endfunction
+endclass
+
 module t;
   initial begin
     Holder o;
@@ -141,6 +158,47 @@ module t;
     ok = o.randomize();
     `checkd(ok, 1);
     `checkd(l.v, 5'd21);
+  end
+
+  initial begin
+    ArrHolder o;
+    Sub n, old;
+    SubDerived sd;
+    int ok;
+    o = new;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    old = o.fa[1];
+    old.x = 0;
+    n = new;
+    o.fa[1] = n;
+    sd = new;
+    o.fa[2] = sd;
+    o.da = new[2];
+    foreach (o.da[i]) o.da[i] = new;
+    n = new;
+    o.qa.push_back(n);
+    n = new;
+    o.qa.push_back(n);
+    n = new;
+    o.aa[5] = n;
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      foreach (o.fa[i]) `checkd(o.fa[i].x, 7'(o.y) + 7'(i));
+      foreach (o.da[i]) `checkd(o.da[i].x, 7'd20 + 7'(i));
+      foreach (o.qa[i]) `checkd(o.qa[i].x, 7'd40 + 7'(i));
+      `checkd(o.aa[5].x, 7'd5);
+    end
+    `checkd(old.x, 0);
+    old = o.qa.pop_back();
+    old.x = 0;
+    o.da = new[1](o.da);
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(o.qa[0].x, 7'd40);
+    `checkd(o.da[0].x, 7'd20);
+    `checkd(old.x, 0);
   end
 
   initial begin

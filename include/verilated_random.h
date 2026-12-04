@@ -493,6 +493,8 @@ public:
     void set_var_disabled(const std::string& name) { m_disabledVars.insert(name); }
     // Clear disabled state for a variable
     void clear_var_disabled(const std::string& name) { m_disabledVars.erase(name); }
+    // Unregister a variable and its struct members
+    void remove_var(const std::string& name);
 
     // ---  write_var to register variables  ---
     // Register scalar variable (non-struct, basic type)

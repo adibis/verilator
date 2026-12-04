@@ -1047,12 +1047,14 @@ class ConstraintExprVisitor final : public VNVisitor {
             new AstAdd{fl, new AstConst{fl, 1}, new AstVarRef{fl, iterVarp, VAccess::READ}}});
 
         varp->user3(true);
-        AstBegin* initp = m_inlineInitBlockp;
-        if (!initp) {
-            AstNodeFTask* const taskp = VN_AS(m_memberMap.findMember(varClassp, "new"), NodeFTask);
-            UASSERT_OBJ(taskp, varClassp, "No new() in class");
-            initp = newInitBlockp(taskp);
-        }
+        // Elements may be replaced between calls, so their members are bound on each call, after
+        // dropping those bound by an earlier call
+        AstBegin* const initp = getInitp(varp, true, varClassp);
+        AstCMethodHard* const removep = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READWRITE},
+            VCMethod::RANDOMIZER_REMOVE_VAR, new AstSFormatF{fl, smtName, false, nullptr}};
+        removep->dtypeSetVoid();
+        initp->addStmtsp(removep->makeStmt());
         // At the beginning, so declared before referenced
         initp->addDeclsp(iterVarp);
         if (assocDtp) {
