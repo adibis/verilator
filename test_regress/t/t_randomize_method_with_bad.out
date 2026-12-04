@@ -1,6 +1,34 @@
-%Error: t/t_randomize_method_with_bad.v:18:52: Can't find definition of task/function: 'in_mod_function'
+%Error: t/t_randomize_method_with_bad.v:47:47: Can't find definition of task/function: 'in_mod_function'
                                              : ... note: In instance '$unit::Foo'
-   18 |     automatic int res = foo.randomize() with { v < in_mod_function(); };
-      |                                                    ^~~~~~~~~~~~~~~
+   47 |     res = foo.randomize() with { v < (v > 3 ? in_mod_function() : 9); };
+      |                                               ^~~~~~~~~~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_randomize_method_with_bad.v:48:48: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Foo'
+   48 |     res = foo.randomize() with { v dist { 1 := in_mod_function(), 2 := 1 }; };
+      |                                                ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:49:60: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Foo'
+   49 |     res = foo.randomize() with { foreach (arr[i]) arr[i] < in_mod_function(); };
+      |                                                            ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:50:59: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Foo'
+   50 |     res = foo.randomize() with { v < q.sum() with (item + in_mod_function()); };
+      |                                                           ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:54:38: Can't find definition of task/function: 'in_mod_plus'
+                                             : ... note: In instance '$unit::Foo'
+   54 |     res = foo.randomize() with { v < in_mod_plus(w); };
+      |                                      ^~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:51:38: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Bar'
+   51 |     res = bar.randomize() with { v < in_mod_function(); };
+      |                                      ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:52:50: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Baz'
+   52 |     res = baz.randomize() with { v == local::tbl[in_mod_function()]; };
+      |                                                  ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_method_with_bad.v:53:50: Can't find definition of task/function: 'in_mod_function'
+                                             : ... note: In instance '$unit::Qux'
+   53 |     res = qux.randomize() with { v == local::tbl[in_mod_function()]; };
+      |                                                  ^~~~~~~~~~~~~~~
 %Error: Exiting due to
