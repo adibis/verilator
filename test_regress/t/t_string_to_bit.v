@@ -6,6 +6,7 @@
 
 // verilog_format: off
 `define stop $stop
+`define checkh(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got='h%x exp='h%x\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 `define checks(gotv,expv) do if ((gotv) != (expv)) begin $write("%%Error: %s:%0d:  got=\"%s\" exp=\"%s\"\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
@@ -29,6 +30,7 @@ module t (
   bit_t ldata[4];
   quad_t qdata[4];
   wide_t wdata[4];
+  bit [255:0] wide256;
 
   initial begin
     str0 = "sm";
@@ -86,6 +88,7 @@ module t (
       str1 = "zmedi";
       str2 = "ziggylonglonglongtruncate";
       str3 = "";
+      wide256 = 256'h7a;
     end
     else if (cyc == 2) begin
       bdata[0] = bit_t'(str0);
@@ -122,6 +125,8 @@ module t (
       `checks(wdata[1], "zmedi");
       `checks(wdata[2], "ongtruncate");
       `checks(wdata[3], "");
+      `checkh(256'(1'(str0)) ^ wide256, 256'h7a);
+      `checkh(256'(13'(str1)) ^ wide256, 256'h413);
     end
     //
     else if (cyc == 99) begin

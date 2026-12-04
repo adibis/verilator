@@ -270,7 +270,8 @@ class SubstVisitor final : public VNVisitor {
 
     void substitute(AstNode* nodep, AstNodeExpr* substp) {
         AstNodeExpr* newp = substp->backp() ? substp->cloneTreePure(true) : substp;
-        if (!nodep->isQuad() && newp->isQuad()) {
+        // Cast rather than retype, as a string conversion computes at its own width
+        if ((!nodep->isQuad() && newp->isQuad()) || newp->widthMin() != nodep->widthMin()) {
             newp = new AstCCast{newp->fileline(), newp, nodep};
         }
         newp->dtypeFrom(nodep);
