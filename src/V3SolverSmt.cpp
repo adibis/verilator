@@ -675,6 +675,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return selp;
     }
 
+    static AstNodeDType* indexDTypep(AstNodeExpr* arrayp) {
+        const AstNodeDType* const arrDtp = arrayp->dtypep()->skipRefp();
+        if (const AstAssocArrayDType* const adtp = VN_CAST(arrDtp, AssocArrayDType)) {
+            return adtp->keyDTypep();
+        }
+        if (VN_IS(arrDtp, WildcardArrayDType)) return arrayp->findStringDType();
+        return arrayp->findIntDType();
+    }
+
     // Convert expression to target width using extend or truncate as needed
     static AstNodeExpr* adjustWidth(FileLine* fl, AstNodeExpr* exprp, int targetWidth,
                                     VSigning targetSigning) {
@@ -1911,20 +1920,34 @@ class ConstraintExprVisitor final : public VNVisitor {
             m_nestedAccessp->addVarNamePart(herep, indexp->name());
         }
     }
-    void visit(AstAssocSel* nodep) override {
+    void visit(AstAssocSel* nodep) override { visitAssocSel(nodep); }
+    void visit(AstWildcardSel* nodep) override {
+        // Only elements this object randomizes have their own solver variables
+        bool keepGeneric = nodep->bitp()->user1();
+        AstNode* basep = nodep->baseFromp(false);
+        while (const AstStructSel* const sselp = VN_CAST(basep, StructSel)) {
+            keepGeneric |= !sselp->memberp()->rand().isRandomizable();
+            basep = sselp->fromp()->baseFromp(false);
+        }
+        if (keepGeneric || VN_IS(basep, MemberRef)) {
+            visit(static_cast<AstNodeBiop*>(nodep));
+            return;
+        }
+        visitAssocSel(nodep);
+    }
+    void visitAssocSel(AstNodeSel* nodep) {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
         // Keep a pre-edit clone for the rand_mode hoist below.
         AstNodeExpr* const origp = nodep->cloneTree(false);
         AstNodeExpr* const bitp = nodep->bitp();
         const AstNodeDType* const keyDtp = bitp->dtypep()->skipRefp();
-        const bool keyIsPackedString = VN_IS(bitp, CvtPackString);
+        // A wildcard key is named by its string conversion, as at runtime, not its packed value
+        const bool keyIsPackedString = VN_IS(nodep, AssocSel) && VN_IS(bitp, CvtPackString);
         const bool keyIsString = !keyIsPackedString && keyDtp->isString();
         const bool keyIsIntegral = keyDtp->isIntegralOrPacked();
         const bool elemMemberRef = VN_IS(nodep->backp(), MemberRef);
-        AstAssocArrayDType* const assocDtp
-            = VN_AS(nodep->fromp()->dtypep()->skipRefp(), AssocArrayDType);
-        if (VN_IS(assocDtp->subDTypep()->skipRefp(), ClassRefDType)
+        if (VN_IS(nodep->fromp()->dtypep()->skipRefp()->subDTypep()->skipRefp(), ClassRefDType)
             && (keyIsString || keyIsPackedString || keyIsIntegral) && !elemMemberRef) {
             VNRelinker relinker;
             nodep->unlinkFrBack(&relinker);
@@ -2616,16 +2639,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (nodep->method() == VCMethod::ARRAY_INSIDE) {
             const bool randArr = nodep->fromp()->user1();
 
-            const AstNodeDType* const arrDtp = nodep->fromp()->dtypep()->skipRefp();
-            AstNodeDType* idxDtp;
-            if (const AstAssocArrayDType* const adtp = VN_CAST(arrDtp, AssocArrayDType)) {
-                idxDtp = adtp->keyDTypep();
-            } else if (VN_IS(arrDtp, WildcardArrayDType)) {
-                idxDtp = nodep->findStringDType();
-            } else {
-                idxDtp = nodep->findIntDType();
-            }
-            AstVar* const newVarp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vinside", idxDtp};
+            AstVar* const newVarp
+                = new AstVar{fl, VVarType::BLOCKTEMP, "__Vinside", indexDTypep(nodep->fromp())};
             AstNodeExpr* const idxRefp = new AstVarRef{nodep->fileline(), newVarp, VAccess::READ};
             AstForeachHeader* const headerp
                 = new AstForeachHeader{fl, nodep->fromp()->cloneTreePure(false), newVarp};
@@ -2693,7 +2708,7 @@ class ConstraintExprVisitor final : public VNVisitor {
 
             // Create loop variable and header
             AstVar* const loopVarp
-                = new AstVar{fl, VVarType::BLOCKTEMP, "__Vreduce", nodep->findIntDType()};
+                = new AstVar{fl, VVarType::BLOCKTEMP, "__Vreduce", indexDTypep(nodep->fromp())};
             AstForeachHeader* const headerp
                 = new AstForeachHeader{fl, nodep->fromp()->cloneTreePure(false), loopVarp};
 
@@ -2778,11 +2793,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                 } else {
                     perElemExprp->foreach([&](AstLambdaArgRef* refp) {
                         if (refp->index()) {
-                            // item.index -> replace with loop variable, adjust width
-                            AstVarRef* const loopRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
-                            AstNode* const replacementp
-                                = adjustWidth(fl, loopRefp, resultWidth, resultSigning);
-                            refp->replaceWith(replacementp);
+                            // item.index -> replace with loop variable
+                            refp->replaceWith(new AstVarRef{fl, loopVarp, VAccess::READ});
                         } else {
                             // item -> replace with array element
                             refp->replaceWith(elemSelp->cloneTreePure(false));
@@ -2858,8 +2870,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                 initp->addStmtsp(writeVarCallp->makeStmt());
 
                 // Create solver constraints
-                AstSFormatF* const idxFormatp = new AstSFormatF{
-                    fl, "#x%08x", false, new AstVarRef{fl, loopVarp, VAccess::READ}};
+                AstSFormatF* const idxFormatp
+                    = new AstSFormatF{fl, "#x" + keyHexFormat(loopVarp->dtypep()->skipRefp()),
+                                      false, new AstVarRef{fl, loopVarp, VAccess::READ}};
                 iterateChildren(nodep);
                 AstSFormatF* const varNamep
                     = createSolverArrDerefp(fl, nodep->fromp()->unlinkFrBack(), idxFormatp);

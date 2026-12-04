@@ -182,12 +182,136 @@ class test_xor;
   endfunction
 endclass
 
+class test_wildcard;
+  rand int items[*];
+
+  constraint c_count {items.sum() with (item == 5 ? 1 : 0) == 2;}
+
+  function new();
+    items[0] = 0;
+    items[1] = 0;
+    items[2] = 0;
+  endfunction
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(items.num(), 3);
+    `checkd(int'(items[0] == 5) + int'(items[1] == 5) + int'(items[2] == 5), 2);
+  endfunction
+endclass
+
+class test_wildcard_ops;
+  rand bit [6:0] w[*];
+  int k3 = 3;
+  bit [6:0] first_w3;
+  int runs;
+  int w3_changes;
+
+  constraint c {
+    w.sum() with (int'(item)) == 201;
+    w.product() with (int'(item != 0)) == 1;
+    w.and() with (item | 7'h3e) == 7'h3f;
+    w.or() with (item & 7'h40) == 7'h40;
+    w.xor() with (item[1]) == 1'b1;
+    w[k3] < 7'd60;
+  }
+
+  function new();
+    w[3] = 0;
+    w[-1] = 0;
+    w[40'h12_3456_789a] = 0;
+  endfunction
+
+  function void verify();
+    bit [6:0] e[3];
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(w.num(), 3);
+    e = '{w[3], w[-1], w[40'h12_3456_789a]};
+    `checkd(e.sum() with (int'(item)), 201);
+    `checkd(e.product() with (int'(item != 0)), 1);
+    `checkd(e.and() with (item | 7'h3e), 7'h3f);
+    `checkd(e.or() with (item & 7'h40), 7'h40);
+    `checkd(e.xor() with (item[1]), 1'b1);
+    if (e[0] >= 7'd60) $stop;
+    if (runs++ == 0) first_w3 = w[3];
+    else if (w[3] != first_w3) ++w3_changes;
+  endfunction
+endclass
+
+class test_wildcard_nowith;
+  rand bit [7:0] w[*];
+
+  constraint c {
+    w.sum() == 8'd30;
+    w[16'h0700] == 8'd4;
+  }
+
+  function new();
+    w[1] = 0;
+    w[2] = 0;
+    w[9] = 0;
+    w[16'h0700] = 0;
+  endfunction
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(8'(w[1] + w[2] + w[9] + w[16'h0700]), 8'd30);
+    `checkd(w[16'h0700], 8'd4);
+  endfunction
+endclass
+
+class test_assoc_key;
+  rand bit [4:0] l[longint];
+  rand bit [4:0] s[string];
+  rand bit [4:0] b[byte];
+
+  constraint c {
+    l.sum() with (int'(item)) == 45;
+    s.xor() with (item) == 5'h15;
+    b.sum() with (item.index < 0 ? int'(item) : 0) == 0;
+    b.sum() with (int'(item)) == 20;
+  }
+
+  function new();
+    l[64'h1_0000_0003] = 0;
+    l[-2] = 0;
+    s["a"] = 0;
+    s["bb"] = 0;
+    b[-1] = 0;
+    b[5] = 0;
+  endfunction
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(int'(l[64'h1_0000_0003]) + int'(l[-2]), 45);
+    `checkd(s["a"] ^ s["bb"], 5'h15);
+    `checkd(b[-1], 5'd0);
+    `checkd(b[5], 5'd20);
+  endfunction
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
   test_and and_inst;
   test_or or_inst;
   test_xor xor_inst;
+  test_wildcard wildcard_inst;
+  test_wildcard_ops wildcard_ops_inst;
+  test_wildcard_nowith wildcard_nowith_inst;
+  test_assoc_key assoc_key_inst;
 
   initial begin
     // Test sum
@@ -214,6 +338,23 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    wildcard_inst = new();
+    repeat (20) wildcard_inst.verify();
+    $display("wildcard test PASSED");
+
+    wildcard_ops_inst = new();
+    repeat (20) wildcard_ops_inst.verify();
+    if (wildcard_ops_inst.w3_changes == 0) $stop;
+    $display("wildcard ops test PASSED");
+
+    wildcard_nowith_inst = new();
+    repeat (20) wildcard_nowith_inst.verify();
+    $display("wildcard no-with test PASSED");
+
+    assoc_key_inst = new();
+    repeat (20) assoc_key_inst.verify();
+    $display("assoc key test PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;

@@ -11,7 +11,9 @@ endclass
 
 class Wildcard;
   rand int w[*];
+  rand int k;
   constraint c { w[3] == 5; }
+  constraint c_rand_index { w[k] == 5; }
 endclass
 
 module t;
