@@ -4417,7 +4417,15 @@ public:
         const bool needsSizePhase = !allSizeArrays.empty();
         AstVar* const retVarp = randomizeFuncp->fvarp();
 
-        if (needsSizePhase) {
+        if (!basicRandomizeFuncCallp) {
+            VL_DO_DANGLING(capturedClonep->deleteTree(), capturedClonep);
+            AstCExpr* const checkCallp = new AstCExpr{fl};
+            checkCallp->dtypeSetBit();
+            checkCallp->add(new AstVarRef{fl, localGenp, VAccess::READWRITE});
+            checkCallp->add(".next_check_only(__Vm_rng)");
+            randomizeFuncp->addStmtsp(
+                new AstAssign{fl, new AstVarRef{fl, retVarp, VAccess::WRITE}, checkCallp});
+        } else if (needsSizePhase) {
             // Call __VBasicRand and stash its result FIRST, as its own statement,
             // before either solve. The single-statement form below (basicRandomizeFuncCallp
             // combined inline with the solver call) relies on statement hoisting emitting
