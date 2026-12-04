@@ -98,6 +98,23 @@ module t (
   assert property (prop_delay(DLY + 1))
   else prop_other_fails++;
 
+  // Sequence whose body is its formal argument
+  int bare_fails = 0;
+  int bare_nested_fails = 0;
+  int a_fails = 0;
+  int b_fails = 0;
+  sequence seq_bare(sig);
+    sig;
+  endsequence
+  assert property (@(posedge clk) seq_bare(a))
+  else bare_fails++;
+  assert property (@(posedge clk) seq_bare(seq_bare(b)))
+  else bare_nested_fails++;
+  assert property (@(posedge clk) a)
+  else a_fails++;
+  assert property (@(posedge clk) b)
+  else b_fails++;
+
   always @(posedge clk) begin
     cyc <= cyc + 1;
     d <= (cyc == 2);
@@ -128,6 +145,9 @@ module t (
       `checkd(range_other_fails, 1)
       `checkd(upto_other_fails, 1)
       `checkd(prop_other_fails, 1)
+      `checkd(bare_fails, a_fails)
+      `checkd(bare_nested_fails, b_fails)
+      `checkd(a_fails, 7)
       $write("*-* All Finished *-*\n");
       $finish;
     end
