@@ -137,6 +137,25 @@ module t;
       `checkh(p, 4'd1);
     end
 
+    // Test: 'with' keys of another type than the items
+    begin
+      byte f[3:1];
+      string s[2:0];
+      byte r[$];
+      string rs[$];
+      int ri[$];
+      f = '{1, 2, 3};
+      r = f.unique(x) with (int'(x) * 256);
+      `checkh(r.size(), 3);
+      ri = f.unique_index(x) with (int'(x) * 256);
+      `checkh(ri.size(), 3);
+      s = '{"aa", "b", "cc"};
+      rs = s.unique(x) with (x.len());
+      `checkh(rs.size(), 2);
+      ri = s.unique_index(x) with (x.len());
+      `checkh(ri.size(), 2);
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
