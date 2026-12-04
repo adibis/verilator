@@ -2878,6 +2878,29 @@ public:
 }  // namespace
 
 //######################################################################
+// Whether an expression has a multi-cycle operator that only the NFA lowers
+
+class AssertNfaOnlyOpVisitor final : public VNVisitorConst {
+    bool m_found = false;  // Found such an operator
+
+    // VISITORS
+    void visit(AstNodeExpr* nodep) override {
+        if (m_found) return;
+        m_found = nodep->isMultiCycleSva() && !VN_IS(nodep, Implication) && !VN_IS(nodep, SConsRep)
+                  && !VN_IS(nodep, SGotoRep) && !VN_IS(nodep, SNonConsRep) && !VN_IS(nodep, Until);
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override {
+        if (!m_found) iterateChildrenConst(nodep);
+    }
+
+public:
+    // CONSTRUCTORS
+    explicit AssertNfaOnlyOpVisitor(AstNode* nodep) { iterateConst(nodep); }
+    bool found() const { return m_found; }
+};
+
+//######################################################################
 // Top-level visitor
 
 class AssertNfaVisitor final : public VNVisitor {
@@ -3263,10 +3286,13 @@ class AssertNfaVisitor final : public VNVisitor {
                 ep->replaceWith(new AstConst{ep->fileline(), AstConst::BitTrue{}});
                 VL_DO_DANGLING(pushDeletep(ep), ep);
             });
-            // Leave a chain of property instances to V3AssertPre: the NFA lowering
-            // reports one fail for attempts failing in the same cycle, e.g. after a goto
-            // repetition antecedent, but each attempt fails (IEEE 1800-2023 16.14.1).
-            if (specp->fromInstanceChain()) return nullptr;
+            // Leave a chain of property instances to V3AssertPre when it can lower every
+            // operator in the chain: the NFA lowering reports one fail for attempts failing in
+            // the same cycle, e.g. after a goto repetition antecedent, but each attempt fails
+            // (IEEE 1800-2023 16.14.1).
+            if (specp->fromInstanceChain() && !AssertNfaOnlyOpVisitor{specp->propp()}.found()) {
+                return nullptr;
+            }
             if (hoistClockedSeq(specp)) return nullptr;
         }
 
