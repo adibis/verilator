@@ -182,12 +182,75 @@ class test_xor;
   endfunction
 endclass
 
+class test_state_sub;
+  rand bit [2:0] r;
+  bit [2:0] nv = 3'd4;
+endclass
+
+class test_state;
+  rand bit [4:0] array[3];
+  rand test_state_sub sub;
+  bit [4:0] table_m[int];
+  bit [6:0] scale;
+  int offs[3];
+  int q[$] = '{1, 2, 3};
+
+  // Non-random variables read in 'with' keep their values
+  constraint c {
+    array.sum() with (int'(item) + int'(table_m[item.index]) + offs[item.index] * scale) == 40;
+    array.sum() with (int'(table_m[item.index + 10])) == 0;
+    array.sum() with (int'(item) * sub.nv) == 100;
+  }
+  constraint c_off { array.sum() with (q[item]) == 1; }
+
+  function new();
+    table_m[0] = 5'd1;
+    table_m[1] = 5'd2;
+    table_m[2] = 5'd3;
+    offs = '{1, 0, 2};
+    scale = 7'd3;
+    sub = new;
+    c_off.constraint_mode(0);
+  endfunction
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(table_m.num(), 3);
+    `checkd(table_m[0], 5'd1);
+    `checkd(table_m[1], 5'd2);
+    `checkd(table_m[2], 5'd3);
+    `checkd(offs[0], 1);
+    `checkd(offs[2], 2);
+    `checkd(scale, 7'd3);
+    `checkd(sub.nv, 3'd4);
+    `checkd(array[0] + array[1] + array[2], 25);
+  endfunction
+endclass
+
+class test_wide_state;
+  rand bit [64:0] array[3];
+  rand bit [3:0] narrow[2];
+  const int lim = 2;
+  int s = 3;
+  constraint c {
+    array.or() with (item.index >= lim ? item : 65'd0) == 65'd3;
+    array.sum() with (item + 65'(s)) == 65'd99;
+  }
+  constraint c_narrow { narrow.sum() with (int'(item) + s) == 10; }
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
   test_and and_inst;
   test_or or_inst;
   test_xor xor_inst;
+  test_state state_inst;
+  test_wide_state wide_inst;
+  int ok;
 
   initial begin
     // Test sum
@@ -214,6 +277,18 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    // Test non-random variables
+    state_inst = new();
+    repeat (20) state_inst.verify();
+    $display("state test PASSED");
+
+    // Wide result with a non-random variable in 'with'
+    wide_inst = new();
+    wide_inst.c.constraint_mode(0);
+    ok = wide_inst.randomize();
+    `checkd(ok, 1);
+    `checkd(int'(wide_inst.narrow[0]) + int'(wide_inst.narrow[1]) + 2 * wide_inst.s, 10);
 
     $write("*-* All Finished *-*\n");
     $finish;
