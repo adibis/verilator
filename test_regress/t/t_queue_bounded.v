@@ -10,6 +10,27 @@
 `define checks(gotv,expv) do if ((gotv) != (expv)) begin $write("%%Error: %s:%0d:  got='%s' exp='%s'\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
+typedef int q3_t[$:3];
+
+module sub #(type T = q3_t);
+  function int fill();
+    T q;
+    q = '{1, 2, 3, 4, 5, 6, 7, 8};
+    return q.size();
+  endfunction
+  function string name();
+    return $typename(T);
+  endfunction
+endmodule
+
+interface isub #(type T = q3_t);
+  function int fill();
+    T q;
+    q = '{1, 2, 3, 4, 5, 6, 7, 8};
+    return q.size();
+  endfunction
+endinterface
+
 class Base;
 endclass
 
@@ -31,6 +52,22 @@ endclass
 module t;
 
   localparam TWO = 2;
+  typedef int qa_t[$:TWO + 1];
+  typedef int qb_t[$:TWO * 3];
+  typedef int qz_t[$:0];
+  typedef int qu_t[$];
+  typedef int q4_t[$:4];
+  typedef int qe4_t[$:TWO * 2];
+  sub u_d ();
+  sub #(.T(qb_t)) u_b ();
+  sub #(.T(qa_t)) u_a ();
+  sub #(.T(q3_t)) u_3 ();
+  sub #(.T(qz_t)) u_z ();
+  sub #(.T(qu_t)) u_u ();
+  sub #(.T(q4_t)) u_4 ();
+  sub #(.T(qe4_t)) u_e4 ();
+  isub i_d ();
+  isub #(.T(qb_t)) i_b ();
 
   function automatic int lim(int a);
     return a - 1;
@@ -140,6 +177,18 @@ module t;
       bq = dq[0:2];  // From a temporary
       `checkd(bq.size(), 2);
     end
+
+    // Module and interface type parameters differing only in the queue bound
+    `checkd(u_d.fill(), 4);
+    `checkd(u_b.fill(), 7);
+    `checkd(u_a.fill(), 4);
+    `checkd(u_3.fill(), 4);
+    `checkd(u_z.fill(), 1);
+    `checkd(u_u.fill(), 8);
+    `checkd(i_d.fill(), 4);
+    `checkd(i_b.fill(), 7);
+    `checks(u_4.name(), "int$[$:4]");
+    `checks(u_e4.name(), "int$[$:4]");
 
     begin
       typedef int bq1_t[$:1];
