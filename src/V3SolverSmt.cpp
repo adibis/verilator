@@ -167,6 +167,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
     const AstNodeExpr* m_randIndexedArrayp = nullptr;  // Array read through a random index
+    const AstNodeExpr* m_elementBasep = nullptr;  // Variable of the element select being edited
     AstCMethodHard* m_valuesSelectp = nullptr;  // Current-values select of that array, while built
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
@@ -540,8 +541,12 @@ class ConstraintExprVisitor final : public VNVisitor {
         while (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) nodep = refp->fromp();
         return VN_IS(nodep, VarRef);
     }
+    // Array whose element at the random index is selected from its current values
+    bool isValuesSelect(const AstNodeExpr* nodep) const {
+        return nodep == m_randIndexedArrayp && isValueSelectable(nodep);
+    }
     AstSFormatF* getConstFormat(AstNodeExpr* nodep) {
-        if (nodep == m_randIndexedArrayp && isValueSelectable(nodep)) {
+        if (isValuesSelect(nodep)) {
             FileLine* const fl = nodep->fileline();
             const int width = nodep->dtypep()->skipRefp()->subDTypep()->width();
             m_valuesSelectp = new AstCMethodHard{
@@ -553,6 +558,22 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return new AstSFormatF{nodep->fileline(), (nodep->width() & 3) ? "#b%b" : "#x%x", false,
                                nodep};
+    }
+    // An inactive array is its solver array holding its current values (IEEE 1800-2023 18.8)
+    AstSFormatF* getFrozenFormat(AstNodeExpr* nodep, const std::string& smtName) {
+        if (isValuesSelect(nodep)) return getConstFormat(nodep);
+        const AstNodeDType* leafp = nodep->dtypep()->skipRefp();
+        while (const AstUnpackArrayDType* const adtypep = VN_CAST(leafp, UnpackArrayDType)) {
+            leafp = adtypep->subDTypep()->skipRefp();
+        }
+        FileLine* const fl = nodep->fileline();
+        AstCMethodHard* const callp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READ},
+            VCMethod::RANDOMIZER_FROZEN_ARRAY, nodep};
+        callp->addPinsp(new AstConst{fl, static_cast<uint32_t>(leafp->width())});
+        callp->addPinsp(new AstConst{fl, AstConst::String{}, smtName});
+        callp->dtypeSetString();
+        return new AstSFormatF{fl, "%s", false, callp};
     }
     bool editFormat(AstNodeExpr* nodep) {
         if (nodep->user1()) return false;
@@ -1159,7 +1180,8 @@ class ConstraintExprVisitor final : public VNVisitor {
 
     AstNodeExpr* createVarExprp(AstNodeVarRef* nodep, const RandomizeMode randMode,
                                 const std::string& smtName, const bool isGlobalConstrained,
-                                AstMemberRef* memberRefp, AstVar* const varp) {
+                                AstMemberRef* memberRefp, AstVar* const varp,
+                                const bool elementBase) {
         // Use AstSFormatF (not AstConst{String}) to prevent editFormat/V3Const
         // from reformatting the SMT variable name into a hex literal
         AstNodeExpr* exprp = new AstSFormatF{
@@ -1171,8 +1193,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
 
         // Get const format, using memberRefp if available for correct width/value
-        AstNodeExpr* constFormatp
-            = memberRefp ? getConstFormat(memberRefp->cloneTree(false)) : getConstFormat(nodep);
+        AstNodeExpr* const valuep
+            = memberRefp ? memberRefp->cloneTree(false) : static_cast<AstNodeExpr*>(nodep);
+        AstNodeExpr* const constFormatp
+            = elementBase ? getFrozenFormat(valuep, smtName) : getConstFormat(valuep);
 
         // Static rand vars route through the var's owning class's static array
         // (may differ from m_classp when the rand var lives in a sub-object).
@@ -1319,6 +1343,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // staying null means "check varp's own type" (see its use further down).
         AstNodeDType* selectedDtypep = nullptr;
         std::string smtName;
+        const AstNode* chainBasep = nodep;
         if (m_nestedAccessp) {
             m_nestedAccessp->addVarNamePart(
                 new AstSFormatF{varp->fileline(), nodep->name(), false, nullptr}, nodep->name());
@@ -1330,6 +1355,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             while (VN_IS(topMemberRefp->backp(), MemberRef)) {
                 topMemberRefp = topMemberRefp->backp();
             }
+            chainBasep = topMemberRefp;
             memberRefp = VN_AS(topMemberRefp, MemberRef)->cloneTree(false);
             smtName = buildMemberPath(memberRefp);
         } else if (isSelOrMethod(nodep->backp())) {
@@ -1394,8 +1420,8 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         VNRelinker relinker;
         nodep->unlinkFrBack(&relinker);
-        AstNodeExpr* const exprp
-            = createVarExprp(nodep, randMode, smtName, isGlobalConstrained, memberRefp, varp);
+        AstNodeExpr* const exprp = createVarExprp(nodep, randMode, smtName, isGlobalConstrained,
+                                                  memberRefp, varp, chainBasep == m_elementBasep);
         relinker.relink(exprp);
 
         // Global / inline / class-level member-select refs key on the full path
@@ -2022,6 +2048,25 @@ class ConstraintExprVisitor final : public VNVisitor {
             newp->exprsp()->nextp()->name("%x");
         }
     }
+    // Variable an integral element is selected from by array selects alone
+    static const AstNodeExpr* elementSelBasep(const AstArraySel* nodep) {
+        if (!nodep->dtypep()->skipRefp()->isIntegralOrPacked()) return nullptr;
+        const AstNodeExpr* basep = nodep->fromp();
+        while (const AstArraySel* const selp = VN_CAST(basep, ArraySel)) basep = selp->fromp();
+        return VN_IS(basep, NodeVarRef) || VN_IS(basep, MemberRef) ? basep : nullptr;
+    }
+    static bool hasRandIndex(const AstNodeExpr* fromp) {
+        for (const AstArraySel* selp = VN_CAST(fromp, ArraySel); selp;
+             selp = VN_CAST(selp->fromp(), ArraySel)) {
+            if (selp->bitp()->exists([](const AstNodeVarRef* vrefp) {
+                    return vrefp->varp()->rand().isRandomizable()
+                           || vrefp->varp()->isStdRandomizeArg();
+                })) {
+                return true;
+            }
+        }
+        return false;
+    }
     void visit(AstArraySel* nodep) override {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
@@ -2036,6 +2081,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                 indexIsRand = true;
             }
         });
+        const AstNodeExpr* const elementBasep = elementSelBasep(nodep);
+        VL_RESTORER(m_elementBasep);
+        if (elementBasep) m_elementBasep = elementBasep;
         if (m_nestedAccessp) {
             AstNodeExpr* const bitp = nodep->bitp()->cloneTreePure(false);
             AstNodeExpr* const bitFormatp
@@ -2083,9 +2131,11 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstNodeExpr* const indexp
                 = new AstSFormatF{fl, "#x%8x", false, nodep->bitp()->unlinkFrBack(&handle)};
             handle.relink(indexp);
+            // An element below a random index is only known after solving
+            const bool randBelow = elementBasep && hasRandIndex(nodep->fromp());
             AstSFormatF* const newp = editSMT(nodep, nodep->fromp(), indexp);
             renameArrayExpr(newp);
-            if (!newp || !hoistRandModeOverSelectAndMember(newp, origp)) {
+            if (!newp || randBelow || !hoistRandModeOverSelectAndMember(newp, origp)) {
                 VL_DO_DANGLING(origp->deleteTree(), origp);
             }
         }

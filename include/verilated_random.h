@@ -268,6 +268,8 @@ class VlRandomizer VL_NOT_FINAL {
     std::map<std::string, std::shared_ptr<const VlRandomVar>> m_vars;  // Solver-dependent
     // Scratch buffer for randomConstraint(), reused across calls
     std::vector<const VlRandomVar*> m_randomConstraintVars;
+    // Element pins of each frozen array, by solver name
+    std::map<std::string, std::string> m_frozenArrays;
     std::set<std::string> m_disabledVars;  // Variables with rand_mode off (skip write-back)
                                            // variables
     ArrayInfoMap m_arr_vars;  // Tracks each element in array structures for iteration
@@ -946,6 +948,32 @@ public:
             if (it == m_arr_vars.end()) break;
             m_arr_vars.erase(it);
         }
+    }
+    template <typename T>
+    static void emitPins(std::ostream& os, const T& value, int width, const std::string& elem) {
+        os << "(assert (= " << elem << ' ';
+        VlRandomVar::emitBits(os, width, &value);
+        os << "))\n";
+    }
+    template <typename T_Value, std::size_t N_Depth>
+    static void emitPins(std::ostream& os, const VlUnpacked<T_Value, N_Depth>& arr, int width,
+                         const std::string& base) {
+        for (std::size_t i = 0; i < N_Depth; ++i) {
+            std::ostringstream idx;
+            idx << "#x" << std::hex << std::setw(8) << std::setfill('0') << i;
+            emitPins(os, arr[i], width, "(select " + base + ' ' + idx.str() + ')');
+        }
+    }
+    // Solver array name; its elements are held at their current values
+    template <typename T_Value, std::size_t N_Depth>
+    std::string frozenArray(const VlUnpacked<T_Value, N_Depth>& arr, int width,
+                            const std::string& name) {
+        if (m_frozenArrays.find(name) == m_frozenArrays.end()) {
+            std::ostringstream os;
+            emitPins(os, arr, width, name);
+            m_frozenArrays.emplace(name, os.str());
+        }
+        return name;
     }
 
     // varNames are the solver variables the constraint names, kept without copying until

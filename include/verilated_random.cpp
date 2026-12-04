@@ -866,6 +866,7 @@ void VlRandomizer::randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
         }
     } else {
         for (const auto& var : m_vars) {
+            if (m_frozenArrays.count(var.first)) continue;
             vars.push_back(var.second.get());
             varBits += var.second->totalWidth();
         }
@@ -910,6 +911,9 @@ size_t VlRandomizer::hashConstraints(const std::vector<std::string>& extras) con
     }
     for (const auto& c : extras) {
         h ^= std::hash<std::string>{}(c) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    }
+    for (const auto& frozen : m_frozenArrays) {
+        h ^= std::hash<std::string>{}(frozen.second) + 0x9e3779b9 + (h << 6) + (h >> 2);
     }
     for (const auto& var : m_vars) {
         h ^= std::hash<std::string>{}(var.first) + 0x9e3779b9 + (h << 6) + (h >> 2);
@@ -1074,6 +1078,7 @@ void VlRandomizer::emitDeclares(std::ostream& os, bool pinCurrent) const {
             os << "))\n";
         }
     }
+    for (const auto& frozen : m_frozenArrays) os << frozen.second;
 }
 
 void VlRandomizer::emitAsserts(std::ostream& os, const std::vector<std::string>& extras,
@@ -1810,6 +1815,7 @@ void VlRandomizer::clearConstraints() {
     m_solveBefore.clear();
     m_softConstraints.clear();
     m_uniqueArrays.clear();  // Re-registered by constraint setup
+    m_frozenArrays.clear();
     // Keep m_vars for class member randomization
 }
 
