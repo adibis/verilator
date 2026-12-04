@@ -7,4 +7,8 @@
                                       : ... note: In instance 't'
    14 |     w dist {arr};
       |       ^~~~
+%Error: t/t_constraint_dist_bad.v:16:35: Multiple 'default' items in dist (IEEE 1800-2023 18.5.3)
+                                       : ... note: In instance 't'
+   16 |     v dist {1 := 1, default :/ 1, default :/ 2};
+      |                                   ^~~~~~~
 %Error: Exiting due to

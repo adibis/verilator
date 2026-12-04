@@ -602,7 +602,7 @@ public:
 };
 class AstDistItem final : public AstNode {
     // Constraint distribution item
-    // @astgen op1 := rangep : AstNodeExpr
+    // @astgen op1 := rangep : Optional[AstNodeExpr]  // nullptr for 'default'
     // @astgen op2 := weightp : AstNodeExpr
     bool m_isWhole = false;  // True for weight ':/', false for ':='
 public:

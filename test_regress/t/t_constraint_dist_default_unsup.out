@@ -1,0 +1,18 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:17:39: Unsupported: 'default' dist item on a signed or enum expression
+                                                             : ... note: In instance 't'
+   17 |   constraint c_enum {e dist {EA := 1, default :/ 1};}
+      |                                       ^~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:18:41: Unsupported: 'default' dist item on a signed or enum expression
+                                                             : ... note: In instance 't'
+   18 |   constraint c_signed {s dist {-1 := 1, default :/ 1};}
+      |                                         ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:19:45: Unsupported: 'default' dist item with a non-integral or impure dist item
+                                                             : ... note: In instance 't'
+   19 |   constraint c_impure {x dist {next() := 1, default :/ 1};}
+      |                                             ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:24:52: Unsupported: 'default' dist item outside of a class constraint
+                                                             : ... note: In instance 't'
+   24 |   assert property (@(posedge y[0]) y dist {1 := 1, default :/ 1});
+      |                                                    ^~~~~~~
+%Error: Exiting due to

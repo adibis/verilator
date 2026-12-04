@@ -38,6 +38,7 @@
 #include "V3Randomize.h"
 
 #include "V3Ast.h"
+#include "V3Const.h"
 #include "V3ConstPool.h"
 #include "V3Error.h"
 #include "V3FileLine.h"
@@ -258,6 +259,17 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
+    bool m_inConstraintIf = false;  // Under the branches of a constraint 'if'
+    // A dist with a 'default' item in a class constraint
+    struct DefaultDist final {
+        AstDist* m_distp;  // The dist
+        AstDistItem* m_itemp;  // Its 'default' item
+        bool m_topLevel;  // A whole constraint expression, not under a constraint 'if'
+    };
+    std::vector<DefaultDist> m_defaultDists;  // Dists with a 'default' item
+    std::unordered_set<const AstDist*> m_defaultDistps;  // Dists visited, as copies are revisited
+    bool m_hasSoft = false;  // The design has a soft constraint
+    std::unordered_map<const AstVar*, int> m_constraintRefs;  // References in constraints
 
     // METHODS
     // Mark all rand variables in IS_RANDOMIZED_GLOBAL classes as globalConstrained
@@ -300,6 +312,61 @@ class RandomizeMarkVisitor final : public VNVisitor {
             }
         }
         return false;
+    }
+    // Variable a dist is on, if any
+    static const AstVar* distVarp(const AstNodeExpr* exprp) {
+        if (const AstExtend* const extp = VN_CAST(exprp, Extend)) exprp = extp->lhsp();
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        return refp ? refp->varp() : nullptr;
+    }
+    // Whether an expression folds to a constant without x or z bits
+    static bool isTwoStateConst(AstNodeExpr* exprp) {
+        AstNodeExpr* const foldedp = V3Const::constifyEdit(exprp->cloneTreePure(false));
+        const AstConst* const constp = VN_CAST(foldedp, Const);
+        const bool twoState = constp && !constp->num().isFourState();
+        VL_DO_DANGLING(foldedp->deleteTree(), foldedp);
+        return twoState;
+    }
+    // Why a dist's items keep a 'default' item from the weighted lowering, if they do
+    static const char* defaultDistItemsReason(const AstDist* distp) {
+        if (distp->exprp()->width() > VL_QUADSIZE) return "on an expression wider than 64 bits";
+        uint64_t total = 0;
+        for (const AstDistItem* const itemp : distp->itemspList()) {
+            if (VN_IS(itemp->rangep(), InsideRange)) return "next to a range dist item";
+            if (itemp->rangep() && !isTwoStateConst(itemp->rangep())) {
+                return "with a dist item that is not a two-state constant";
+            }
+            const AstConst* const weightp = VN_CAST(itemp->weightp(), Const);
+            if (!weightp) return "with a non-constant weight";
+            if (weightp->toUQuad() > ~0ULL - total) {
+                return "with weights whose total can exceed 64 bits";
+            }
+            total += weightp->toUQuad();
+        }
+        return nullptr;
+    }
+    // Keep 'default' dist items where the weighted lowering of dists is right: not under a
+    // constraint 'if', on a variable other constraints restrict, or next to soft constraints
+    void checkDefaultDists() {
+        for (DefaultDist& dd : m_defaultDists) {
+            const AstVar* const varp = distVarp(dd.m_distp->exprp());
+            const char* reasonp = nullptr;
+            if (!dd.m_topLevel) {
+                reasonp = "under a constraint 'if' or implication, or inside an expression";
+            } else if (!varp) {
+                reasonp = "on an expression other than a variable";
+            } else if (m_constraintRefs.at(varp) > 1) {
+                reasonp = "on a variable that other constraints use";
+            } else if (const char* const itemsReasonp = defaultDistItemsReason(dd.m_distp)) {
+                reasonp = itemsReasonp;
+            } else if (m_hasSoft) {
+                reasonp = "in a design with a soft constraint";
+            }
+            if (!reasonp) continue;
+            dd.m_itemp->v3warn(E_UNSUPPORTED, "Unsupported: 'default' dist item " << reasonp);
+            dd.m_distp->replaceWith(new AstConst{dd.m_distp->fileline(), AstConst::BitTrue{}});
+            VL_DO_DANGLING(pushDeletep(dd.m_distp), dd.m_distp);
+        }
     }
     // True if classp, or a class derived from it, reaches declClassp through rand handles
     bool hierarchyReaches(const AstClass* classp, const AstClass* declClassp,
@@ -815,6 +882,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstConstraintExpr* nodep) override {
         VL_RESTORER(m_constraintExprGenp);
         m_constraintExprGenp = nodep;
+        if (nodep->isSoft()) m_hasSoft = true;
         iterateChildrenConst(nodep);
     }
     void visit(AstConstraintIf* nodep) override {
@@ -823,11 +891,14 @@ class RandomizeMarkVisitor final : public VNVisitor {
             m_constraintExprGenp = nodep;
             iterateConst(nodep->condp());
         }
+        VL_RESTORER(m_inConstraintIf);
+        m_inConstraintIf = true;
         iterateAndNextConstNull(nodep->thensp());
         iterateAndNextConstNull(nodep->elsesp());
     }
     void visit(AstNodeVarRef* nodep) override {
         if (!m_constraintExprGenp) return;
+        ++m_constraintRefs[nodep->varp()];
 
         if (nodep->varp()->lifetime().isStatic()) m_staticRefs.emplace(nodep);
 
@@ -841,6 +912,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     }
     void visit(AstMemberRef* nodep) override {
         if (!m_constraintExprGenp) return;
+        ++m_constraintRefs[nodep->varp()];
         iterateChildrenConst(nodep);
         const bool randObject = nodep->fromp()->user1() || VN_IS(nodep->fromp(), LambdaArgRef);
         const bool randMember = nodep->varp()->rand().isRandomizable();
@@ -897,6 +969,16 @@ class RandomizeMarkVisitor final : public VNVisitor {
         if (!m_constraintExprGenp && !m_inStdWith) return;
         nodep->user1(anyOpRandDependent(nodep));
     }
+    void visit(AstDist* nodep) override {
+        visit(static_cast<AstNodeExpr*>(nodep));
+        if (!m_defaultDistps.emplace(nodep).second) return;
+        for (AstDistItem* const itemp : nodep->itemspList()) {
+            if (itemp->rangep()) continue;
+            const AstConstraintExpr* const exprp = VN_AS(m_constraintExprGenp, ConstraintExpr);
+            const bool topLevel = exprp->exprp() == nodep && !m_inConstraintIf;
+            m_defaultDists.push_back({nodep, itemp, topLevel});
+        }
+    }
     void visit(AstArg* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
@@ -905,7 +987,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstDistItem* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
-        nodep->user1(nodep->rangep()->user1() || nodep->weightp()->user1());
+        nodep->user1((nodep->rangep() && nodep->rangep()->user1()) || nodep->weightp()->user1());
     }
 
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
@@ -922,6 +1004,7 @@ public:
         iterateConst(nodep);
         markAllDerived();
         setPackageRefs();
+        checkDefaultDists();
     }
     ~RandomizeMarkVisitor() override = default;
 };
