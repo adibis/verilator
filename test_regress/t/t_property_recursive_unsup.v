@@ -46,6 +46,17 @@ module t (
   assert property (@(posedge clk) val |-> p_self);
   assert property (@(posedge clk) val |-> p_mutual1);
 
+  // Mutually recursive properties concatenating an untyped argument
+  property p_concat1(v);
+    {v} == '1 and (1'b1 |=> p_concat2(v));
+  endproperty
+
+  property p_concat2(v);
+    {v} != '0 and (1'b1 |=> p_concat1(v));
+  endproperty
+
+  assert property (@(posedge clk) p_concat1(val));
+
   always @(posedge clk) begin
     $write("*-* All Finished *-*\n");
     $finish;

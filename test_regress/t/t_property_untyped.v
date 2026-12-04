@@ -78,6 +78,59 @@ module t (
     $stop;
   end
 
+  // Concatenation of an untyped port takes the width of each instance's actual argument
+  int concat_passes[6];
+  int inline_passes[6];
+
+  property concat_ones(v);
+    @(posedge clk) {v} == '1;
+  endproperty
+
+  property concat_pair(v);
+    @(posedge clk) {v, v} == 6'b101101;
+  endproperty
+
+  property concat_twice(v);
+    @(posedge clk) {2{v}} == 4'b1111;
+  endproperty
+
+  property concat_chain(w);
+    concat_ones(2'(w));
+  endproperty
+
+  property concat_typed(bit [1:0] t);
+    concat_ones(t);
+  endproperty
+
+  property concat_forward(w);
+    concat_typed(2'(w));
+  endproperty
+
+  property concat_unused(v);
+    @(posedge clk) {v} == '1;
+  endproperty
+
+  assert property (concat_ones(cyc[2:0])) concat_passes[0]++;
+  assert property (@(posedge clk) {cyc[2:0]} == '1) inline_passes[0]++;
+  assert property (concat_ones(val)) concat_passes[1]++;
+  assert property (@(posedge clk) {val} == '1) inline_passes[1]++;
+  assert property (concat_pair(cyc[2:0])) concat_passes[2]++;
+  assert property (@(posedge clk) {cyc[2:0], cyc[2:0]} == 6'b101101) inline_passes[2]++;
+  assert property (concat_twice(cyc[1:0])) concat_passes[3]++;
+  assert property (@(posedge clk) {2{cyc[1:0]}} == 4'b1111) inline_passes[3]++;
+  assert property (concat_chain(cyc[2:0])) concat_passes[4]++;
+  assert property (@(posedge clk) {2'(cyc[2:0])} == '1) inline_passes[4]++;
+  assert property (concat_forward(cyc[2:0])) concat_passes[5]++;
+  assert property (@(posedge clk) {2'(cyc[2:0])} == '1) inline_passes[5]++;
+
+  always @(negedge clk)
+    if (cyc == 9) begin
+      foreach (concat_passes[i]) `checkd(concat_passes[i], inline_passes[i]);
+      `checkd(inline_passes[0], 1);
+      `checkd(inline_passes[2], 1);
+      `checkd(inline_passes[4], 2);
+    end
+
   // Untyped port of a property declared after a sequence with a typed port
   bit toggle = 0;
   int seq_passes = 0;
