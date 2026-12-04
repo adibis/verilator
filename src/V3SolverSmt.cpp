@@ -270,6 +270,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     };
     NestedAccessPath* m_nestedAccessp = nullptr;  // Indicates state of nested access
+    static constexpr uint32_t RAND_INDEX_ELEMENTS_MAX = 16;  // Largest array lowered as a choice
 
     // Emit enum range hard constraint for a single variable
     AstNodeExpr* createEnumConstraint(FileLine* const fl, const std::string& smtName,
@@ -1276,6 +1277,30 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     }
 
+    static bool usesRandMode(const AstVar* const varp) {
+        const RandomizeMode randMode = {.asUQuad = varp->user1()};
+        return randMode.usesMode;
+    }
+    // Member of a fixed-size array element at a solver-chosen index, as a choice among the
+    // members at each constant index, zero outside the array
+    static AstNodeExpr* newElementChoicep(AstMemberRef* const nodep, const uint32_t elements) {
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* const bitp = VN_AS(nodep->fromp(), ArraySel)->bitp();
+        AstNodeExpr* choicep = new AstConst{fl, AstConst::WidthedValue{}, nodep->width(), 0};
+        for (uint32_t i = elements; i-- > 0;) {
+            AstConst* const indexp = new AstConst{fl, AstConst::WidthedValue{}, bitp->width(), i};
+            AstMemberRef* const elemp = nodep->cloneTree(false);
+            AstNodeExpr* const elemBitp = VN_AS(elemp->fromp(), ArraySel)->bitp();
+            elemBitp->replaceWith(indexp->cloneTree(false));
+            VL_DO_DANGLING(elemBitp->deleteTree(), elemBitp);
+            AstEq* const eqp = new AstEq{fl, bitp->cloneTreePure(false), indexp};
+            eqp->user1(true);
+            choicep = new AstCond{fl, eqp, elemp, choicep};
+            choicep->user1(true);
+        }
+        return choicep;
+    }
+
     // VISITORS
     void visit(AstNodeVarRef* nodep) override {
         AstVar* varp = nodep->varp();
@@ -2121,6 +2146,22 @@ class ConstraintExprVisitor final : public VNVisitor {
                 if (elemDtp && VN_IS(elemDtp, ClassRefDType)) {
                     const bool isSimple
                         = nodep->fromp() == rootNodep && VN_IS(arraySelp->fromp(), VarRef);
+                    const AstUnpackArrayDType* const fixedDtp
+                        = VN_CAST(arrayDtp, UnpackArrayDType);
+                    const uint32_t elements = fixedDtp ? fixedDtp->elementsConst() : 0;
+                    const AstVar* const arrayVarp
+                        = isSimple ? VN_AS(arraySelp->fromp(), VarRef)->varp() : nullptr;
+                    if (arrayVarp && arrayVarp->rand().isRandomizable() && fixedDtp
+                        && elements <= RAND_INDEX_ELEMENTS_MAX && arraySelp->bitp()->user1()
+                        && nodep->dtypep()->skipRefp()->isIntegralOrPacked()
+                        && !usesRandMode(nodep->varp()) && !usesRandMode(arrayVarp)
+                        && !arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) {
+                        AstNodeExpr* const choicep = newElementChoicep(nodep, elements);
+                        nodep->replaceWith(choicep);
+                        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                        iterate(choicep);
+                        return;
+                    }
                     if (!isSimple && !m_nestedAccessp) {
                         m_nestedAccessp = new NestedAccessPath(nodep->cloneTree(false),
                                                                &m_firstExpressionInsideIndexp);
