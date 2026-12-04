@@ -1803,6 +1803,18 @@ void VlRandomizer::disable_soft(const std::string& varName) {
         m_softConstraints.end());
 }
 
+void VlRandomizer::remove_var(const std::string& name) {
+    m_vars.erase(name);
+    m_randcVarNames.erase(name);
+    const std::string prefix = name + ".";
+    auto it = m_vars.lower_bound(prefix);
+    while (it != m_vars.end() && it->first.compare(0, prefix.size(), prefix) == 0) {
+        m_randcVarNames.erase(it->first);
+        it = m_vars.erase(it);
+    }
+    clear_arr_table(name);
+}
+
 void VlRandomizer::clearConstraints() {
     m_constraints.clear();
     m_constraintVarNames.clear();

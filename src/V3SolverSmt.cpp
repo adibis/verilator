@@ -819,6 +819,36 @@ class ConstraintExprVisitor final : public VNVisitor {
         return blockp;
     }
 
+    // Branch taken only when every handle of the member reference chain is non-null
+    static AstIf* newNonNullIfp(const AstMemberRef* memberRefp) {
+        FileLine* const fl = memberRefp->fileline();
+        AstNodeExpr* condp = nullptr;
+        while (memberRefp) {
+            AstNodeExpr* const neqp = new AstNeq{fl, memberRefp->fromp()->cloneTreePure(false),
+                                                 new AstConst{fl, AstConst::Null{}}};
+            condp = condp ? new AstLogAnd{fl, neqp, condp} : neqp;
+            memberRefp = VN_CAST(memberRefp->fromp(), MemberRef);
+        }
+        return new AstIf{fl, condp, new AstBegin{fl, "", nullptr, true}};
+    }
+
+    // Drop the solver variable bound by an earlier call while its object is absent
+    void addRemoveVar(AstIf* const ifp, AstVar* const varp, const std::string& smtName) {
+        FileLine* const fl = varp->fileline();
+        AstNodeExpr* const namep = m_nestedAccessp ? m_nestedAccessp->cloneName()
+                                                   : new AstSFormatF{fl, smtName, false, nullptr};
+        if (m_foreachBodyp && referencesForeachIdx(namep)) {
+            VL_DO_DANGLING(namep->deleteTree(), namep);
+            return;
+        }
+        namep->dtypep(varp->dtypep());
+        AstCMethodHard* const removep = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READWRITE},
+            VCMethod::RANDOMIZER_REMOVE_VAR, namep};
+        removep->dtypeSetVoid();
+        ifp->addElsesp(removep->makeStmt());
+    }
+
     // Place a solver-registration statement: into the enclosing foreach body when it
     // references an enclosing foreach index (so it is not hoisted out of the index's
     // scope), otherwise into the init block.
@@ -1415,8 +1445,15 @@ class ConstraintExprVisitor final : public VNVisitor {
             // held by its own class, is applied on each call
             AstNodeModule* const classp
                 = foreignStatic ? m_classp : getLeftmostVarModulep(memberRefp, varp);
-            AstBegin* const initp
+            AstBegin* initp
                 = getInitp(varp, memberRefp || structSelOrCMeth || foreignStatic, classp);
+            AstIf* nonNullp = nullptr;
+            if (memberRefp && !m_inlineInitBlockp) {
+                nonNullp = newNonNullIfp(memberRefp);
+                initp->addStmtsp(nonNullp);
+                initp = VN_AS(nonNullp->thensp(), Begin);
+                addRemoveVar(nonNullp, varp, smtName);
+            }
             if (m_nestedAccessp) {
                 AstStmtExpr* const writeVarStmtp = m_nestedAccessp->makeWriteVarStmt(varp, m_genp);
                 addRegistrationStmt(writeVarStmtp, initp);
