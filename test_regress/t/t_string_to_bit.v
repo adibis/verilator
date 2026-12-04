@@ -31,6 +31,7 @@ module t (
   quad_t qdata[4];
   wide_t wdata[4];
   bit [255:0] wide256;
+  bit [63:0] quad64;
 
   initial begin
     str0 = "sm";
@@ -127,6 +128,8 @@ module t (
       `checks(wdata[3], "");
       `checkh(256'(1'(str0)) ^ wide256, 256'h7a);
       `checkh(256'(13'(str1)) ^ wide256, 256'h413);
+      quad64 = 64'(33'(str1));
+      `checkh(quad64, 64'h6d656469);
     end
     //
     else if (cyc == 99) begin
