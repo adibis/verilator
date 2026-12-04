@@ -39,6 +39,9 @@
 //  lowered.
 //  Instances in a restrict property are not inlined either, as V3AssertNfa
 //  removes it.
+//  A single-cycle procedural assertion clocked by the single event of an always
+//  that cannot suspend drops that clock, which is then inferred
+//  (IEEE 1800-2023 16.14.6).
 //  Inlined bodies keep their declaration lines with coverage off, as
 //  V3Coverage does not cover declarations.
 //  The body of a property instance that is itself a property instance is
@@ -126,6 +129,8 @@ public:
 class AssertElabVisitor final : public VNVisitor {
     // STATE
     AstNodeModule* m_modp = nullptr;  // Current module
+    const AstSenItem* m_alwaysEventp = nullptr;  // Single event of an always that cannot suspend
+    bool m_alwaysUnbounded = false;  // Current property has an always without a range
     // In the property expression of an assertion, the only place left where a sequence or
     // property instance is legal, as SeqEventLowerVisitor lowered the sequence event controls
     bool m_inPropExpr = false;
@@ -340,6 +345,16 @@ class AssertElabVisitor final : public VNVisitor {
         seqp->isReferenced(false);
         ++m_statSeqInlined;
     }
+    static const AstSenItem* suspendFreeEvent(const AstAlways* nodep) {
+        const AstSenItem* const senItemp
+            = nodep->sentreep() ? nodep->sentreep()->sensesp() : nullptr;
+        if (!senItemp || senItemp->nextp()) return nullptr;
+        const bool suspends = nodep->exists([](const AstNode* np) {
+            const AstNodeFTaskRef* const refp = VN_CAST(np, NodeFTaskRef);
+            return np->isTimingControl() || (refp && VN_IS(refp->taskp(), Task));
+        });
+        return suspends ? nullptr : senItemp;
+    }
 
     // VISITORS
     void visit(AstNodeModule* nodep) override {
@@ -360,8 +375,29 @@ class AssertElabVisitor final : public VNVisitor {
         iterateAndNextNull(nodep->sensesp());
         iterateAndNextNull(nodep->disablep());
         VL_RESTORER(m_inPropExpr);
+        VL_RESTORER(m_alwaysUnbounded);
         m_inPropExpr = true;
+        m_alwaysUnbounded = false;
         iterateAndNextNull(nodep->propp());
+        if (m_alwaysEventp && !m_alwaysUnbounded && nodep->sensesp() && !nodep->sensesp()->nextp()
+            && nodep->sensesp()->sameTree(m_alwaysEventp)
+            && !nodep->propp()->exists([](const AstNodeExpr* np) {
+                   return np->isMultiCycleSva() || VN_IS(np, Eventually);
+               })) {
+            pushDeletep(nodep->sensesp()->unlinkFrBack());
+        }
+    }
+    void visit(AstPropAlwaysUnbounded* nodep) override {
+        m_alwaysUnbounded = true;
+        AstNodeExpr* const propp = nodep->propp()->unlinkFrBack();
+        nodep->replaceWith(propp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(propp);
+    }
+    void visit(AstAlways* nodep) override {
+        VL_RESTORER(m_alwaysEventp);
+        m_alwaysEventp = suspendFreeEvent(nodep);
+        iterateChildren(nodep);
     }
     void visit(AstEventually* nodep) override {
         if (nodep->loBoundp() && !checkSvaEventuallyBounds(nodep)) {

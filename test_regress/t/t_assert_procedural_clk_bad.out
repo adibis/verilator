@@ -1,10 +1,38 @@
-%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:19:9: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
-                                                        : ... note: In instance 't'
-   19 |         assume property (@(posedge clk) cyc == 9);
-      |         ^~~~~~
-                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
 %Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:20:9: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
                                                         : ... note: In instance 't'
    20 |         assume property (@(negedge clk) cyc == 9);
       |         ^~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:30:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   30 |     assume property (@(posedge clk) cyc != 0);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:35:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   35 |     assume property (@(posedge clk) cyc != 0);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:43:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   43 |     assume property (@(posedge clk) cyc != 0);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:53:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   53 |     assume property (p_delayed);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:54:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   54 |     assume property (@(posedge clk) cyc != 0 |=> cyc != 1);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:55:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   55 |     assume property (@(posedge clk) always cyc != 0);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:56:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   56 |     assume property (@(posedge clk) cyc != 0 |-> always cyc != 0);
+      |     ^~~~~~
+%Error-UNSUPPORTED: t/t_assert_procedural_clk_bad.v:57:5: Unsupported: Procedural concurrent assertion with clocking event inside always (IEEE 1800-2023 16.14.6)
+                                                        : ... note: In instance 't'
+   57 |     assume property (p_always);
+      |     ^~~~~~
 %Error: Exiting due to
