@@ -12,7 +12,10 @@ class C;
     // BAD: dist item not integral (IEEE 1800-2017 18.5.4)
     z dist {que};
     w dist {arr};
+    // BAD: more than one default item (IEEE 1800-2023 18.5.3)
+    v dist {1 := 1, default :/ 1, default :/ 2};
   }
+  rand bit [7:0] v;
 endclass
 
 module t;

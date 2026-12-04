@@ -3411,18 +3411,106 @@ class SolverSmtLowering final : public V3SolverLowering {
     struct DistBucket final {
         AstNodeExpr* rangep;  // A single value or an InsideRange
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
+        AstNodeExpr* pickp;  // Uniform pick of an unlisted value, only for 'default'
     };
+
+    // A random 64-bit value for a dist; one with a 'default' item draws from the object's
+    // generator (IEEE 1800-2023 18.13)
+    static AstNodeExpr* newDistRand64(AstDist* distp) {
+        FileLine* const fl = distp->fileline();
+        for (const AstDistItem* const itemp : distp->itemspList()) {
+            if (!itemp->rangep()) return new AstRandRNG{fl, distp->findUInt64DType()};
+        }
+        AstNodeExpr* const randp = new AstRand{fl, nullptr, false};
+        randp->dtypeSetUInt64();
+        return randp;
+    }
+
+    // Uniform pick of one value no item lists, nullptr when every value is listed. The values
+    // are those of the expression's type before widening.
+    AstNodeExpr* newDistDefaultPick(AstDist* distp) {
+        FileLine* const fl = distp->fileline();
+        const int width = distp->exprp()->width();
+        std::vector<uint64_t> listed;
+        for (const AstDistItem* const ditemp : distp->itemspList()) {
+            if (!ditemp->rangep()) continue;
+            AstNodeExpr* const foldedp
+                = V3Const::constifyEdit(ditemp->rangep()->cloneTreePure(false));
+            listed.push_back(VN_AS(foldedp, Const)->toUQuad() & VL_MASK_Q(width));
+            VL_DO_DANGLING(foldedp->deleteTree(), foldedp);
+        }
+        std::sort(listed.begin(), listed.end());
+        const AstNodeExpr* basep = distp->exprp();
+        if (const AstExtend* const extp = VN_CAST(basep, Extend)) basep = extp->lhsp();
+        const uint64_t maxValue = VL_MASK_Q(basep->width());
+        std::vector<std::pair<uint64_t, uint64_t>> gaps;
+        uint64_t next = 0;
+        bool covered = false;
+        for (const uint64_t value : listed) {
+            if (value < next) continue;
+            if (value > maxValue) break;
+            if (value > next) gaps.emplace_back(next, value - 1);
+            if (value == maxValue) {
+                covered = true;
+                break;
+            }
+            next = value + 1;
+        }
+        if (!covered) gaps.emplace_back(next, maxValue);
+        const auto newRandp = [&]() { return newDistRand64(distp); };
+        AstNodeExpr* pickp = nullptr;
+        uint64_t total = 0;  // Values in this gap and the later ones
+        for (auto it = gaps.rbegin(); it != gaps.rend(); ++it) {
+            const uint64_t size = it->second - it->first + 1;  // Zero for all 2^64 values
+            total += size;
+            AstNodeExpr* offsetp = newRandp();
+            if (size) {
+                offsetp
+                    = new AstModDiv{fl, offsetp, new AstConst{fl, AstConst::Unsized64{}, size}};
+            }
+            V3Number lo{fl, width, 0};
+            lo.setQuad(it->first);
+            AstNodeExpr* const exprp = distp->exprp()->cloneTreePure(false);
+            exprp->user1(true);
+            AstNodeExpr* const eqp = new AstEq{
+                fl, exprp, new AstAdd{fl, new AstConst{fl, lo}, new AstCCast{fl, offsetp, width}}};
+            eqp->user1(true);
+            if (!pickp) {
+                pickp = eqp;
+                continue;
+            }
+            // This gap with probability size/total, else one of the later gaps
+            AstNodeExpr* const condp = new AstLt{
+                fl, new AstModDiv{fl, newRandp(), new AstConst{fl, AstConst::Unsized64{}, total}},
+                new AstConst{fl, AstConst::Unsized64{}, size}};
+            condp->user1(true);
+            pickp = new AstCond{fl, condp, eqp, pickp};
+            pickp->user1(true);
+        }
+        return pickp;
+    }
 
     // Non-zero-weight buckets with each weight extended to 64 bits.
     std::vector<DistBucket> collectDistBuckets(AstDist* const distp) {
         FileLine* const fl = distp->fileline();
         std::vector<DistBucket> buckets;
+        DistBucket defaultBucket{nullptr, nullptr, nullptr};
         for (AstDistItem* const ditemp : distp->itemspList()) {
             if (const AstConst* const constp = VN_CAST(ditemp->weightp(), Const)) {
                 if (constp->toUQuad() == 0) continue;
             }
             AstNodeExpr* weightExprp
                 = new AstExtend{fl, ditemp->weightp()->cloneTreePure(false), 64};
+            if (!ditemp->rangep()) {
+                // Last; dropped when no value is left
+                defaultBucket.pickp = newDistDefaultPick(distp);
+                if (defaultBucket.pickp) {
+                    defaultBucket.weightExprp = weightExprp;
+                } else {
+                    VL_DO_DANGLING(weightExprp->deleteTree(), weightExprp);
+                }
+                continue;
+            }
             // := on a range weights every element, so scale by the range size.
             if (!ditemp->isWhole()) {
                 if (const AstInsideRange* const irp = VN_CAST(ditemp->rangep(), InsideRange)) {
@@ -3442,8 +3530,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                     weightExprp = new AstMul{fl, weightExprp, rangeSizep};
                 }
             }
-            buckets.push_back({ditemp->rangep(), weightExprp});
+            buckets.push_back({ditemp->rangep(), weightExprp, nullptr});
         }
+        if (defaultBucket.pickp) buckets.push_back(defaultBucket);
         return buckets;
     }
 
@@ -3453,6 +3542,19 @@ class SolverSmtLowering final : public V3SolverLowering {
             return newDistRangeMembership(distp, irp);
         }
         FileLine* const fl = distp->fileline();
+        if (!rangep) {
+            // 'default' holds every value no other item lists, zero-weight items included
+            AstNodeExpr* listedp = new AstConst{fl, AstConst::BitFalse{}};
+            for (const AstDistItem* const ditemp : distp->itemspList()) {
+                if (!ditemp->rangep()) continue;
+                listedp
+                    = new AstLogOr{fl, listedp, newDistMembershipTerm(distp, ditemp->rangep())};
+                listedp->user1(true);
+            }
+            AstNodeExpr* const notp = new AstLogNot{fl, listedp};
+            notp->user1(true);
+            return notp;
+        }
         AstNodeExpr* const eqExprp = distp->exprp()->cloneTreePure(false);
         eqExprp->user1(true);
         AstNodeExpr* const eqp = new AstEq{fl, eqExprp, rangep->cloneTreePure(false)};
@@ -3702,12 +3804,10 @@ class SolverSmtLowering final : public V3SolverLowering {
                 constraintExprp = newDistRangeMembership(distp, irp);
             } else if (irp) {
                 constraintExprp = newUniformRangePick(distp, irp);
+            } else if (buckets[i].pickp) {
+                constraintExprp = buckets[i].pickp;
             } else {
-                AstNodeExpr* const distExprCopyp = distp->exprp()->cloneTreePure(false);
-                distExprCopyp->user1(true);
-                constraintExprp
-                    = new AstEq{fl, distExprCopyp, buckets[i].rangep->cloneTreePure(false)};
-                constraintExprp->user1(true);
+                constraintExprp = newDistMembershipTerm(distp, buckets[i].rangep);
             }
             if (!chainp) {
                 chainp = constraintExprp;
@@ -3835,8 +3935,7 @@ class SolverSmtLowering final : public V3SolverLowering {
             bucketVarp->isInternal(true);
             taskp->addDeclsp(bucketVarp);
 
-            AstNodeExpr* const randp = new AstRand{fl, nullptr, false};
-            randp->dtypeSetUInt64();
+            AstNodeExpr* const randp = newDistRand64(distp);
             addStmt(new AstAssign{
                 fl, new AstVarRef{fl, bucketVarp, VAccess::WRITE},
                 new AstAdd{

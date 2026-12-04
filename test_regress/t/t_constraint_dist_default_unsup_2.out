@@ -1,0 +1,46 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:9:46: Unsupported: 'default' dist item under a constraint 'if' or implication, or inside an expression
+                                                              : ... note: In instance 't'
+    9 |   constraint c_if {if (a[0]) a dist {0 := 1, default :/ 1};}
+      |                                              ^~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:17:39: Unsupported: 'default' dist item under a constraint 'if' or implication, or inside an expression
+                                                               : ... note: In instance 't'
+   17 |   constraint c_expr {(c dist {0 := 1, default :/ 1}) || d[0];}
+      |                                       ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:18:43: Unsupported: 'default' dist item on an expression other than a variable
+                                                               : ... note: In instance 't'
+   18 |   constraint c_op {d + 4'd1 dist {0 := 1, default :/ 1};}
+      |                                           ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:20:21: Unsupported: 'default' dist item on a variable that other constraints use
+                                                               : ... note: In instance 't'
+   20 |     u dist {0 := 1, default :/ 1};
+      |                     ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:23:45: Unsupported: 'default' dist item next to a range dist item
+                                                               : ... note: In instance 't'
+   23 |   constraint c_range {r dist {[0 : 3] :/ 1, default :/ 1};}
+      |                                             ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:24:61: Unsupported: 'default' dist item with weights whose total can exceed 64 bits
+                                                               : ... note: In instance 't'
+   24 |   constraint c_total {t dist {1 := 64'hFFFF_FFFF_FFFF_FFFF, default :/ 2};}
+      |                                                             ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:25:40: Unsupported: 'default' dist item with a dist item that is not a two-state constant
+                                                               : ... note: In instance 't'
+   25 |   constraint c_item {f dist {lim := 1, default :/ 1};}
+      |                                        ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:26:45: Unsupported: 'default' dist item with a dist item that is not a two-state constant
+                                                               : ... note: In instance 't'
+   26 |   constraint c_xitem {g dist {4'b10x1 := 1, default :/ 1};}
+      |                                             ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:27:41: Unsupported: 'default' dist item on an expression wider than 64 bits
+                                                               : ... note: In instance 't'
+   27 |   constraint c_wide {wide dist {0 := 1, default :/ 1};}
+      |                                         ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:28:42: Unsupported: 'default' dist item with a non-constant weight
+                                                               : ... note: In instance 't'
+   28 |   constraint c_weight {w dist {0 := lim, default :/ 1};}
+      |                                          ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup_2.v:33:35: Unsupported: 'default' dist item in a design with a soft constraint
+                                                               : ... note: In instance 't'
+   33 |   constraint c_x {x dist {0 := 1, default :/ 1};}
+      |                                   ^~~~~~~
+%Error: Exiting due to
