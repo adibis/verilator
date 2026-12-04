@@ -148,6 +148,69 @@ module t (
       `checkd(inline_passes[7], 3);
     end
 
+  // Reductions and bit counts of an untyped port use each actual argument's type
+  bit signed [6:0] fn_s7;
+  bit [64:0] fn_w65;
+  int fn_passes[7];
+  int fn_inline[7];
+
+  always @(posedge clk) begin
+    fn_s7 <= 7'(cyc * 23) - 7'sd40;
+    fn_w65 <= {cyc[0], 32'(cyc * 3), 32'(cyc) << 30};
+  end
+
+  property fn_countones(w);
+    @(posedge clk) $countones(w) > 2;
+  endproperty
+
+  property fn_onehot(w);
+    @(posedge clk) $onehot(w) || $onehot0(w ^ 1);
+  endproperty
+
+  property fn_clog2(w);
+    @(posedge clk) $clog2(w) > 4;
+  endproperty
+
+  property fn_reduce(w);
+    @(posedge clk) &w || ^w || !(|w);
+  endproperty
+
+  property fn_chain(w);
+    fn_countones(w);
+  endproperty
+
+  property fn_row(w[2]);
+    @(posedge clk) &w[1];
+  endproperty
+
+  property fn_unused(w);
+    @(posedge clk) $countbits(w, '1) == 1 && ~^w;
+  endproperty
+
+  assert property (fn_countones(fn_w65)) fn_passes[0]++;
+  assert property (@(posedge clk) $countones(fn_w65) > 2) fn_inline[0]++;
+  assert property (fn_onehot(fn_s7)) fn_passes[1]++;
+  assert property (@(posedge clk) $onehot(fn_s7) || $onehot0(fn_s7 ^ 1)) fn_inline[1]++;
+  assert property (fn_clog2(fn_w65)) fn_passes[2]++;
+  assert property (@(posedge clk) $clog2(fn_w65) > 4) fn_inline[2]++;
+  assert property (fn_reduce(fn_s7)) fn_passes[3]++;
+  assert property (@(posedge clk) &fn_s7 || ^fn_s7 || !(|fn_s7)) fn_inline[3]++;
+  assert property (fn_reduce(fn_w65)) fn_passes[4]++;
+  assert property (@(posedge clk) &fn_w65 || ^fn_w65 || !(|fn_w65)) fn_inline[4]++;
+  assert property (fn_chain(cyc[2:0])) fn_passes[5]++;
+  assert property (@(posedge clk) $countones(cyc[2:0]) > 2) fn_inline[5]++;
+  assert property (fn_row(rows)) fn_passes[6]++;
+  assert property (@(posedge clk) &rows[1]) fn_inline[6]++;
+
+  always @(negedge clk)
+    if (cyc == 9) begin
+      foreach (fn_passes[i]) `checkd(fn_passes[i], fn_inline[i]);
+      `checkd(fn_inline[0], 6);
+      `checkd(fn_inline[2], 7);
+      `checkd(fn_inline[4], 5);
+      `checkd(fn_inline[6], 2);
+    end
+
   // Untyped port of a property declared after a sequence with a typed port
   bit toggle = 0;
   int seq_passes = 0;
