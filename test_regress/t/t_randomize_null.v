@@ -95,6 +95,14 @@ class Cb;
   endfunction
 endclass
 
+class Inl;
+  rand bit [6:0] x;
+  rand bit [6:0] y;
+  bit [6:0] v;
+  constraint c_lt {x < v;}
+  constraint c_soft {soft y == 1;}
+endclass
+
 module t;
   A a;
   Multi m;
@@ -104,6 +112,7 @@ module t;
   Widths wd;
   Cyc cyc;
   Cb cb;
+  Inl inl;
   int i;
   int ok0;
   int ok1;
@@ -285,6 +294,40 @@ module t;
     `checkd(i, 0);
     `checkd(cb.pre_count, 2);
     `checkd(cb.post_count, 1);
+
+    // 8. Inline constraints are checked together with the class constraints.
+    inl = new;
+    inl.x = 10;
+    inl.y = 20;
+    inl.v = 50;
+    i = inl.randomize(null) with {x == 10;};
+    `checkd(i, 1);
+    i = inl.randomize(null) with {x == 1;};
+    `checkd(i, 0);
+    i = inl.randomize(null) with {x inside {1, 2};};
+    `checkd(i, 0);
+    i = inl.randomize(null) with {y > x;};
+    `checkd(i, 1);
+    repeat (10) begin
+      i = inl.randomize(null) with {y != 20;};
+      `checkd(i, 0);
+    end
+    i = inl.randomize(null) with {soft x == 3;};
+    `checkd(i, 1);
+    inl.v = 5;
+    i = inl.randomize(null) with {x == 10;};
+    `checkd(i, 0);
+    inl.c_lt.constraint_mode(0);
+    i = inl.randomize(null) with {x == 10;};
+    `checkd(i, 1);
+    inl.y.rand_mode(0);
+    i = inl.randomize(null) with {y == 21;};
+    `checkd(i, 0);
+    i = inl.randomize(null) with {y == 20;};
+    `checkd(i, 1);
+    `checkd(inl.x, 10);
+    `checkd(inl.y, 20);
+    `checkd(inl.v, 5);
 
     $write("*-* All Finished *-*\n");
     $finish;
