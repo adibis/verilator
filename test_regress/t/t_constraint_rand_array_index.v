@@ -42,6 +42,24 @@ class RandDynIndexCastTest;
   }
 endclass
 
+// Narrow index into a random dynamic array and queue
+class RandDynIndexNarrowTest;
+  rand bit [2:0] idx;
+  rand byte sidx;
+  bit [1:0] state_idx = 2;
+  rand bit [6:0] dyn[];
+  rand bit [6:0] q[$];
+  rand bit [6:0] value;
+
+  constraint sizes { dyn.size() == 5; q.size() == 5; idx < 5; sidx inside {[0:4]}; }
+  constraint value_match {
+    dyn[idx] == value;
+    q[sidx] != value;
+    q[state_idx] == 7'd3;
+    unique {dyn[sidx], q[idx], value};
+  }
+endclass
+
 typedef struct {
   bit [3:0] tag;
 } InnerStruct;
@@ -69,6 +87,8 @@ module t;
     RandNestedStructIndexTest sobj;
     static RandArrayIndexTest obj = new();
     RandDynIndexCastTest cobj;
+    RandDynIndexNarrowTest nobj;
+    bit [4:0] seen_idx;
     repeat (20) begin
       randomize_result = obj.randomize();
       `checkd(randomize_result, 1);
@@ -82,6 +102,20 @@ module t;
       `checkd(cobj.dyn_value, cobj.dyn[cobj.idx]);
       `checkd(cobj.q_value, cobj.q[cobj.idx]);
     end
+    nobj = new();
+    seen_idx = '0;
+    repeat (20) begin
+      randomize_result = nobj.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(nobj.dyn[nobj.idx], nobj.value);
+      `checkd(nobj.q[nobj.sidx] != nobj.value, 1'b1);
+      `checkd(nobj.q[2], 7'd3);
+      `checkd(nobj.dyn[nobj.sidx] != nobj.q[nobj.idx], 1'b1);
+      `checkd(nobj.dyn[nobj.sidx] != nobj.value, 1'b1);
+      `checkd(nobj.q[nobj.idx] != nobj.value, 1'b1);
+      seen_idx[nobj.idx] = 1'b1;
+    end
+    `checkd($countones(seen_idx) > 1, 1'b1);
     sobj = new();
     repeat (20) begin
       randomize_result = sobj.randomize();

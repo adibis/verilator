@@ -1239,6 +1239,17 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                    VCMethod::DYN_SIZE}
                               : nullptr;
             AstNodeExpr* const originalBitp = nodep->bitp();
+            if (!m_structSel && originalBitp->width() < 32) {
+                // Array index sort is 32-bit
+                VNRelinker handle;
+                originalBitp->unlinkFrBack(&handle);
+                AstNodeExpr* const extendp
+                    = originalBitp->isSigned()
+                          ? static_cast<AstNodeExpr*>(new AstExtendS{fl, originalBitp, 32})
+                          : new AstExtend{fl, originalBitp, 32};
+                extendp->user1(originalBitp->user1());
+                handle.relink(extendp);
+            }
             iterateChildren(nodep);
             AstNodeExpr* const bitp = nodep->bitp()->unlinkFrBack();
             AstSFormatF* newp;
