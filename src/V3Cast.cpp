@@ -84,7 +84,7 @@ class CastVisitor final : public VNVisitor {
     static int castSize(const AstNode* nodep) { return castSize(nodep->width()); }
     void ensureCast(AstNodeExpr* nodep) {
         if (castSize(nodep->backp()) != castSize(nodep) || !nodep->user1()) {
-            if (!nodep->isNull() && !nodep->isString() && !nodep->isDouble())
+            if (!nodep->isNull() && !nodep->isString() && !nodep->isDouble() && !nodep->isWide())
                 insertCast(nodep, castSize(nodep->backp()));
         }
     }
