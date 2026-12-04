@@ -164,6 +164,10 @@ class ConstraintExprVisitor final : public VNVisitor {
     bool m_deferRandModeHoist = false;  // Wait for the complete struct member path
     std::set<std::string>& m_writtenVars;  // Track which variable paths have write_var generated
                                            // (shared across all constraints)
+    // Handles that the constraint being emitted reads through, if any is
+    std::vector<AstNodeExpr*>* m_nullCheckFrompsp = nullptr;
+    // The same for the fold of a top-level if, until m_foldTakerp takes them over
+    std::vector<AstNodeExpr*> m_foldNullCheckFromps;
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
@@ -819,6 +823,35 @@ class ConstraintExprVisitor final : public VNVisitor {
         return blockp;
     }
 
+    // Branch to the given block, taken only when every handle of the member reference chain is set
+    static AstIf* newNonNullIfp(const AstMemberRef* memberRefp, AstBegin* thenp) {
+        FileLine* const fl = memberRefp->fileline();
+        AstNodeExpr* condp = nullptr;
+        while (memberRefp) {
+            AstNodeExpr* const neqp = new AstNeq{fl, memberRefp->fromp()->cloneTreePure(false),
+                                                 new AstConst{fl, AstConst::Null{}}};
+            condp = condp ? new AstLogAnd{fl, neqp, condp} : neqp;
+            memberRefp = VN_CAST(memberRefp->fromp(), MemberRef);
+        }
+        return new AstIf{fl, condp, thenp};
+    }
+
+    // Drop the solver variable bound by an earlier call while its object is absent
+    void addRemoveVar(AstIf* const ifp, AstVar* const varp, const std::string& smtName) {
+        FileLine* const fl = varp->fileline();
+        AstNodeExpr* const namep = m_nestedAccessp ? m_nestedAccessp->cloneName()
+                                                   : new AstSFormatF{fl, smtName, false, nullptr};
+        if (m_foreachBodyp && referencesForeachIdx(namep)) {
+            VL_DO_DANGLING(namep->deleteTree(), namep);
+            return;
+        }
+        AstCMethodHard* const removep = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READWRITE},
+            VCMethod::RANDOMIZER_REMOVE_VAR, namep};
+        removep->dtypeSetVoid();
+        ifp->addElsesp(removep->makeStmt());
+    }
+
     // Place a solver-registration statement: into the enclosing foreach body when it
     // references an enclosing foreach index (so it is not hoisted out of the index's
     // scope), otherwise into the init block.
@@ -1371,6 +1404,15 @@ class ConstraintExprVisitor final : public VNVisitor {
             m_rangeConstrainedEnums.push_back(varp);
         }
 
+        // The handles are checked where an enabled constraint reads through them
+        if (memberRefp && m_nullCheckFrompsp) {
+            AstNodeExpr* const fromp = memberRefp->fromp();
+            const auto sameAs
+                = [fromp](const AstNodeExpr* checkedp) { return checkedp->sameTree(fromp); };
+            if (std::none_of(m_nullCheckFrompsp->begin(), m_nullCheckFrompsp->end(), sameAs)) {
+                m_nullCheckFrompsp->push_back(fromp->cloneTreePure(false));
+            }
+        }
         VNRelinker relinker;
         nodep->unlinkFrBack(&relinker);
         AstNodeExpr* const exprp
@@ -1414,8 +1456,16 @@ class ConstraintExprVisitor final : public VNVisitor {
             // held by its own class, is applied on each call
             AstNodeModule* const classp
                 = foreignStatic ? m_classp : getLeftmostVarModulep(memberRefp, varp);
-            AstBegin* const initp
+            AstBegin* initp
                 = getInitp(varp, memberRefp || structSelOrCMeth || foreignStatic, classp);
+            AstIf* nonNullp = nullptr;
+            if (memberRefp && !m_inlineInitBlockp) {
+                AstBegin* const thenp = new AstBegin{memberRefp->fileline(), "", nullptr, true};
+                nonNullp = newNonNullIfp(memberRefp, thenp);
+                initp->addStmtsp(nonNullp);
+                initp = thenp;
+                addRemoveVar(nonNullp, varp, smtName);
+            }
             if (m_nestedAccessp) {
                 AstStmtExpr* const writeVarStmtp = m_nestedAccessp->makeWriteVarStmt(varp, m_genp);
                 addRegistrationStmt(writeVarStmtp, initp);
@@ -2230,8 +2280,12 @@ class ConstraintExprVisitor final : public VNVisitor {
         const bool foldOwner = !m_wantSingle;
         UASSERT_OBJ(!foldOwner || m_constraintVars.empty(), nodep,
                     "Constraint names of an earlier fold were not taken over");
+        UASSERT_OBJ(!foldOwner || m_foldNullCheckFromps.empty(), nodep,
+                    "Null checks of an earlier fold were not taken over");
         AstNodeExpr* newp = nullptr;
         FileLine* const fl = nodep->fileline();
+        VL_RESTORER(m_nullCheckFrompsp);
+        if (foldOwner && !m_inlineInitBlockp) m_nullCheckFrompsp = &m_foldNullCheckFromps;
         AstNodeExpr* const thenp = editSingle(fl, nodep->thensp());
         AstNodeExpr* const elsep = editSingle(fl, nodep->elsesp());
         if (thenp && elsep) {
@@ -2523,9 +2577,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Outside a fold this constraint is emitted here with only its own names: those it
         // records, plus the folded names when it replaces an if (see visit(AstConstraintIf*))
         std::set<std::string> vars;
+        std::vector<AstNodeExpr*> nullCheckFromps;
         if (!m_wantSingle) {
             if (nodep == m_foldTakerp) {
                 vars.swap(m_constraintVars);
+                nullCheckFromps.swap(m_foldNullCheckFromps);
                 m_foldTakerp = nullptr;
             }
             UASSERT_OBJ(m_constraintVars.empty(), nodep,
@@ -2533,6 +2589,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         VL_RESTORER(m_constraintVarsp);
         m_constraintVarsp = m_wantSingle ? &m_constraintVars : &vars;
+        VL_RESTORER(m_nullCheckFrompsp);
+        if (!m_wantSingle && !m_inlineInitBlockp) m_nullCheckFrompsp = &nullCheckFromps;
         if (nodep->isDisableSoft()) {
             nodep->replaceWith(buildDisableSoftCallStmt(nodep));
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2592,6 +2650,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         callp->addPinsp(
             new AstCExpr{nodep->fileline(), AstCExpr::Pure{}, "\"" + prettyText + "\""});
+        for (AstNodeExpr* const fromp : nullCheckFromps) {
+            FileLine* const flp = fromp->fileline();
+            nodep->addHereThisAsNext(new AstStmtExpr{flp, new AstNullCheck{flp, fromp}});
+        }
         nodep->replaceWith(callp->makeStmt());
         VL_DO_DANGLING(nodep->deleteTree(), nodep);
     }
