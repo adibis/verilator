@@ -104,6 +104,12 @@ struct VlWide final {
         return std::memcmp(m_storage, that.m_storage, N_Words * sizeof(EData)) == 0;
     }
     bool operator!=(const VlWide<N_Words>& that) const VL_PURE { return !(*this == that); }
+    explicit operator bool() const VL_PURE {
+        for (size_t i = 0; i < N_Words; ++i) {
+            if (m_storage[i]) return true;
+        }
+        return false;
+    }
     EData& operator[](size_t index) VL_MT_SAFE { return m_storage[index]; }
     const EData& operator[](size_t index) const VL_MT_SAFE { return m_storage[index]; }
     VlWide<N_Words>& operator&=(const VlWide& rhs) {
@@ -136,6 +142,7 @@ struct VlWide final {
     EData* data() VL_MT_SAFE { return &m_storage[0]; }
     const EData* data() const VL_MT_SAFE { return &m_storage[0]; }
     inline bool operator<(const VlWide<N_Words>& rhs) const VL_PURE;
+    bool operator>(const VlWide<N_Words>& rhs) const VL_PURE { return rhs < *this; }
 };
 
 // Type trait to check if a type is VlWide
@@ -2217,7 +2224,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> min(T_Func with_func) const {
         const auto it = std::min_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
@@ -2229,7 +2236,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> max(T_Func with_func) const {
         const auto it = std::max_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
