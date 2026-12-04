@@ -1,0 +1,10 @@
+%Error-UNSUPPORTED: t/t_constraint_mode_static_unsup.v:29:7: Unsupported: 'constraint_mode()' on an object whose static constraint 'static_con' is overridden in a derived class
+                                                           : ... note: In instance 't'
+   29 |     b.constraint_mode(0);
+      |       ^~~~~~~~~~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_mode_static_unsup.v:30:8: Unsupported: 'constraint_mode()' on an object whose static constraint 'static_con' is overridden in a derived class
+                                                           : ... note: In instance 't'
+   30 |     sb.constraint_mode(0);
+      |        ^~~~~~~~~~~~~~~
+%Error: Exiting due to
