@@ -917,6 +917,43 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return VN_AS(varp->user2p(), NodeModule);
     }
+    // Whether a data type has an enum part, which a sub-object member gets no range for
+    static bool hasEnumPart(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefToEnump();
+        if (VN_IS(dtypep, EnumDType)) return true;
+        if (const AstNodeUOrStructDType* const sdtypep = VN_CAST(dtypep, NodeUOrStructDType)) {
+            for (const AstMemberDType* const memberp : sdtypep->memberspList()) {
+                if (hasEnumPart(memberp->subDTypep())) return true;
+            }
+            return false;
+        }
+        const AstNodeDType* const subp = dtypep->subDTypep();
+        return subp && hasEnumPart(subp);
+    }
+    // Whether the solver variable of a sub-object member may follow the handles of its path to
+    // the objects they refer to: no rand_mode can exclude a part of the path, and the object
+    // has no enum member
+    static bool followsHandles(const AstMemberRef* memberRefp) {
+        for (const AstClass* classp = VN_CAST(memberRefp->varp()->user2p(), Class); classp;
+             classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
+            for (const AstNode* itemp = classp->membersp(); itemp; itemp = itemp->nextp()) {
+                const AstVar* const varp = VN_CAST(itemp, Var);
+                if (varp && varp->isRand() && hasEnumPart(varp->dtypep())) return false;
+            }
+        }
+        // The path is a MemberRef chain down to a variable reference
+        const AstNodeExpr* exprp = memberRefp;
+        while (true) {
+            const AstMemberRef* const refp = VN_CAST(exprp, MemberRef);
+            const AstVar* const varp = refp ? refp->varp() : VN_AS(exprp, NodeVarRef)->varp();
+            if (varp->lifetime().isStatic()
+                || RandModeVars::randModeVarp(VN_CAST(varp->user2p(), Class))) {
+                return false;
+            }
+            if (!refp) return true;
+            exprp = refp->fromp();
+        }
+    }
     // A static member of a class neither base nor derived of this class, e.g. of a rand
     // sub-object, so not of this object
     bool isForeignStatic(const AstVar* varp) const {
@@ -1069,6 +1106,14 @@ class ConstraintExprVisitor final : public VNVisitor {
         initp->addStmtsp(stmtsp);
     }
 
+    AstNodeStmt* newFollowStorageStmtp(FileLine* fl, bool flag) const {
+        AstCMethodHard* const callp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READWRITE},
+            VCMethod::RANDOMIZER_FOLLOW_STORAGE, new AstConst{fl, AstConst::BitTrue{}, flag}};
+        callp->dtypeSetVoid();
+        return callp->makeStmt();
+    }
+
     void createSolverVarHandle(AstVar* const varp, const bool structSelOrCMeth,
                                const bool isGlobalConstrained, const bool foreignStatic,
                                const RandomizeMode randMode, AstMemberRef* const memberRefp,
@@ -1115,7 +1160,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         // A foreignMode variable with rand_mode is always registered (keeps it in the
         // solver for constraint evaluation), with its disabled state toggled so the
         // solver skips write-back when rand_mode is off.
+        const bool follows = memberRefp && followsHandles(memberRefp);
+        if (follows) initp->addStmtsp(newFollowStorageStmtp(varp->fileline(), true));
         initp->addStmtsp(methodp->makeStmt());
+        if (follows) initp->addStmtsp(newFollowStorageStmtp(varp->fileline(), false));
         if (varp->lifetime().isStatic() && randMode.usesMode) {
             AstCMethodHard* const markp = new AstCMethodHard{
                 varp->fileline(),

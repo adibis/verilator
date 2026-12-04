@@ -97,6 +97,7 @@ public:
         m_arrVarsRefp = arrVarsRefp;
     }
     mutable std::map<std::string, int> count_cache;
+    mutable uint64_t m_epoch = 0;  // Randomizer epoch of the latest registration
     void clearCountCache() const { count_cache.clear(); }
     int countMatchingElements(const ArrayInfoMap& arr_vars, const std::string& base_name) const {
         if (VL_LIKELY(count_cache.find(base_name) != count_cache.end()))
@@ -265,6 +266,9 @@ class VlRandomizer VL_NOT_FINAL {
         m_constraints_line;  // fileline content of the constraint for unsat constraints
     std::vector<std::string> m_softConstraints;  // Soft constraints
     std::map<std::string, std::shared_ptr<const VlRandomVar>> m_vars;  // Solver-dependent
+    uint64_t m_epoch = 0;  // Number of constraint clears
+    std::set<std::string> m_sharedNames;  // Scalar names two storages register in one call
+    bool m_followStorage = false;  // Registrations may rebind a scalar to a new storage
     // Scratch buffer for randomConstraint(), reused across calls
     std::vector<const VlRandomVar*> m_randomConstraintVars;
     std::set<std::string> m_disabledVars;  // Variables with rand_mode off (skip write-back)
@@ -491,6 +495,8 @@ public:
     void set_var_disabled(const std::string& name) { m_disabledVars.insert(name); }
     // Clear disabled state for a variable
     void clear_var_disabled(const std::string& name) { m_disabledVars.erase(name); }
+    // Let the registrations that follow rebind a scalar to the storage they pass
+    void follow_storage(bool flag) { m_followStorage = flag; }
 
     // ---  write_var to register variables  ---
     // Register scalar variable (non-struct, basic type)
@@ -499,10 +505,21 @@ public:
                             void>::type
     write_var(T& var, int width, const std::string& name, int dimension,
               std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max()) {
-        if (m_vars.find(name) != m_vars.end()) return;
-        // TODO: make_unique once VlRandomizer is per-instance not per-ref
-        m_vars[name]
-            = std::make_shared<const VlRandomVar>(name, width, &var, dimension, randmodeIdx);
+        // A later call that may follow storage rebinds a scalar, unless two storages register
+        // its name in one call
+        std::shared_ptr<const VlRandomVar>& varp = m_vars[name];
+        if (!varp) {
+            // TODO: make_unique once VlRandomizer is per-instance not per-ref
+            varp = std::make_shared<const VlRandomVar>(name, width, &var, dimension, randmodeIdx);
+        } else if (varp->dimension() == 0 && varp->datap(0) != &var) {
+            if (varp->m_epoch == m_epoch) {
+                m_sharedNames.insert(name);
+            } else if (m_followStorage && !m_sharedNames.count(name)) {
+                varp = std::make_shared<const VlRandomVar>(name, width, &var, dimension,
+                                                           randmodeIdx);
+            }
+        }
+        varp->m_epoch = m_epoch;
     }
 
     // Register user-defined struct variable by recursively writing members
