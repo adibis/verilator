@@ -1812,6 +1812,7 @@ void VlRandomizer::clearConstraints() {
     m_softConstraints.clear();
     m_uniqueArrays.clear();  // Re-registered by constraint setup
     // Keep m_vars for class member randomization
+    ++m_epoch;
 }
 
 void VlRandomizer::clearAll() {
