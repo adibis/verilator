@@ -185,6 +185,25 @@ class ConstraintExprVisitor final : public VNVisitor {
     // visit(AstConstraintExpr*), the only visit reaching a variable reference: the other
     // constraint items either move their expressions into one or never iterate them.
     std::set<std::string>* m_constraintVarsp = nullptr;
+    // Solver text of a struct array member selected by a rand index, shared by its uses
+    struct RandIndexText final {
+        AstNodeExpr* keyp;  // Member select, or its member chain without the root index
+        int indexWidth;  // Width of the root index
+        AstVar* textVarp;  // Variable the text is built in
+        AstNodeExpr* modep;  // Rand-mode gate of the array, or nullptr
+        std::set<std::string> varNames;  // Solver variables the text names
+    };
+    // Texts shared where they are built together
+    struct RandIndexScope final {
+        // Choices over the elements of a chain; nested selects add to it while it is in use
+        std::deque<RandIndexText> choices;
+        std::deque<RandIndexText> sels;  // Member selects
+        AstNode* declsp = nullptr;  // Variables of the texts
+        AstNode* stmtsp = nullptr;  // Statements building the texts
+    };
+    RandIndexScope m_randIndexTop;  // Texts built before the constraint items
+    RandIndexScope* m_randIndexScopep = &m_randIndexTop;  // Texts the current use shares
+    size_t m_randIndexBuilds = 0;  // Texts built in place so far
 
     class NestedAccessPath final {
         AstMemberRef* m_topNestedArrayMemberRefp
@@ -791,15 +810,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return new AstCond{flp, isEmptyp, new AstConst{flp, AstConst::String{}, identity},
                            appliedp};
     }
-    // The text 'resultp', after 'foreachp' built it in 'varp', starting from 'init'
+    // The text 'resultp', after 'buildp' built it in 'varp', starting from 'init'
     AstSFormatF* newTextBuildp(FileLine* flp, AstVar* varp, const std::string& init,
-                               AstForeach* foreachp, AstNodeExpr* resultp) {
+                               AstNodeStmt* buildp, AstNodeExpr* resultp) {
         AstBegin* const blockp
             = new AstBegin{flp, m_uniqueNames.get("__VrandBlock"), nullptr, true};
         blockp->addDeclsp(varp);
         blockp->addStmtsp(new AstAssign{flp, new AstVarRef{flp, varp, VAccess::WRITE},
                                         new AstConst{flp, AstConst::String{}, init}});
-        blockp->addStmtsp(foreachp);
+        blockp->addStmtsp(buildp);
         return new AstSFormatF{flp, "%s", false, new AstExprStmt{flp, blockp, resultp}};
     }
 
@@ -1813,8 +1832,13 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         if (!nodep->condp()->user1()) {
             // Do not burden the solver if cond computable: (cond ? "then" : "else")
-            iterate(nodep->thenp());
-            iterate(nodep->elsep());
+            for (AstNodeExpr* const branchp : {nodep->thenp(), nodep->elsep()}) {
+                VNRelinker relinker;
+                branchp->unlinkFrBack(&relinker);
+                relinker.relink(lowerComputedBranchp(branchp->fileline(), [&] {
+                    return VN_AS(iterateSubtreeReturnEdits(branchp), NodeExpr);
+                }));
+            }
             UASSERT_OBJ(
                 nodep->thenp()->isString() && nodep->elsep()->isString(), nodep,
                 "Branches of conditional expression in constraint not converted to strings");
@@ -1843,8 +1867,226 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         editSMT(nodep, nodep->fromp(), lsbp, msbp);
     }
+    // Check if index actually references a rand variable (not just user1,
+    // which can be over-marked in sum/with expansion contexts). A
+    // std::randomize() with-clause argument carries no rand qualifier of
+    // its own but is still part of the solve.
+    static bool isRandIndex(const AstNodeExpr* bitp) {
+        bool indexIsRand = false;
+        bitp->foreach([&](const AstNodeVarRef* vrefp) {
+            if (vrefp->varp()->rand().isRandomizable() || vrefp->varp()->isStdRandomizeArg()) {
+                indexIsRand = true;
+            }
+        });
+        return indexIsRand;
+    }
+    static AstArraySel* memberChainArraySel(const AstStructSel* nodep) {
+        AstNodeExpr* fromp = nodep->fromp();
+        while (const AstStructSel* const selp = VN_CAST(fromp, StructSel)) fromp = selp->fromp();
+        return VN_CAST(fromp, ArraySel);
+    }
+    AstNodeExpr* lowerOperandp(AstNodeExpr* exprp) {
+        VL_RESTORER(m_conditionp);
+        m_conditionp = nullptr;
+        const int width = exprp->width();
+        exprp = VN_AS(iterateSubtreeReturnEdits(exprp), NodeExpr);
+        return wrapWithCond(exprp, m_conditionp, width);
+    }
+    // True if the expression reads a variable that may exist only inside a loop of the constraint
+    bool readsLoopLocal(const AstNode* nodep) const {
+        return nodep->exists([&](const AstVarRef* refp) {
+            return refp->varp()->isTemp() || m_foreachIdxVars.count(refp->varp());
+        });
+    }
+    AstVar* newRandIndexTextVarp(AstNode* nodep) {
+        AstVar* const varp = newTextVarp(nodep);
+        varp->name(m_uniqueNames.get("__Vtext"));
+        return varp;
+    }
+    // Struct array elements are separate solver variables, so the member is a choice over them
+    RandIndexText newRandIndexChoice(AstStructSel* keyp, int indexWidth, int elements,
+                                     AstNode*& declsp, AstNode*& stmtsp) {
+        FileLine* const fl = keyp->fileline();
+        RandIndexText choice{keyp, indexWidth, newRandIndexTextVarp(keyp), nullptr, {}};
+        // Index width in solver element names, as the runtime forms them
+        const int indexBits = V3Number::log2b(elements - 1) + 1;
+        const int nameIndexWidth = 1 << (V3Number::log2b(indexBits) + 1);
+        VL_RESTORER(m_constraintVarsp);
+        m_constraintVarsp = &choice.varNames;
+        const auto newMemberp = [&](AstNodeExpr* leafIndexp) {
+            AstStructSel* const memberp = keyp->cloneTree(false);
+            memberChainArraySel(memberp)->bitp(leafIndexp);
+            memberp->user1(memberChainArraySel(keyp)->fromp()->user1());
+            return lowerOperandp(memberp);
+        };
+        // Any other index reads element 0, as a procedural read does
+        AstNodeExpr* const elem0p
+            = newMemberp(new AstConst{fl, AstConst::WidthedValue{}, nameIndexWidth, 0});
+        if (const AstCond* const modeCondp = VN_CAST(elem0p, Cond)) {
+            if (isRandModeGate(modeCondp->condp())) choice.modep = modeCondp->condp();
+        }
+        AstVar* const loopVarp = new AstVar{fl, VVarType::BLOCKTEMP, m_uniqueNames.get("__Velem"),
+                                            keyp->findUInt32DType()};
+        loopVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+        // Both widths hold every offset and are narrower than the loop variable
+        const auto newOffsetp = [&](int width) {
+            return new AstSel{fl, new AstVarRef{fl, loopVarp, VAccess::READ}, 0, width};
+        };
+        AstNodeExpr* const offsetFmtp = getConstFormat(newOffsetp(indexWidth));
+        AstSFormatF* const casep = new AstSFormatF{
+            fl, " (ite (= __Vindex %s) %s", false,
+            AstNode::addNext(offsetFmtp, newMemberp(newOffsetp(nameIndexWidth)))};
+        AstLoop* const loopp = new AstLoop{fl};
+        // Not unrolled, as verilation memory would grow with the element count
+        loopp->unroll(VOptionBool::OPT_FALSE);
+        loopp->addStmtsp(
+            new AstLoopTest{fl, loopp,
+                            new AstGt{fl, new AstConst{fl, static_cast<uint32_t>(elements)},
+                                      new AstVarRef{fl, loopVarp, VAccess::READ}}});
+        loopp->addStmtsp(newTextAppendp(fl, choice.textVarp, casep));
+        loopp->addStmtsp(new AstAssign{
+            fl, new AstVarRef{fl, loopVarp, VAccess::WRITE},
+            new AstAdd{fl, new AstVarRef{fl, loopVarp, VAccess::READ}, new AstConst{fl, 1U}}});
+        declsp = AstNode::addNext(declsp, AstNode::addNext(choice.textVarp, loopVarp));
+        AstNode* const buildp
+            = new AstAssign{fl, new AstVarRef{fl, choice.textVarp, VAccess::WRITE},
+                            new AstConst{fl, AstConst::String{}, ""}};
+        buildp->addNext(
+            new AstAssign{fl, new AstVarRef{fl, loopVarp, VAccess::WRITE}, new AstConst{fl, 0U}});
+        buildp->addNext(loopp);
+        buildp->addNext(newTextAppendp(
+            fl, choice.textVarp,
+            new AstSFormatF{fl, " %s" + std::string(elements, ')'), false, elem0p}));
+        stmtsp = AstNode::addNext(stmtsp, buildp);
+        return choice;
+    }
+    // Block building a sharing scope's texts, which ends that sharing
+    AstBegin* newRandIndexBlockp(AstNode* nodep, RandIndexScope& scope) {
+        for (RandIndexText& text : scope.choices)
+            VL_DO_DANGLING(pushDeletep(text.keyp), text.keyp);
+        for (RandIndexText& text : scope.sels) VL_DO_DANGLING(pushDeletep(text.keyp), text.keyp);
+        if (!scope.stmtsp) return nullptr;
+        AstBegin* const blockp
+            = new AstBegin{nodep->fileline(), m_uniqueNames.get("__VrandBlock"), nullptr, true};
+        blockp->addDeclsp(scope.declsp);
+        blockp->addStmtsp(VN_AS(scope.stmtsp, NodeStmt));
+        return blockp;
+    }
+    // A branch chosen when the text is built shares texts only within itself, built when taken
+    template <typename T_Lower>
+    AstNodeExpr* lowerComputedBranchp(FileLine* fl, T_Lower lower) {
+        RandIndexScope scope;
+        const size_t builds = m_randIndexBuilds;
+        AstNodeExpr* exprp;
+        {
+            VL_RESTORER(m_randIndexScopep);
+            m_randIndexScopep = &scope;
+            exprp = lower();
+        }
+        AstBegin* const blockp = exprp ? newRandIndexBlockp(exprp, scope) : nullptr;
+        if (!exprp || (!blockp && builds == m_randIndexBuilds)) return exprp;
+        // Assigned within the branch, so texts built in place inside it stay there too
+        ++m_randIndexBuilds;
+        AstVar* const textVarp = newRandIndexTextVarp(exprp);
+        AstNodeStmt* stmtp = new AstAssign{fl, new AstVarRef{fl, textVarp, VAccess::WRITE}, exprp};
+        if (blockp) blockp->addStmtsp(stmtp);
+        return newTextBuildp(fl, textVarp, "", blockp ? blockp : stmtp,
+                             new AstVarRef{fl, textVarp, VAccess::READ});
+    }
+    void makeRandIndexMemberMux(AstStructSel* nodep, AstArraySel* elemSelp, int elements) {
+        FileLine* const fl = nodep->fileline();
+        // Shared within the constraint, or within a branch decided when the text is built, and
+        // built before either; a use that reads a loop variable is built in place
+        const bool canShare = !m_structSel && !m_deferRandModeHoist;
+        RandIndexScope& scope = *m_randIndexScopep;
+        const RandIndexText* selp = nullptr;
+        if (canShare && !readsLoopLocal(nodep)) {
+            for (const RandIndexText& sel : scope.sels) {
+                if (sel.keyp->sameTree(nodep)) selp = &sel;
+            }
+        }
+        if (selp) {
+            m_constraintVarsp->insert(selp->varNames.begin(), selp->varNames.end());
+            nodep->replaceWith(new AstSFormatF{fl, "%s", false,
+                                               new AstVarRef{fl, selp->textVarp, VAccess::READ}});
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+            return;
+        }
+        AstNodeExpr* const origp = nodep->cloneTree(false);
+        AstNodeExpr* const indexp = elemSelp->bitp()->unlinkFrBack();
+        const int indexWidth = indexp->width();
+        VNRelinker relinker;
+        nodep->unlinkFrBack(&relinker);
+        const bool shared = canShare && !readsLoopLocal(nodep);
+        const bool selShared = shared && !readsLoopLocal(indexp);
+        const RandIndexText* choicep = nullptr;
+        for (const RandIndexText& choice : scope.choices) {
+            if (shared && choice.indexWidth == indexWidth && choice.keyp->sameTree(nodep)) {
+                choicep = &choice;
+            }
+        }
+        AstNode* declsp = nullptr;
+        AstNode* stmtsp = nullptr;
+        RandIndexText local{};
+        if (choicep) {
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        } else if (shared) {
+            scope.choices.push_back(
+                newRandIndexChoice(nodep, indexWidth, elements, scope.declsp, scope.stmtsp));
+            choicep = &scope.choices.back();
+        } else {
+            local = newRandIndexChoice(nodep, indexWidth, elements, declsp, stmtsp);
+            choicep = &local;
+        }
+        RandIndexText sel{origp, indexWidth, nullptr, nullptr, choicep->varNames};
+        AstNodeExpr* newp;
+        {
+            VL_RESTORER(m_constraintVarsp);
+            m_constraintVarsp = &sel.varNames;
+            newp = new AstSFormatF{
+                fl, "(let ((__Vindex %s))%s)", false,
+                AstNode::addNext(lowerOperandp(indexp),
+                                 new AstVarRef{fl, choicep->textVarp, VAccess::READ})};
+        }
+        // A frozen array reads the member at the current index, as other selects do
+        if (choicep->modep) {
+            newp = new AstCond{fl, choicep->modep->cloneTree(false), newp,
+                               getConstFormat(origp->cloneTree(false))};
+            newp->user1(true);
+        }
+        m_constraintVarsp->insert(sel.varNames.begin(), sel.varNames.end());
+        if (selShared) {
+            sel.textVarp = newRandIndexTextVarp(origp);
+            scope.declsp = AstNode::addNext<AstNode, AstNode>(scope.declsp, sel.textVarp);
+            scope.stmtsp = AstNode::addNext<AstNode, AstNode>(
+                scope.stmtsp,
+                new AstAssign{fl, new AstVarRef{fl, sel.textVarp, VAccess::WRITE}, newp});
+            relinker.relink(
+                new AstSFormatF{fl, "%s", false, new AstVarRef{fl, sel.textVarp, VAccess::READ}});
+            scope.sels.push_back(sel);
+        } else {
+            if (stmtsp) {
+                ++m_randIndexBuilds;
+                newp = newTextBuildp(fl, VN_AS(declsp, Var), "", VN_AS(stmtsp, NodeStmt), newp);
+                VL_DO_DANGLING(pushDeletep(local.keyp), local.keyp);
+            }
+            relinker.relink(newp);
+            VL_DO_DANGLING(pushDeletep(origp), origp);
+        }
+    }
     void visit(AstStructSel* nodep) override {
         if (editFormat(nodep)) return;
+        if (AstArraySel* const elemSelp = memberChainArraySel(nodep)) {
+            const int elements = VN_AS(elemSelp->fromp()->dtypep()->skipRefp(), UnpackArrayDType)
+                                     ->elementsConst();
+            // The choice text, built on each randomize(), grows with the element count
+            static constexpr int MUX_MAX_ELEMENTS = 256;
+            if (elements <= MUX_MAX_ELEMENTS && isRandIndex(elemSelp->bitp())
+                && nodep->dtypep()->skipRefp()->isIntegralOrPacked()) {
+                makeRandIndexMemberMux(nodep, elemSelp, elements);
+                return;
+            }
+        }
         const bool outermost = !m_deferRandModeHoist;
         AstNodeExpr* const origp = outermost ? nodep->cloneTree(false) : nullptr;
         VL_RESTORER(m_structSel);
@@ -1990,16 +2232,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
         VNRelinker handle;
-        // Check if index actually references a rand variable (not just user1,
-        // which can be over-marked in sum/with expansion contexts). A
-        // std::randomize() with-clause argument carries no rand qualifier of
-        // its own but is still part of the solve.
-        bool indexIsRand = false;
-        nodep->bitp()->foreach([&](const AstNodeVarRef* vrefp) {
-            if (vrefp->varp()->rand().isRandomizable() || vrefp->varp()->isStdRandomizeArg()) {
-                indexIsRand = true;
-            }
-        });
+        const bool indexIsRand = isRandIndex(nodep->bitp());
         if (m_nestedAccessp) {
             AstNodeExpr* const bitp = nodep->bitp()->cloneTreePure(false);
             AstNodeExpr* const bitFormatp
@@ -2233,8 +2466,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                     "Constraint names of an earlier fold were not taken over");
         AstNodeExpr* newp = nullptr;
         FileLine* const fl = nodep->fileline();
-        AstNodeExpr* const thenp = editSingle(fl, nodep->thensp());
-        AstNodeExpr* const elsep = editSingle(fl, nodep->elsesp());
+        const auto lowerBranchp = [&](AstNode* itemsp) {
+            if (nodep->condp()->user1()) return editSingle(fl, itemsp);
+            return lowerComputedBranchp(fl, [&] { return editSingle(fl, itemsp); });
+        };
+        AstNodeExpr* const thenp = lowerBranchp(nodep->thensp());
+        AstNodeExpr* const elsep = lowerBranchp(nodep->elsesp());
         if (thenp && elsep) {
             newp = new AstCond{fl, nodep->condp()->unlinkFrBack(), thenp, elsep};
         } else if (thenp) {
@@ -3086,7 +3323,14 @@ public:
             = nodep ? extractConditionalDisableSofts(nodep, nullptr) : nullptr) {
             nodep->addNext(hoistListp);
         }
+        AstBegin* const holderp = nodep ? VN_AS(nodep->backp(), Begin) : nullptr;
         iterateAndNextNull(nodep);
+        if (AstBegin* const blockp = newRandIndexBlockp(holderp, m_randIndexTop)) {
+            if (holderp->declsp()) {
+                blockp->addStmtsp(VN_AS(holderp->declsp()->unlinkFrBackWithNext(), NodeStmt));
+            }
+            holderp->addDeclsp(blockp);
+        }
     }
 };
 
