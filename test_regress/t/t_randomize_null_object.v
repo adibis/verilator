@@ -18,6 +18,121 @@ class SimpleRandClass;
 endclass
 
 module t;
+  // A disabled constraint reading members of a null rand handle does not stop randomize() or
+  // write the object the handle referred to before (IEEE 1800-2023 18.9)
+  class Sub;
+    typedef struct {
+      rand bit [6:0] f;
+      rand bit [6:0] g;
+    } st_t;
+    rand bit en;
+    rand bit [2:0] v;
+    randc bit [1:0] c;
+    rand bit [3:0] a[4];
+    rand bit [1:0] i;
+    rand st_t st;
+  endclass
+
+  class Holder;
+    rand bit [4:0] x;
+    rand Sub s;
+    constraint c_en {s.en -> x == 5'd3;}
+    constraint c_v {x == 5'(s.v) + 5'd2;}
+    constraint c_c {s.c != 2'd0;}
+    constraint c_a {s.a[s.i] == 4'd9;}
+    constraint c_st {s.st.f != 7'd0;}
+  endclass
+
+  initial begin : disabled_null_member
+    Holder o;
+    int ok;
+    o = new;
+    o.constraint_mode(0);
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+    end
+    o.s = new;
+    o.s.v = 3'd5;
+    o.s.v.rand_mode(0);
+    o.constraint_mode(1);
+    repeat (5) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(o.x, 5'd7);
+      `checkd(o.s.en, 1'b0);
+      `checkd(o.s.a[o.s.i], 4'd9);
+    end
+    o.constraint_mode(0);
+    o.s = null;
+    ok = o.randomize();
+    `checkd(ok, 1);
+  end
+
+  initial begin : null_after_set
+    Holder o;
+    Sub a, b;
+    int ok;
+    o = new;
+    a = new;
+    b = new;
+    o.s = a;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    a.v = 3'd6;
+    a.i = 2'd1;
+    a.st = '{7'd5, 7'd6};
+    o.s = null;
+    o.constraint_mode(0);
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+    end
+    `checkd(a.v, 3'd6);
+    `checkd(a.i, 2'd1);
+    `checkd(a.st.f, 7'd5);
+    `checkd(a.st.g, 7'd6);
+    o.s = b;
+    o.constraint_mode(1);
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(o.x, 5'(b.v) + 5'd2);
+    `checkd(a.v, 3'd6);
+  end
+
+  class Leaf;
+    rand bit [4:0] v;
+  endclass
+
+  class Mid;
+    rand Leaf l;
+  endclass
+
+  class Outer;
+    rand bit [4:0] x;
+    rand Mid m;
+    constraint c {x == m.l.v;}
+  endclass
+
+  initial begin : disabled_null_chain
+    Outer o;
+    int ok;
+    o = new;
+    o.c.constraint_mode(0);
+    ok = o.randomize();
+    `checkd(ok, 1);
+    o.m = new;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    o.m.l = new;
+    o.c.constraint_mode(1);
+    repeat (5) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(o.x, o.m.l.v);
+    end
+  end
+
   SimpleRandClass obj;
   int rand_result;
 
