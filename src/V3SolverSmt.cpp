@@ -2317,6 +2317,12 @@ class ConstraintExprVisitor final : public VNVisitor {
                 if (const AstCMethodHard* const methodp = VN_CAST(rhsp, CMethodHard)) {
                     if (methodp->method() == VCMethod::ASSOC_SIZE) continue;
                 }
+                if (m_wantSingle) {
+                    nodep->v3error("Illegal 'solve before' inside a constraint 'if' or"
+                                   " implication (IEEE 1800-2023 18.5.9)");
+                    VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                    return;
+                }
                 AstNodeExpr* const rhsNamep = buildSolveBeforeNameExpr(fl, rhsp);
                 if (!rhsNamep) {
                     rhsp->v3fatalSrc("Unexpected expression type in solve...before rhs");
