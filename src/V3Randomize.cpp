@@ -227,6 +227,8 @@ static bool reachesThroughRandHandle(const AstClass* classp, const AstClass* dec
     });
 }
 
+using ClassDeclModMap = std::unordered_map<const AstClass*, const AstNodeModule*>;
+
 //######################################################################
 // Visitor that marks classes needing a randomize() method
 
@@ -249,6 +251,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
 
     BaseToDerivedMap m_baseToDerivedMap;  // Mapping from base classes to classes that extend them
     BaseToDerivedMap m_allDerivedMap;  // As m_baseToDerivedMap, but complete before traversal
+    ClassDeclModMap m_classDeclModps;  // Non-class module declaring each class
     AstClass* m_classp = nullptr;  // Current class
     AstNode* m_constraintExprGenp = nullptr;  // Current constraint or constraint if expression
     AstNodeModule* m_modp;  // Current module
@@ -570,6 +573,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstClass* nodep) override {
         VL_RESTORER(m_classp);
         VL_RESTORER(m_modp);
+        m_classDeclModps.emplace(nodep, m_classp ? m_classDeclModps.at(m_classp) : m_modp);
         m_modp = m_classp = nodep;
         iterateChildrenConst(nodep);
         if (nodep->extendsp()) {
@@ -924,6 +928,7 @@ public:
         setPackageRefs();
     }
     ~RandomizeMarkVisitor() override = default;
+    const ClassDeclModMap& classDeclModps() const { return m_classDeclModps; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -945,15 +950,38 @@ bool hasFlags(CaptureMode a, CaptureMode flags) {
             == static_cast<uint8_t>(flags));
 }
 
+//######################################################################
+// Visitor that finds a read of the randomized object or of a random variable
+
+class CaptureInnerFindVisitor final : public VNVisitorConst {
+    bool m_found = false;  // Such a read found
+
+    // VISITORS
+    void visit(AstLambdaArgRef*) override { m_found = true; }
+    void visit(AstNodeExpr* nodep) override {
+        if (nodep->user1()) m_found = true;
+        if (!m_found) iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    explicit CaptureInnerFindVisitor(AstNode* nodep) { iterateAndNextConstNull(nodep); }
+    bool found() const { return m_found; }
+};
+
 class CaptureVisitor final : public VNVisitor {
     AstArg* m_argsp = nullptr;  // Original references turned into arguments
     AstNodeModule* m_callerp;  // Module of the outer context (for capturing `this`)
     AstClass* m_targetp;  // Module of inner context (for symbol lookup)
     std::map<const AstVar*, AstVar*> m_varCloneMap;  // Map original var nodes to their clones
+    std::unordered_map<const AstArg*, AstVar*> m_callVars;  // Holders of calls evaluated by caller
     std::set<AstNode*> m_ignore;  // Nodes to ignore for capturing
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
     const bool m_randomizesThis;  // True for randomize() in class method
+    const AstNodeModule* const m_targetDeclModp;  // Non-class module declaring the target class
+    VMemberMap& m_memberMap;  // Member names cached for fast lookup
+    bool m_conditional = false;  // Under '?:', a loop, 'with' or '&&'
 
     // METHODS
 
@@ -1061,6 +1089,36 @@ class CaptureVisitor final : public VNVisitor {
         m_argsp = AstNode::addNext(m_argsp, new AstArg{nodep->fileline(), "", newVarRefp});
     }
 
+    // Whether the caller evaluates a call to a function the class cannot reach, getting the
+    // value the call has when the constraints are solved
+    bool callerEvaluates(const AstNodeFTaskRef* nodep, const AstNodeModule* taskModp) {
+        if (!VN_IS(m_targetDeclModp, Package) || !VN_IS(taskModp, Module)) return false;
+        // Not one reading the object or a random variable, nor one under a condition or in a
+        // loop, nor under '&&', which a 'dist' here is lowered to without weights (a separate bug)
+        if (m_conditional || CaptureInnerFindVisitor{nodep->argsp()}.found()) return false;
+        // Nor a name the class declares, which in a 'local::' index binds here (a separate bug)
+        for (AstClass* classp = m_targetp; classp;
+             classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
+            if (VN_IS(m_memberMap.findMember(classp, nodep->name()), NodeFTask)) return false;
+        }
+        return true;
+    }
+    void captureCallByValue(AstNodeFTaskRef* nodep) {
+        FileLine* const fl = nodep->fileline();
+        AstVar* const varp
+            = new AstVar{fl, VVarType::BLOCKTEMP, "__Vcall" + std::to_string(m_callVars.size()),
+                         nodep->dtypep()};
+        varp->funcLocal(true);
+        varp->direction(VDirection::INPUT);
+        varp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+        AstVarRef* const refp = new AstVarRef{fl, varp, VAccess::READ};
+        m_ignore.emplace(refp);
+        nodep->replaceWith(refp);
+        AstArg* const argp = new AstArg{fl, "", nodep};
+        m_callVars.emplace(argp, varp);
+        m_argsp = AstNode::addNext(m_argsp, argp);
+    }
+
     void captureRefByThis(AstNodeVarRef* nodep, CaptureMode /*capModeFlags*/) {
         AstVar* const thisp = importThisp(nodep->fileline());
         AstVarRef* const thisRefp = new AstVarRef{nodep->fileline(), thisp, nodep->access()};
@@ -1078,7 +1136,22 @@ class CaptureVisitor final : public VNVisitor {
 
     // VISITORS
 
+    // Constructs evaluating an operand conditionally or repeatedly, and '&&', which a 'dist'
+    // lowers to
+    void iterateConditional(AstNode* nodep) {
+        VL_RESTORER(m_conditional);
+        m_conditional = true;
+        iterateChildren(nodep);
+        if (AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr)) {
+            exprp->user1(anyOpRandDependent(exprp));
+        }
+    }
+    void visit(AstCond* nodep) override { iterateConditional(nodep); }
+    void visit(AstLogAnd* nodep) override { iterateConditional(nodep); }
+    void visit(AstWith* nodep) override { iterateConditional(nodep); }
     void visit(AstConstraintForeach* const nodep) override {
+        VL_RESTORER(m_conditional);
+        m_conditional = true;
         // Loop variables are local to the foreach constraint, so are never captured
         VL_RESTORER_COPY(m_constraintIterators);
         for (AstNode* const elemp : nodep->headerp()->elementspList()) {
@@ -1110,7 +1183,13 @@ class CaptureVisitor final : public VNVisitor {
             iterateChildren(nodep);
             return;
         }
-        AstClass* const classp = VN_CAST(nodep->taskp()->user2p(), Class);
+        AstNodeModule* const taskModp = VN_AS(nodep->taskp()->user2p(), NodeModule);
+        // A class declared outside any module cannot call a module's function, so the caller does
+        if (callerEvaluates(nodep, taskModp)) {
+            captureCallByValue(nodep);
+            return;
+        }
+        AstClass* const classp = VN_CAST(taskModp, Class);
         if ((classp == m_callerp) && VN_IS(m_callerp, Class)) {
             AstArg* const argsp = nodep->argsp();
             if (argsp) argsp->unlinkFrBack();  // TODO: should this be unlinkFrBackWithNext?
@@ -1171,11 +1250,14 @@ class CaptureVisitor final : public VNVisitor {
     void visit(AstNode* nodep) override { iterateChildren(nodep); }
 
 public:
-    explicit CaptureVisitor(AstNode* const nodep, AstNodeModule* callerp, AstClass* const targetp,
-                            bool randomizesThis = false)
+    CaptureVisitor(AstNode* const nodep, AstNodeModule* callerp, AstClass* const targetp,
+                   VMemberMap& memberMap, bool randomizesThis = false,
+                   const AstNodeModule* targetDeclModp = nullptr)
         : m_callerp{callerp}
         , m_targetp{targetp}
-        , m_randomizesThis{randomizesThis} {
+        , m_randomizesThis{randomizesThis}
+        , m_targetDeclModp{targetDeclModp}
+        , m_memberMap{memberMap} {
         iterateAndNextNull(nodep);
     }
 
@@ -1192,9 +1274,12 @@ public:
                     varrefp->classOrPackagep(nullptr);
                 }
                 funcp->addDeclsp(getVar(varrefp->varp()));
-            } else {
-                UASSERT_OBJ(VN_IS(argp->exprp(), ThisRef), argp->exprp(), "Wrong arg expression");
+            } else if (VN_IS(argp->exprp(), ThisRef)) {
                 funcp->addDeclsp(m_thisp);
+            } else {
+                const auto it = m_callVars.find(argp);
+                UASSERT_OBJ(it != m_callVars.end(), argp->exprp(), "Wrong arg expression");
+                funcp->addDeclsp(it->second);
             }
         }
     }
@@ -1242,6 +1327,7 @@ class RandomizeVisitor final : public VNVisitor {
     ActiveSet m_activeClasses;  // Classes currently building randomize()
     RandModeVars m_modeVars;  // Static rand_mode/constraint_mode state vars per class
     const std::unique_ptr<V3SolverLowering> m_solverp;  // Constraint solver lowering
+    const ClassDeclModMap& m_classDeclModps;  // Non-class module declaring each class
 
     // METHODS
     // Check if two nodes are semantically equivalent (not pointer equality):
@@ -2720,7 +2806,8 @@ class RandomizeVisitor final : public VNVisitor {
             if (basicStmtsp) randomizeFuncp->addStmtsp(basicStmtsp);
             if (withp) {
                 FileLine* const fl = nodep->fileline();
-                withCapturep = std::make_unique<CaptureVisitor>(withp->exprp(), m_modp, nullptr);
+                withCapturep = std::make_unique<CaptureVisitor>(withp->exprp(), m_modp, nullptr,
+                                                                m_memberMap);
                 withCapturep->addFunctionArguments(randomizeFuncp);
                 AstNodeExpr* const solverCallp = m_solverp->lowerStdRandomizeWith(
                     nodep, randomizeFuncp, withp->exprp()->unlinkFrBackWithNext(), stdrandp);
@@ -2805,9 +2892,15 @@ class RandomizeVisitor final : public VNVisitor {
             randomizeFuncp->addStmtsp((new AstTaskRef{nodep->fileline(), preTaskp})->makeStmt());
         }
 
+        // Caller values are read before pre_randomize runs (a separate bug), so then the caller
+        // evaluates no call
+        const bool runsPre = prePostWrap.first || findPrePostTask(classp, "pre_randomize")
+                             || classHasRandClassMembers(classp);
+        const AstNodeModule* const declModp = runsPre ? nullptr : m_classDeclModps.at(classp);
         // Detach the expression and prepare variable copies
         // (randomize() in class method is a FuncRef, not a MethodCall)
-        const CaptureVisitor captured{withp->exprp(), m_modp, classp, !VN_IS(nodep, MethodCall)};
+        const CaptureVisitor captured{
+            withp->exprp(), m_modp, classp, m_memberMap, !VN_IS(nodep, MethodCall), declModp};
         // Add function arguments
         captured.addFunctionArguments(randomizeFuncp);
 
@@ -2863,10 +2956,11 @@ class RandomizeVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeVisitor(AstNetlist* nodep)
+    RandomizeVisitor(AstNetlist* nodep, const ClassDeclModMap& classDeclModps)
         : m_inlineUniqueNames{"__Vrandwith"}
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
-                                                           deleter())} {
+                                                           deleter())}
+        , m_classDeclModps{classDeclModps} {
         createRandomizeClassVars(nodep);
         // Flag local constraint leaves as solver-owned so __VBasicRand skips them.
         // Runs before any class is lowered. Only a randomized class counts, and
@@ -2901,7 +2995,7 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":");
     {
         const RandomizeMarkVisitor markVisitor{nodep};
-        const RandomizeVisitor randomizeVisitor{nodep};
+        const RandomizeVisitor randomizeVisitor{nodep, markVisitor.classDeclModps()};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }
