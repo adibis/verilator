@@ -1,0 +1,10 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_default_item_unsup.v:11:35: Unsupported: 'default' dist item with a non-constant dist item
+                                                                  : ... note: In instance 't'
+   11 |   constraint c_state {w dist {lim := 1, default :/ 1};}
+      |                                   ^~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_dist_default_item_unsup.v:12:27: Unsupported: 'default' dist item on an expression wider than 64 bits
+                                                                  : ... note: In instance 't'
+   12 |   constraint c_wide {wide dist {[0 : 3] :/ 1, default :/ 1};}
+      |                           ^~~~
+%Error: Exiting due to

@@ -5,13 +5,15 @@
 // SPDX-License-Identifier: CC0-1.0
 
 class C;
-  rand int z, w;
+  rand int z, w, v;
   int que[$] = '{3, 4, 5};
   int arr[3] = '{5, 6, 7};
   constraint distinside {
     // BAD: dist item not integral (IEEE 1800-2017 18.5.4)
     z dist {que};
     w dist {arr};
+    // BAD: more than one default item (IEEE 1800-2023 18.5.3)
+    v dist {1 := 1, default :/ 1, default :/ 2};
   }
 endclass
 

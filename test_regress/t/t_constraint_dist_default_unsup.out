@@ -1,0 +1,18 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:14:45: Unsupported: 'default' dist item with a non-integral or impure dist item
+                                                             : ... note: In instance 't'
+   14 |   constraint c_impure {x dist {next() := 1, default :/ 1};}
+      |                                             ^~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:21:51: Unsupported: 'default' dist item outside of a class constraint
+                                                             : ... note: In instance 't'
+   21 |   assert property (@(posedge clk) y dist {1 := 1, default :/ 1});
+      |                                                   ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:28:48: Unsupported: 'default' dist item outside of a class constraint
+                                                             : ... note: In instance 't'
+   28 |     ok = obj.randomize() with {x dist {5 := 1, default :/ 1};};
+      |                                                ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_dist_default_unsup.v:29:56: Unsupported: 'default' dist item outside of a class constraint
+                                                             : ... note: In instance 't'
+   29 |     ok = std::randomize(z) with {z dist {[0 : 1] :/ 3, default :/ 1};};
+      |                                                        ^~~~~~~
+%Error: Exiting due to

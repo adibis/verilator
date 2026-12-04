@@ -8,9 +8,6 @@
 %Error-UNSUPPORTED: t/t_parse_unsup.v:11:22: Unsupported: Modport empty expression
    11 |   modport m(input .x());
       |                      ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:19:35: Unsupported: 'default :/' constraint
-   19 |     constraint c {x dist {default :/ 1};}
-      |                                   ^~
 %Error-UNSUPPORTED: t/t_parse_unsup.v:23:14: Unsupported: assertion items in clocking blocks
    23 |     property p;
       |              ^

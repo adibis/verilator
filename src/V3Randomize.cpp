@@ -901,7 +901,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstDistItem* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
-        nodep->user1(nodep->rangep()->user1() || nodep->weightp()->user1());
+        nodep->user1((nodep->rangep() && nodep->rangep()->user1()) || nodep->weightp()->user1());
     }
 
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
