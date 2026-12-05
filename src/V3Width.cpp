@@ -10389,6 +10389,13 @@ class WidthVisitor final : public VNVisitor {
                             VNRelinker relinker;
                             subargp->unlinkFrBack(&relinker);
                             relinker.relink(newFormatEnumArg(subargp, enumDtp));
+                        } else if (ch == 'p' && !VN_IS(dtypep, BasicDType) && dtypep->isString()) {
+                            // IEEE 1800-2023 21.2.1.7: an unpacked array prints as a pattern
+                            FileLine* const fl = subargp->fileline();
+                            VNRelinker relinker;
+                            subargp->unlinkFrBack(&relinker);
+                            relinker.relink(new AstSFormatArg{fl, VFormatAttr::COMPLEX,
+                                                              new AstToStringN{fl, subargp}});
                         }
                     }
                     argp = nextp;

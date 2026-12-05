@@ -741,9 +741,12 @@ private:
         }
     }
 
-    string toStringRecurse(AstNodeExpr* valuep) {
+    string toStringRecurse(AstNodeExpr* valuep, bool stringArray = false) {
         // Return string representation of a value, or clearOptimizable
         if (const AstConst* const avaluep = VN_CAST(valuep, Const)) {
+            if (stringArray && avaluep->num().isString()) {
+                return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::STRING});
+            }
             return "'h"s + avaluep->num().displayed(valuep, "%0x");
         }
         if (const AstConsArray* const avaluep = VN_CAST(valuep, ConsArray)) {
@@ -752,7 +755,7 @@ private:
             const AstUnpackArrayDType* const dtypep
                 = VN_AS(valuep->dtypep()->skipRefp(), UnpackArrayDType);
             for (int n = 0; n < dtypep->elementsConst(); ++n) {
-                result += comma + toStringRecurse(avaluep->valuep(n));
+                result += comma + toStringRecurse(avaluep->valuep(n), stringArray);
                 comma = ", ";
             }
             result += "}";
@@ -1931,7 +1934,10 @@ private:
         checkNodeInfo(nodep);
         iterateChildrenConst(nodep);
         if (m_checkOnly || !optimizable()) return;
-        const std::string result = toStringRecurse(fetchValue(nodep->lhsp()));
+        // Only arrays of strings, converted for %p, print their elements quoted, as at run time
+        const AstNodeDType* const dtypep = nodep->lhsp()->dtypep()->skipRefp();
+        const std::string result = toStringRecurse(
+            fetchValue(nodep->lhsp()), !VN_IS(dtypep, BasicDType) && dtypep->isString());
         if (!optimizable()) return;
         AstConst* const resultConstp = new AstConst{nodep->fileline(), AstConst::String{}, result};
         setValue(nodep, resultConstp);
