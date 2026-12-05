@@ -257,6 +257,13 @@ class CodeMotionAnalysisVisitor final : public VNVisitorConst {
             m_propsp->m_explPubRef = true;
         }
     }
+    void analyzeMemberRef(AstMemberRef* nodep) {
+        // A class member may be reached through any handle, so track the member itself
+        const VAccess access = nodep->access();
+        if (access.isReadOrRW()) m_propsp->m_rdVars.insert(nodep->varp());
+        if (access.isWriteOrRW()) m_propsp->m_wrVars.insert(nodep->varp());
+        analyzeNode(nodep);
+    }
 
     void checkProperties(AstNode* nodep) {
         // Ignore StmtExpr. It interferes with special casing DPI calls below,
@@ -310,6 +317,8 @@ class CodeMotionAnalysisVisitor final : public VNVisitorConst {
             analyzeStmt(stmtp, /*tryCondMatch:*/ !singletonListStart);
         } else if (AstVarRef* const vrefp = VN_CAST(nodep, VarRef)) {
             analyzeVarRef(vrefp);
+        } else if (AstMemberRef* const mrefp = VN_CAST(nodep, MemberRef)) {
+            analyzeMemberRef(mrefp);
         } else {
             analyzeNode(nodep);
         }
@@ -813,10 +822,14 @@ class MergeCondVisitor final : public VNVisitor {
         if (!m_mgFirstp) {
             UASSERT_OBJ(condp, nodep, "Cannot start new list without condition");
             // Mark variable references in the condition, record if a public variable is involved
-            condp->foreach([&](const AstVarRef* nodep) {
-                AstVar* const varp = nodep->varp();
-                varp->user1(1);
-                if (varp->isSigPublic() || varp->isWrittenByDpi()) m_mgCondPubWritable = true;
+            condp->foreach([&](const AstNodeExpr* nodep) {
+                if (const AstVarRef* const refp = VN_CAST(nodep, VarRef)) {
+                    AstVar* const varp = refp->varp();
+                    varp->user1(1);
+                    if (varp->isSigPublic() || varp->isWrittenByDpi()) m_mgCondPubWritable = true;
+                } else if (const AstMemberRef* const refp = VN_CAST(nodep, MemberRef)) {
+                    refp->varp()->user1(1);
+                }
             });
             // Now check again if mergeable. We need this to pick up assignments to conditions,
             // e.g.: 'c = c ? a : b' at the beginning of the list, which is in fact not mergeable

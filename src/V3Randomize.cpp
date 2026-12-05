@@ -2184,9 +2184,10 @@ class RandomizeVisitor final : public VNVisitor {
         });
     }
 
-    // Creates a lvalue reference to the randomize mode var. Called by visit(AstNodeFTaskRef*)
-    AstNodeExpr* makeModeAssignLhs(FileLine* const fl, AstClass* const classp,
-                                   AstNodeExpr* const fromp, AstVar* const modeVarp) {
+    // Creates a reference to the randomize mode var
+    AstNodeExpr* makeModeArrayRef(FileLine* const fl, AstClass* const classp,
+                                  AstNodeExpr* const fromp, AstVar* const modeVarp,
+                                  const VAccess access) {
         // For static constraint mode vars, always use VarRef (not MemberRef).
         // At this point V3Class hasn't run yet, so user2p may be nullptr.
         // Generate VarRef with classp as module; V3Scope will update varScopep later
@@ -2194,15 +2195,13 @@ class RandomizeVisitor final : public VNVisitor {
         if (modeVarp->lifetime().isStatic()) {
             // Hint owning class so V3Scope resolves from derived call sites.
             if (fromp) VL_DO_DANGLING(fromp->unlinkFrBack()->deleteTree(), fromp);
-            return new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule), modeVarp,
-                                 VAccess::WRITE};
+            return new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule), modeVarp, access};
         } else if (classp == m_modp) {
             // Called on 'this' or a member of 'this'
-            return new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule), modeVarp,
-                                 VAccess::WRITE};
+            return new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule), modeVarp, access};
         } else {
             AstMemberRef* const memberRefp = new AstMemberRef{fl, fromp->unlinkFrBack(), modeVarp};
-            memberRefp->access(VAccess::WRITE);
+            memberRefp->access(access);
             return memberRefp;
         }
     }
@@ -2586,8 +2585,8 @@ class RandomizeVisitor final : public VNVisitor {
             if (isClassLevel && nodep->argsp()) {
                 if (AstVar* const sVarp = getStaticRandModeVar(randModeTarget.classp)) {
                     FileLine* const fl = nodep->fileline();
-                    AstNodeExpr* const staticLhsp
-                        = makeModeAssignLhs(fl, randModeTarget.classp, nullptr, sVarp);
+                    AstNodeExpr* const staticLhsp = makeModeArrayRef(
+                        fl, randModeTarget.classp, nullptr, sVarp, VAccess::WRITE);
                     AstNodeExpr* const argClonep = nodep->argsp()->exprp()->cloneTreePure(false);
                     classLevelStaticLoopp = makeModeSetLoop(fl, staticLhsp, argClonep, m_ftaskp);
                 }
@@ -2605,8 +2604,9 @@ class RandomizeVisitor final : public VNVisitor {
                 VL_DO_CLEAR(pushDeletep(m_stmtp), m_stmtp = nullptr);
                 return;
             }
-            AstNodeExpr* const lhsp = makeModeAssignLhs(nodep->fileline(), randModeTarget.classp,
-                                                        randModeTarget.fromp, randModeVarp);
+            AstNodeExpr* const lhsp
+                = makeModeArrayRef(nodep->fileline(), randModeTarget.classp, randModeTarget.fromp,
+                                   randModeVarp, nodep->argsp() ? VAccess::WRITE : VAccess::READ);
             replaceWithModeAssignAndAppend(
                 nodep, receiverp && receiverp->rand().isRand() ? receiverp : nullptr, lhsp,
                 classLevelStaticLoopp);
@@ -2633,7 +2633,8 @@ class RandomizeVisitor final : public VNVisitor {
                                                    ? getStaticConstraintModeVar(classp)
                                                    : getConstraintModeVar(classp);
             AstNodeExpr* const lhsp
-                = makeModeAssignLhs(nodep->fileline(), classp, fromp, constraintModeVarp);
+                = makeModeArrayRef(nodep->fileline(), classp, fromp, constraintModeVarp,
+                                   nodep->argsp() ? VAccess::WRITE : VAccess::READ);
             replaceWithModeAssign(nodep, constrp, lhsp);
             return;
         }
