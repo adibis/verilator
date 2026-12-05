@@ -1209,6 +1209,47 @@ public:
 };
 
 //######################################################################
+// Rejects 'solve before' in a constraint 'if' or implication of constraints about to be lowered
+
+class RandomizeSolveBeforeVisitor final : public VNVisitor {
+    // STATE
+    bool m_inIf = false;  // Under a constraint 'if', 'else' or implication
+
+    // METHODS
+    // An associative array's size is not random (IEEE 1800-2023 18.4), so a list of only those
+    // orders nothing
+    static bool ordersSome(AstNodeExpr* itemsp) {
+        for (const AstNodeExpr* const itemp : VNList<AstNodeExpr>{itemsp}) {
+            const AstCMethodHard* const methodp = VN_CAST(itemp, CMethodHard);
+            if (!methodp || methodp->method() != VCMethod::ASSOC_SIZE) return true;
+        }
+        return false;
+    }
+
+    // VISITORS
+    void visit(AstConstraintBefore* nodep) override {
+        if (m_inIf && ordersSome(nodep->lhssp()) && ordersSome(nodep->rhssp())) {
+            nodep->v3error("Illegal 'solve before' inside a constraint 'if' or"
+                           " implication (IEEE 1800-2023 18.5.9)");
+            VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+        }
+    }
+    void visit(AstConstraintIf* nodep) override {
+        VL_RESTORER(m_inIf);
+        m_inIf = true;
+        iterateAndNextNull(nodep->thensp());
+        iterateAndNextNull(nodep->elsesp());
+    }
+    void visit(AstConstraintForeach* nodep) override { iterateAndNextNull(nodep->bodyp()); }
+    void visit(AstNodeExpr*) override {}
+    void visit(AstNode* nodep) override { iterateChildren(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit RandomizeSolveBeforeVisitor(AstNode* itemsp) { iterateAndNextNull(itemsp); }
+};
+
+//######################################################################
 // Visitor that defines a randomize method where needed
 
 class RandomizeVisitor final : public VNVisitor {
@@ -2521,6 +2562,9 @@ class RandomizeVisitor final : public VNVisitor {
 
         // Both IS_RANDOMIZED and IS_RANDOMIZED_GLOBAL classes need full constraint support
         // IS_RANDOMIZED_GLOBAL classes can be randomized independently
+        nodep->foreachMember([&](AstClass*, AstConstraint* constrp) {
+            RandomizeSolveBeforeVisitor{constrp->itemsp()};
+        });
         AstNodeExpr* const beginValp
             = m_solverp->lowerClassRandomize(nodep, randomizep, randModeVarp);
 
@@ -2811,6 +2855,7 @@ class RandomizeVisitor final : public VNVisitor {
                 FileLine* const fl = nodep->fileline();
                 withCapturep = std::make_unique<CaptureVisitor>(withp->exprp(), m_modp, nullptr);
                 withCapturep->addFunctionArguments(randomizeFuncp);
+                RandomizeSolveBeforeVisitor{withp->exprp()};
                 AstNodeExpr* const solverCallp = m_solverp->lowerStdRandomizeWith(
                     nodep, randomizeFuncp, withp->exprp()->unlinkFrBackWithNext(), stdrandp);
                 AstVar* const fvarp = randomizeFuncp->fvarp();
@@ -2907,6 +2952,7 @@ class RandomizeVisitor final : public VNVisitor {
                                                                        BASIC_RANDOMIZE_FUNC_NAME)};
 
         // Constraint setup and solver calls, which also set the return value
+        RandomizeSolveBeforeVisitor{withp->exprp()};
         m_solverp->lowerInlineRandomize(nodep, classp, randomizeFuncp,
                                         withp->exprp()->unlinkFrBackWithNext(),
                                         captured.getThisp(), basicRandomizeFuncCallp);

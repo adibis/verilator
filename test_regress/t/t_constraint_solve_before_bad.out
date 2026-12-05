@@ -1,17 +1,22 @@
 %Error: t/t_constraint_solve_before_bad.v:13:7: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
+                                              : ... note: In instance 't'
    13 |       solve i before j;
       |       ^~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
 %Error: t/t_constraint_solve_before_bad.v:20:7: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
+                                              : ... note: In instance 't'
    20 |       solve j before i;
       |       ^~~~~
 %Error: t/t_constraint_solve_before_bad.v:25:7: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
+                                              : ... note: In instance 't'
    25 |       solve i before j;
       |       ^~~~~
 %Error: t/t_constraint_solve_before_bad.v:32:9: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
+                                              : ... note: In instance 't'
    32 |         solve i before arr[k];
       |         ^~~~~
 %Error: t/t_constraint_solve_before_bad.v:39:9: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
+                                              : ... note: In instance 't'
    39 |         solve i before arr[k];
       |         ^~~~~
 %Error: t/t_constraint_solve_before_bad.v:53:9: Illegal 'solve before' inside a constraint 'if' or implication (IEEE 1800-2023 18.5.9)
