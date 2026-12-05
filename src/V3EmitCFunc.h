@@ -969,21 +969,20 @@ public:
                 = VN_AS(nodep->dtypep()->skipRefp(), CoverCrossDType);
             puts("<" + cxdtypep->cppTemplateArgs() + ">");
         }
-        int filenameArgNum = -1;
         if (nodep->method() == VCMethod::RANDOMIZER_HARD) {
             // Pins are (constraint, variables) or (constraint, variables, filename, line,
             // source); the filename is located by position below
             const size_t npins = nodep->pinspList().size();
             UASSERT_OBJ(npins == 2 || npins == 5, nodep, "Unexpected hard() pin layout");
-            filenameArgNum = 2;
         }
         puts("(");
         bool comma = false;
         int argNum = 0;
         for (AstNode* const subnodep : nodep->pinspList()) {
             if (comma) puts(", ");
-            if (argNum == filenameArgNum) {
-                // Protect the source filename, as $stop does
+            if (nodep->method() == VCMethod::RANDOMIZER_HARD && argNum == 2) {
+                // For RANDOMIZER_HARD's filename argument (after the constraint and the
+                // variables it names), apply protect() similar to VL_STOP for --protected
                 if (const AstCExpr* const cexprp = VN_CAST(subnodep, CExpr)) {
                     // Extract filename from the CExpr (which contains "filename")
                     std::string filename;
