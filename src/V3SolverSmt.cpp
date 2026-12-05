@@ -1257,6 +1257,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstSFormatF* newp;
             if (m_structSel) {
                 if (AstSFormatF* const sformatfp = VN_CAST(bitp, SFormatF)) {
+                    sformatfp->solverIndex(!sformatfp->exprsp());
                     sformatfp->name("%x");
                 }
                 AstNodeExpr* const argsp = AstNode::addNext(nodep->fromp()->unlinkFrBack(), bitp);

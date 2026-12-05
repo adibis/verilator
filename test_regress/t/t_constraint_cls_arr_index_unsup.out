@@ -1,0 +1,14 @@
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:19:33: Unsupported: Randomized index of dynamic array or queue element with member select in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   19 |   constraint c_dyn {probe == dh[idx].x;}
+      |                                 ^~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:20:35: Unsupported: Randomized index of dynamic array or queue element with member select in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   20 |   constraint c_queue {probe == qh[idx].x;}
+      |                                   ^~~
+%Error-UNSUPPORTED: t/t_constraint_cls_arr_index_unsup.v:21:36: Unsupported: Randomized index of dynamic array or queue element with member select in constraint
+                                                              : ... note: In instance '$unit::Cls'
+   21 |   constraint c_struct {probe == sq[idx].x;}
+      |                                    ^~~
+%Error: Exiting due to
