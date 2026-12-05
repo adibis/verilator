@@ -22,6 +22,10 @@ class Base;
     verify(1);
   endtask
 
+  function void all_off();
+    this.rand_mode(0);
+  endfunction
+
   task verify(int mode_one);
     bit one_ne10 = '0;
     int v;
@@ -80,6 +84,21 @@ class Packet extends Base;
 
 endclass
 
+class Derived extends Packet;
+  rand bit [6:0] m_three;
+  rand struct packed {
+    bit [2:0] f;
+    bit [4:0] g;
+  } m_packed;
+  static rand bit [6:0] m_static;
+endclass
+
+class ParamDerived #(
+    int W = 3
+) extends Base;
+  rand bit [W-1:0] m_w;
+endclass
+
 module t;
 
   Packet p;
@@ -135,6 +154,59 @@ module t;
       `checkh(idxw.size(), 0);
       `checkh(idxd.size(), 0);
       `checkh(idxq.size(), 0);
+    end
+
+    begin
+      // Object rand_mode() through a base class handle sets the members of the derived class
+      Derived d;
+      Base b;
+      Base bs[2];
+      ParamDerived #(5) pd;
+      int changed;
+      d = new;
+      b = d;
+      b.rand_mode(0);
+      `checkh(d.m_packed.rand_mode(), 0);
+      d.m_three = 7'd10;
+      d.m_packed = 8'h5a;
+      Derived::m_static = 7'd9;
+      for (int i = 0; i < 20; ++i) begin
+        v = b.randomize();
+        `checkh(v, 1);
+        `checkh(d.m_three, 7'd10);
+        `checkh(d.m_packed, 8'h5a);
+        `checkh(Derived::m_static, 7'd9);
+      end
+      b.rand_mode(1);
+      `checkh(d.m_packed.rand_mode(), 1);
+      changed = 0;
+      for (int i = 0; i < 20; ++i) begin
+        v = d.randomize();
+        `checkh(v, 1);
+        if (d.m_three != 7'd10 && d.m_packed != 8'h5a && Derived::m_static != 7'd9) ++changed;
+      end
+      if (changed == 0) $stop;
+      d.all_off();
+      d.m_three = 7'd11;
+      v = d.randomize();
+      `checkh(d.m_three, 7'd11);
+      b.rand_mode(1);
+      bs[0] = d;
+      bs[1] = new;
+      foreach (bs[i]) begin
+        automatic Base e = bs[i];
+        e.rand_mode(0);
+      end
+      v = d.randomize();
+      `checkh(d.m_three, 7'd11);
+      pd = new;
+      b = pd;
+      b.rand_mode(0);
+      pd.m_w = 5'd17;
+      for (int i = 0; i < 20; ++i) begin
+        v = pd.randomize();
+        `checkh(pd.m_w, 5'd17);
+      end
     end
 
     $write("*-* All Finished *-*\n");
