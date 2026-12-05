@@ -1,18 +1,22 @@
-%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:17:20: Unsupported: 'rand_mode()' on dynamic array element
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:26:20: Unsupported: 'rand_mode()' on dynamic array element
                                                          : ... note: In instance 't'
-   17 |     p.m_dyn_arr[0].rand_mode(0);
+   26 |     p.m_dyn_arr[0].rand_mode(0);
       |                    ^~~~~~~~~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
-%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:18:18: Unsupported: 'rand_mode()' on queue element
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:27:18: Unsupported: 'rand_mode()' on queue element
                                                          : ... note: In instance 't'
-   18 |     p.m_queue[$].rand_mode(0);
+   27 |     p.m_queue[$].rand_mode(0);
       |                  ^~~~~~~~~
-%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:19:20: Unsupported: 'rand_mode()' on unpacked array element
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:28:20: Unsupported: 'rand_mode()' on unpacked array element
                                                          : ... note: In instance 't'
-   19 |     p.m_unp_arr[0].rand_mode(0);
+   28 |     p.m_unp_arr[0].rand_mode(0);
       |                    ^~~~~~~~~
-%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:20:18: Unsupported: 'rand_mode()' on unpacked struct element
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:29:18: Unsupported: 'rand_mode()' on unpacked struct element
                                                          : ... note: In instance 't'
-   20 |     p.m_struct.y.rand_mode(0);
+   29 |     p.m_struct.y.rand_mode(0);
       |                  ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:30:7: Unsupported: 'rand_mode()' through an interface class handle
+                                                        : ... note: In instance 't'
+   30 |     i.rand_mode(0);
+      |       ^~~~~~~~~
 %Error: Exiting due to
