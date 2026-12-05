@@ -267,7 +267,11 @@ class VlRandomizer VL_NOT_FINAL {
     std::vector<size_t> m_constraintVarEnds;
     std::vector<std::string>
         m_constraints_line;  // fileline content of the constraint for unsat constraints
-    std::vector<std::string> m_softConstraints;  // Soft constraints
+    struct SoftConstraint final {
+        std::string m_constraint;  // SMT expression
+        std::vector<const char*> m_varNames;  // Empty to match by text
+    };
+    std::vector<SoftConstraint> m_softConstraints;  // Soft constraints
     std::map<std::string, std::shared_ptr<const VlRandomVar>> m_vars;  // Solver-dependent
     // Scratch buffer for randomConstraint(), reused across calls
     std::vector<const VlRandomVar*> m_randomConstraintVars;
@@ -956,8 +960,8 @@ public:
     // clearConstraints(), so they must live that long (the generated code passes literals)
     void hard(std::string constraint, std::initializer_list<const char*> varNames = {},
               const char* filename = "", uint32_t linenum = 0, const char* source = "");
-    void soft(std::string constraint, const char* filename = "", uint32_t linenum = 0,
-              const char* source = "");
+    void soft(std::string constraint, std::initializer_list<const char*> varNames = {},
+              uint32_t linenum = 0, const char* source = "");
     // name is kept without copying until clearConstraints(), like hard()'s varNames, so it
     // must live that long (the generated code passes literals)
     void pin_var(const char* name, int width, uint64_t value) {
@@ -966,6 +970,8 @@ public:
         hard(std::move(constraint), {name});
     }
     void disable_soft(const std::string& varName);
+    void disable_soft_var(const std::string& varName, const std::string& sizeName = "",
+                          bool byName = true);
     void quiet_unsat(bool flag) { m_quietUnsat = flag; }
     void clearConstraints();
     void clearAll();  // Clear both constraints and variables
