@@ -182,6 +182,161 @@ class test_xor;
   endfunction
 endclass
 
+typedef struct {
+  rand int val;
+  rand bit [6:0] flags;
+} item_t;
+
+class test_struct_fixed;
+  rand item_t items[12];
+  rand item_t grid[2][10];
+  rand item_t wide[0:19];
+  rand item_t few[8];
+  rand bit [2:0] sel[8];
+  bit en = 0;
+  constraint c {
+    items.sum() with (item.val) == 50;
+    items.xor() with (item.flags) == 7'h55;
+    foreach (items[i]) items[i].val inside {[0 : 9]};
+    foreach (grid[i, j]) grid[i][j].val == i * 10 + j;
+    wide.sum() with (int'(item.flags)) == 1000;
+    foreach (items[i]) en -> items[i].val == 99;
+    foreach (sel[i]) few[i].val == i;
+  }
+
+  function void verify();
+    int total = 0;
+    bit [6:0] parity = 0;
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    foreach (items[i]) begin
+      total += items[i].val;
+      parity ^= items[i].flags;
+    end
+    `checkd(total, 50);
+    `checkd(parity, 7'h55);
+    foreach (grid[i, j]) `checkd(grid[i][j].val, i * 10 + j);
+    total = 0;
+    foreach (wide[i]) total += int'(wide[i].flags);
+    `checkd(total, 1000);
+    foreach (few[i]) `checkd(few[i].val, i);
+  endfunction
+endclass
+
+typedef struct packed {
+  bit [6:0] val;
+} packed_t;
+
+typedef enum bit [1:0] {
+  E0,
+  E1,
+  E2
+} e_t;
+
+typedef struct {
+  rand int val;
+  rand e_t kind;
+} enum_item_t;
+
+typedef struct {
+  rand int val;
+  bit [6:0] tag;
+} state_item_t;
+
+typedef struct {
+  rand int val;
+  rand state_item_t inner;
+} nested_item_t;
+
+typedef struct {rand item_t arr[8];} holder_t;
+
+typedef struct {
+  rand int val;
+  rand item_t inner;
+  rand packed_t bits;
+} deep_item_t;
+
+typedef struct {
+  rand int val;
+  randc bit [2:0] cyc;
+} cyc_item_t;
+
+class holder_c;
+  rand item_t arr[8];
+endclass
+
+// Struct arrays of other sizes, ranges and kinds
+class test_struct_kept;
+  rand item_t one[1];
+  rand item_t sq[3][3];
+  rand item_t offset[1:8];
+  static rand item_t shared[8];
+  rand packed_t packed_items[8];
+  rand enum_item_t enum_items[8];
+  rand state_item_t state_items[8];
+  rand nested_item_t nested_items[8];
+  rand holder_t holder;
+  rand deep_item_t deep_items[8];
+  rand cyc_item_t cyc_items[8];
+  randc item_t cyc_root[8];
+  rand item_t plain8[8];
+  rand holder_c handle = new;
+  int k = 2;
+  constraint c {
+    foreach (one[i]) one[i].val == 5;
+    foreach (sq[i, j]) sq[j][i].val == i * 3 + j;
+    foreach (offset[i]) offset[i].val == i;
+    foreach (shared[i]) shared[i].val == i;
+    foreach (packed_items[i]) packed_items[i].val == 7'(i);
+    foreach (enum_items[i]) enum_items[i].val == i;
+    foreach (state_items[i]) state_items[i].val == i;
+    foreach (nested_items[i]) nested_items[i].val == i;
+    foreach (holder.arr[i]) holder.arr[i].val == i;
+    foreach (deep_items[i]) deep_items[i].val == i;
+    foreach (cyc_items[i]) cyc_items[i].val == i;
+    foreach (cyc_root[i]) cyc_root[i].val == i;
+    plain8[3].val == 5;
+    plain8[k].val == 7;
+    foreach (plain8[i]) plain8[i[3:1]].flags inside {[0 : 3]};
+    foreach (handle.arr[i]) handle.arr[i].val == i;
+  }
+  function void verify();
+    int ok;
+    ok = randomize();
+    `checkd(ok, 1);
+    `checkd(one[0].val, 5);
+    foreach (sq[i, j]) `checkd(sq[j][i].val, i * 3 + j);
+    foreach (offset[i]) `checkd(offset[i].val, i);
+    foreach (shared[i]) `checkd(shared[i].val, i);
+    foreach (packed_items[i]) `checkd(packed_items[i].val, 7'(i));
+    foreach (enum_items[i]) `checkd(enum_items[i].val, i);
+    foreach (state_items[i]) `checkd(state_items[i].val, i);
+    foreach (nested_items[i]) `checkd(nested_items[i].val, i);
+    foreach (holder.arr[i]) `checkd(holder.arr[i].val, i);
+    foreach (deep_items[i]) `checkd(deep_items[i].val, i);
+    foreach (cyc_items[i]) `checkd(cyc_items[i].val, i);
+    foreach (cyc_root[i]) `checkd(cyc_root[i].val, i);
+    `checkd(plain8[3].val, 5);
+    `checkd(plain8[2].val, 7);
+    for (int i = 0; i < 4; ++i) `checkd(plain8[i].flags < 4, 1'b1);
+    foreach (handle.arr[i]) `checkd(handle.arr[i].val, i);
+  endfunction
+endclass
+
+// Static struct array, the only struct array of its class
+class test_struct_static;
+  static rand item_t sa[8];
+  rand bit [3:0] other;
+  constraint c {foreach (sa[i]) sa[i].val == i + 3;}
+endclass
+
+class test_struct_large;
+  rand item_t big[65];
+  constraint c {foreach (big[i]) big[i].flags == 7'(i);}
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -214,6 +369,40 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    begin
+      automatic test_struct_fixed fixed_inst = new();
+      automatic int first;
+      automatic bit varied = 0;
+      fixed_inst.verify();
+      first = fixed_inst.items[0].val;
+      repeat (20) begin
+        fixed_inst.verify();
+        if (fixed_inst.items[0].val != first) varied = 1;
+      end
+      `checkd(varied, 1);
+    end
+    begin
+      automatic test_struct_kept kept_inst = new();
+      repeat (3) kept_inst.verify();
+    end
+    begin
+      automatic test_struct_static static_inst = new();
+      automatic int ok;
+      repeat (4) begin
+        ok = static_inst.randomize();
+        `checkd(ok, 1);
+        foreach (test_struct_static::sa[i]) `checkd(test_struct_static::sa[i].val, i + 3);
+      end
+    end
+    begin
+      automatic test_struct_large large_inst = new();
+      automatic int ok;
+      ok = large_inst.randomize();
+      `checkd(ok, 1);
+      foreach (large_inst.big[i]) `checkd(large_inst.big[i].flags, 7'(i));
+    end
+    $display("struct test PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;
