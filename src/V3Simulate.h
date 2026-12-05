@@ -747,7 +747,7 @@ private:
             if (stringArray) {
                 return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::STRING});
             }
-            if (realArray && avaluep->num().isDouble()) {
+            if (realArray) {
                 return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::DOUBLE});
             }
             return "'h"s + avaluep->num().displayed(valuep, "%0x");
@@ -1942,11 +1942,9 @@ private:
         iterateChildrenConst(nodep);
         if (m_checkOnly || !optimizable()) return;
         // A string operand here is an array of strings converted for %p, whose elements print
-        // quoted as at run time; only arrays of reals print their elements as reals
-        const AstNodeDType* const dtypep = nodep->lhsp()->dtypep()->skipRefp();
-        const std::string result
-            = toStringRecurse(fetchValue(nodep->lhsp()), nodep->lhsp()->isString(),
-                              !VN_IS(dtypep, BasicDType) && dtypep->isDouble());
+        // quoted as at run time; a real operand is an array of reals, whose elements print as reals
+        const std::string result = toStringRecurse(
+            fetchValue(nodep->lhsp()), nodep->lhsp()->isString(), nodep->lhsp()->isDouble());
         if (!optimizable()) return;
         AstConst* const resultConstp = new AstConst{nodep->fileline(), AstConst::String{}, result};
         setValue(nodep, resultConstp);
