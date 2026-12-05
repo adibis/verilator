@@ -1,0 +1,3 @@
+%Error: Unsupported: Array reduction constraint on wildcard associative array
+%Error: t/t_constraint_reduce_wild_unsup.v:15: Verilog $stop
+Aborting...
