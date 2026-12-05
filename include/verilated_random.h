@@ -936,11 +936,6 @@ public:
 
     // Helper: Generate unique variable key from name and index
     static std::string generateKey(const std::string& name, int idx) {
-        if (!name.empty() && name[0] == '\\') {
-            const size_t space_pos = name.find(' ');
-            return VlRandomVar::elementKey(
-                space_pos != std::string::npos ? name.substr(0, space_pos) : name, idx);
-        }
         const size_t bracket_pos = name.find('[');
         return VlRandomVar::elementKey(
             bracket_pos != std::string::npos ? name.substr(0, bracket_pos) : name, idx);
