@@ -47,7 +47,130 @@ class Case5;
   constraint c_hard {x > 10;}
 endclass
 
+typedef struct {rand bit [6:0] f;} case6_st;
+class Case6Inner;
+  rand bit [6:0] z;
+endclass
+class Case6Base;
+  rand bit [6:0] q = 7'd5, w;
+  constraint c_base {soft q == 7'd5 && w == 7'd9;}
+endclass
+class Case6 extends Case6Base;
+  rand bit [6:0] num, den, aa, a, x, f, q, samples[];
+  rand case6_st s;
+  rand Case6Inner other;
+  function new;
+    other = new;
+    super.q.rand_mode(0);
+  endfunction
+  constraint c_kept {
+    den == 7'd3;
+    soft num / den == 7'd3;
+    soft aa == 7'd9;
+    soft s.f == 7'd5;
+    disable soft x;
+    disable soft f;
+    disable soft q;
+  }
+  constraint c_dropped {
+    samples.size() inside {[1 : 3]};
+    soft a == 7'd5;
+    soft other.z == 7'd5;
+    soft samples.size() == 2;
+    disable soft a;
+    disable soft other;
+    disable soft samples;
+  }
+endclass
+
+class Case7;
+  rand bit [6:0] data, x;
+  rand bit [2:0] idx;
+  constraint c_bit {idx == 3'd5; soft data == 7'h20; soft data[idx] == 1'b1; disable soft x;}
+endclass
+class Case8;
+  rand bit [6:0] sel, x, r, v, arr[], odd[];
+  rand bit [1:0] di;
+  constraint c_dyn {
+    arr.size() == 4;
+    foreach (arr[i]) arr[i] == 7'(i + 10);
+    di == 2'd2;
+    soft r == 7'd12;
+    soft r == arr[di];
+    disable soft sel;
+  }
+  constraint c_empty {odd.size() == 0; soft v == 7'd9; soft odd.sum() == 7'd0; disable soft x;}
+endclass
+
+class Case9;
+  rand bit [3:0] t, w, u;
+  rand bit [7:0] pt, pw, pn;
+  constraint c_tw {t == 4'd15; w == 4'd15; u == 4'd15;}
+  constraint c_dist {
+    soft pt dist {8'd104 := t, 8'd9 := 1};
+    soft pw dist {8'd104 := w, 8'd9 := 1};
+    soft pn dist {8'd104 := u, 8'd9 := 1};
+    disable soft t;
+    disable soft w;
+  }
+endclass
+
 module t;
+  initial begin
+    Case7 c7;
+    Case8 c8;
+    Case9 c9;
+    int ok;
+    int nt, nw, nu;
+    c7 = new;
+    c8 = new;
+    c9 = new;
+    c9.t = 15;
+    c9.w = 15;
+    c9.u = 15;
+    nt = 0;
+    nw = 0;
+    nu = 0;
+    repeat (200) begin
+      ok = c9.randomize();
+      `checkd(ok, 1)
+      if (c9.pt == 104) ++nt;
+      if (c9.pw == 104) ++nw;
+      if (c9.pn == 104) ++nu;
+    end
+    if (nt > 150 || nw > 150 || nu < 150) `stop;
+    repeat (20) begin
+      ok = c7.randomize();
+      `checkd(ok, 1)
+      `checkd(c7.data, 7'h20)
+      ok = c8.randomize();
+      `checkd(ok, 1)
+      `checkd(c8.r, 7'd12)
+      `checkd(c8.v, 7'd9)
+    end
+  end
+
+  initial begin
+    Case6 c6;
+    int ok;
+    int a_seen[int];
+    int z_seen[int];
+    int size_seen[int];
+    c6 = new;
+    repeat (40) begin
+      ok = c6.randomize();
+      `checkd(ok, 1)
+      `checkd(c6.num / c6.den, 3)
+      `checkd(c6.aa, 9)
+      `checkd(c6.s.f, 5)
+      `checkd(c6.w, 9)
+      a_seen[int'(c6.a)] = 1;
+      z_seen[int'(c6.other.z)] = 1;
+      size_seen[c6.samples.size()] = 1;
+    end
+    if (a_seen.num() < 2 || z_seen.num() < 2 || size_seen.num() < 2) `stop;
+  end
+
   Case1 c1;
   Case2 c2;
   Case3 c3;
