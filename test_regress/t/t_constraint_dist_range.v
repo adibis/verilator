@@ -76,6 +76,51 @@ class DistMixedBounds;
   }
 endclass
 
+// Signed range crossing zero: -1, 0, 1 and 5 each 1/4
+class DistCrossZero;
+  rand int x;
+  constraint c {
+    x dist {
+      [-1 : 1] := 1,
+      5 := 1
+    };
+  }
+endclass
+
+// Literal 7-bit signed bounds crossing zero: -3..2 each 1/8, 50 is 1/4
+class DistCrossZeroLiteral;
+  rand bit signed [6:0] x;
+  constraint c {
+    x dist {
+      [7'sh7d : 7'sd2] := 1,
+      7'sd50 := 2
+    };
+  }
+endclass
+
+// Non-constant 33-bit signed bounds crossing zero: -2..1 and 5 each 1/5
+class DistCrossZeroVar;
+  rand bit signed [32:0] x;
+  bit signed [32:0] lo_val = -2, hi_val = 1;
+  constraint c {
+    x dist {
+      [lo_val : hi_val] := 1,
+      5 := 1
+    };
+  }
+endclass
+
+// ':/' on literal signed bounds crossing zero: -2..2 each 1/10, 9 is 1/2
+class DistCrossZeroDiv;
+  rand int x;
+  constraint c {
+    x dist {
+      [32'shffff_fffe : 32'sd2] :/ 5,
+      9 := 5
+    };
+  }
+endclass
+
 module t;
   parameter int N = 2000;  // randomize() calls per test
   parameter int TOL_PCT = 30;  // +-% tolerance on expected counts
@@ -197,6 +242,70 @@ module t;
         cnt[obj.x]++;
       end
       for (int v = 1; v <= 7; v++) `check_tol(cnt[v], N / 7)
+    end
+
+    begin
+      automatic DistCrossZero obj = new();
+      int cnt[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if ((obj.x < -1 || obj.x > 1) && obj.x != 5) begin
+          $write("%%Error: x=%0d outside valid set\n", obj.x);
+          `stop;
+        end
+        cnt[obj.x]++;
+      end
+      for (int v = -1; v <= 1; v++) `check_tol(cnt[v], N / 4)
+      `check_tol(cnt[5], N / 4)
+    end
+
+    begin
+      automatic DistCrossZeroLiteral obj = new();
+      int cnt[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if ((obj.x < -3 || obj.x > 2) && obj.x != 50) begin
+          $write("%%Error: x=%0d outside valid set\n", obj.x);
+          `stop;
+        end
+        cnt[int'(obj.x)]++;
+      end
+      for (int v = -3; v <= 2; v++) `check_tol(cnt[v], N / 8)
+      `check_tol(cnt[50], N / 4)
+    end
+
+    begin
+      automatic DistCrossZeroVar obj = new();
+      int cnt[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if ((obj.x < -2 || obj.x > 1) && obj.x != 5) begin
+          $write("%%Error: x=%0d outside valid set\n", obj.x);
+          `stop;
+        end
+        cnt[int'(obj.x)]++;
+      end
+      for (int v = -2; v <= 1; v++) `check_tol(cnt[v], N / 5)
+      `check_tol(cnt[5], N / 5)
+    end
+
+    begin
+      automatic DistCrossZeroDiv obj = new();
+      int cnt[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if ((obj.x < -2 || obj.x > 2) && obj.x != 9) begin
+          $write("%%Error: x=%0d outside valid set\n", obj.x);
+          `stop;
+        end
+        cnt[obj.x]++;
+      end
+      for (int v = -2; v <= 2; v++) `check_tol(cnt[v], N / 10)
+      `check_tol(cnt[9], N / 2)
     end
 
     $write("*-* All Finished *-*\n");

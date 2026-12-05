@@ -3795,6 +3795,17 @@ class SolverSmtLowering final : public V3SolverLowering {
         return andp;
     }
 
+    // Sign-extend signed bounds up to 64 bits, so a range crossing zero gets its true size
+    static uint64_t distBoundQuad(const AstConst* constp) {
+        if (constp->isSigned() && constp->width() <= 64) return constp->num().toSQuad();
+        return constp->toUQuad();
+    }
+    static AstNodeExpr* newDistBound64(FileLine* fl, AstNodeExpr* boundp) {
+        AstNodeExpr* const exprp = boundp->cloneTreePure(false);
+        if (exprp->isSigned() && exprp->width() <= 64) return new AstExtendS{fl, exprp, 64};
+        return new AstExtend{fl, exprp, 64};
+    }
+
     struct DistBucket final {
         AstNodeExpr* rangep;  // A single value or an InsideRange
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
@@ -3817,14 +3828,12 @@ class SolverSmtLowering final : public V3SolverLowering {
                     const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
                     AstNodeExpr* rangeSizep;
                     if (lop && hip) {
-                        const uint64_t rangeSize = hip->toUQuad() - lop->toUQuad() + 1;
+                        const uint64_t rangeSize = distBoundQuad(hip) - distBoundQuad(lop) + 1;
                         rangeSizep = new AstConst{fl, AstConst::Unsized64{}, rangeSize};
                     } else {
-                        rangeSizep = new AstAdd{
-                            fl, new AstConst{fl, AstConst::Unsized64{}, 1},
-                            new AstSub{fl,
-                                       new AstExtend{fl, irp->rhsp()->cloneTreePure(false), 64},
-                                       new AstExtend{fl, irp->lhsp()->cloneTreePure(false), 64}}};
+                        rangeSizep = new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
+                                                new AstSub{fl, newDistBound64(fl, irp->rhsp()),
+                                                           newDistBound64(fl, irp->lhsp())}};
                     }
                     weightExprp = new AstMul{fl, weightExprp, rangeSizep};
                 }
@@ -4047,7 +4056,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         const AstConst* const hipCp = VN_CAST(irp->rhsp(), Const);
         AstNodeExpr* rangeSzp;
         if (lopCp && hipCp) {
-            const uint64_t rsz = hipCp->toUQuad() - lopCp->toUQuad() + 1;
+            const uint64_t rsz = distBoundQuad(hipCp) - distBoundQuad(lopCp) + 1;
             rangeSzp = new AstConst{fl, AstConst::Unsized64{}, rsz};
         } else {
             const bool isSigned = irp->lhsp()->isSigned();
