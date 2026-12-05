@@ -171,6 +171,23 @@ module t;
     if (a_seen.num() < 2 || z_seen.num() < 2 || size_seen.num() < 2) `stop;
   end
 
+  // disable soft on variables randomized by std::randomize()
+  initial begin
+    bit [3:0] x;
+    bit [3:0] y;
+    int ok;
+    repeat (10) begin
+      ok = std::randomize(x, y) with {
+        soft x == 4'd5;
+        soft y == 4'd6;
+        disable soft x;
+        x != 4'd5;
+      };
+      `checkd(ok, 1)
+      `checkd(y, 4'd6)
+    end
+  end
+
   Case1 c1;
   Case2 c2;
   Case3 c3;
