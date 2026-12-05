@@ -38,6 +38,7 @@
 //  AstConstraint::user3p() -> AstTask*. Pointer to resize procedure
 //  AstConstraintForeach::user3p() -> AstNodeStmt*. Dist bucket preamble stmts (foreach case)
 //  AstVar::user4p()        -> AstVar*.  Size variable for constrained queues
+//  AstConstraintExpr::user4() -> bool. Lowered from a 'dist'
 //
 //*************************************************************************
 
@@ -166,6 +167,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                                            // (shared across all constraints)
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
+    bool m_hardItem = false;  // Hard item, not from a dist, without a random-position select
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
@@ -1986,6 +1988,95 @@ class ConstraintExprVisitor final : public VNVisitor {
             newp->exprsp()->nextp()->name("%x");
         }
     }
+    // Fixed array of two-state elements, whose element at an invalid index is zero
+    static const AstUnpackArrayDType* rangeCheckedDTypep(const AstArraySel* nodep) {
+        const AstUnpackArrayDType* const adtypep
+            = VN_CAST(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        if (!adtypep) return nullptr;
+        const AstNodeDType* const subDTypep = adtypep->subDTypep()->skipRefp();
+        return subDTypep->isIntegralOrPacked() && !subDTypep->isFourstate() ? adtypep : nullptr;
+    }
+    // Operand of an extension that keeps its value
+    static AstNodeExpr* withoutExtend(AstNodeExpr* nodep) {
+        if ((VN_IS(nodep, Extend) && !VN_AS(nodep, Extend)->lhsp()->isSigned())
+            || (VN_IS(nodep, ExtendS) && VN_AS(nodep, ExtendS)->lhsp()->isSigned())) {
+            return VN_AS(nodep, NodeUniop)->lhsp();
+        }
+        return nodep;
+    }
+    // The index before its truncation and rebasing; nullptr when the rebase is not of a variable
+    static AstNodeExpr* indexAsWrittenp(const AstArraySel* nodep, int lo) {
+        AstNodeExpr* indexp = nodep->bitp();
+        if (const AstSel* const truncp = VN_CAST(indexp, Sel)) {
+            if (truncp->indexTrunc()) indexp = truncp->fromp();
+        }
+        indexp = withoutExtend(indexp);
+        if (!lo) return indexp;
+        const AstNodeBiop* const rebasep = VN_CAST(indexp, NodeBiop);
+        const AstConst* const constp = rebasep ? VN_CAST(rebasep->rhsp(), Const) : nullptr;
+        if (!constp
+            || !(VN_IS(rebasep, Sub) ? constp->toSInt() == lo
+                                     : VN_IS(rebasep, Add) && constp->toSInt() == -lo)) {
+            return nullptr;
+        }
+        AstNodeExpr* const basep = withoutExtend(rebasep->lhsp());
+        const AstVar* varp = nullptr;
+        if (const AstNodeVarRef* const refp = VN_CAST(basep, NodeVarRef)) varp = refp->varp();
+        if (const AstMemberRef* const refp = VN_CAST(basep, MemberRef)) varp = refp->varp();
+        if (!varp || basep->width() != varp->width() || basep->isSigned() != varp->isSigned()) {
+            return nullptr;
+        }
+        return basep;
+    }
+    static bool mayBeInvalid(const AstNodeExpr* indexp, const AstUnpackArrayDType* adtypep) {
+        return adtypep->lo() || indexp->isSigned()
+               || indexp->width() > V3Number::log2b(adtypep->elementsConst());
+    }
+    // Read an element at an index checked against the array's range, zero outside it
+    // (IEEE 1800-2023 7.4.6)
+    void selectInRange(AstArraySel* nodep, AstNodeExpr* indexp,
+                       const AstUnpackArrayDType* adtypep) {
+        FileLine* const fl = nodep->fileline();
+        const int lo = adtypep->lo();
+        const int posWidth = std::max(indexp->width(), 32) + 1;
+        AstNodeExpr* const oldp = nodep->bitp()->unlinkFrBack();
+        if (indexp != oldp) {
+            indexp->unlinkFrBack();
+            VL_DO_DANGLING(pushDeletep(oldp), oldp);
+        }
+        AstNodeExpr* posp = indexp->isSigned()
+                                ? static_cast<AstNodeExpr*>(new AstExtendS{fl, indexp, posWidth})
+                                : new AstExtend{fl, indexp, posWidth};
+        posp->user1(true);
+        if (lo) {
+            AstConst* const offsetp = new AstConst{fl, AstConst::WidthedValue{}, posWidth,
+                                                   static_cast<uint32_t>(lo > 0 ? lo : -lo)};
+            AstNodeExpr* const rebasep
+                = lo > 0 ? static_cast<AstNodeExpr*>(new AstSub{fl, posp, offsetp})
+                         : new AstAdd{fl, posp, offsetp};
+            rebasep->dtypeFrom(posp);
+            rebasep->user1(true);
+            posp = rebasep;
+        }
+        AstLt* const validp
+            = new AstLt{fl, posp->cloneTreePure(false),
+                        new AstConst{fl, AstConst::WidthedValue{}, posWidth,
+                                     static_cast<uint32_t>(adtypep->elementsConst())}};
+        validp->user1(true);
+        AstSel* const elemIndexp = new AstSel{fl, posp, 0, 32};
+        elemIndexp->user1(true);
+        nodep->bitp(elemIndexp);
+        AstSFormatF* const selectp = editSMT(nodep, nodep->fromp(), nodep->bitp());
+        VNRelinker handle;
+        selectp->unlinkFrBack(&handle);
+        const int width = adtypep->subDTypep()->width();
+        AstCond* const condp
+            = new AstCond{fl, validp, selectp,
+                          getConstFormat(new AstConst{fl, AstConst::WidthedValue{}, width, 0})};
+        condp->user1(true);
+        handle.relink(condp);
+        editSMT(condp, condp->condp(), condp->thenp(), condp->elsep());
+    }
     void visit(AstArraySel* nodep) override {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
@@ -2018,6 +2109,16 @@ class ConstraintExprVisitor final : public VNVisitor {
                 m_nestedAccessp->error();
                 VL_DO_DANGLING(bitp->deleteTree(), bitp);
                 return;
+            }
+        }
+        if (indexIsRand && m_hardItem && !m_structSel && nodep->fromp()->user1()) {
+            if (const AstUnpackArrayDType* const adtypep = rangeCheckedDTypep(nodep)) {
+                if (AstNodeExpr* const indexp = indexAsWrittenp(nodep, adtypep->lo())) {
+                    if (mayBeInvalid(indexp, adtypep)) {
+                        selectInRange(nodep, indexp, adtypep);
+                        return;
+                    }
+                }
             }
         }
         if (indexIsRand) {
@@ -2534,6 +2635,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         VL_RESTORER(m_constraintVarsp);
         m_constraintVarsp = m_wantSingle ? &m_constraintVars : &vars;
+        VL_RESTORER(m_hardItem);
+        m_hardItem
+            = !nodep->isSoft() && !nodep->user4()
+              && !nodep->exprp()->exists([](const AstSel* selp) { return selp->lsbp()->user1(); });
         if (nodep->isDisableSoft()) {
             nodep->replaceWith(buildDisableSoftCallStmt(nodep));
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -3476,7 +3581,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                 unionExprp->user1(true);
             }
         }
-        return new AstConstraintExpr{fl, unionExprp};
+        AstConstraintExpr* const exprp = new AstConstraintExpr{fl, unionExprp};
+        exprp->user4(true);
+        return exprp;
     }
 
     // Gate junction with constants folded and identical terms merged.
@@ -3633,7 +3740,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                 unionExprp = termp;
             }
         }
-        return new AstConstraintExpr{fl, unionExprp};
+        AstConstraintExpr* const exprp = new AstConstraintExpr{fl, unionExprp};
+        exprp->user4(true);
+        return exprp;
     }
 
     // Weighted chain while the dist value can still be freshly drawn, membership

@@ -1654,8 +1654,13 @@ class WidthVisitor final : public VNVisitor {
                         }
                     }
                 }
+                const AstNodeExpr* const indexp = nodep->bitp();
                 widthCheckSized(nodep, "Extract Range", nodep->bitp(), selwidthDTypep, EXTEND_EXP,
                                 false /*NOWARN*/);
+                if (nodep->bitp() != indexp) {
+                    if (AstSel* const truncp = VN_CAST(nodep->bitp(), Sel))
+                        truncp->indexTrunc(true);
+                }
             }
         }
     }
