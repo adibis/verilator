@@ -1189,7 +1189,8 @@ class WidthVisitor final : public VNVisitor {
             int32_t times = 1;  // IEEE replicate value is integral
 
             const AstConst* const constp = VN_CAST(nodep->countp(), Const);
-            if (constp) {
+            // No follow-on errors for a count that reported an error
+            if (constp && !constp->fileline()->erroringOn()) {
                 if (constp->num().isFourState()
                     || (constp->dtypep()->isSigned() && constp->num().isNegative())) {
                     nodep->v3error("Replication value of < 0 or X/Z not legal"
@@ -5493,6 +5494,10 @@ class WidthVisitor final : public VNVisitor {
             methodCallEvent(nodep, basicp);
         } else if (basicp && basicp->isString()) {
             methodCallString(nodep, basicp);
+        } else if (nodep->fromp()->fileline()->erroringOn()) {
+            // No follow-on errors for an operand that reported an error
+            nodep->replaceWith(new AstConst{nodep->fileline(), AstConst::BitFalseErroring{}});
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
         } else {
             nodep->v3warn(E_UNSUPPORTED,
                           "Unsupported: Member call on object '"
@@ -5611,6 +5616,16 @@ class WidthVisitor final : public VNVisitor {
                 stepp = methodArg(nodep, 0);
                 nodep->fileline()->modifyWarnOff(V3ErrorCode::WIDTHEXPAND, true);
                 iterateCheckUInt32(nodep, "argument", stepp, BOTH);
+                if (methodArg(nodep, 0)->fileline()->erroringOn()) {
+                    // No follow-on errors for an argument that reported an error
+                    AstConst* const constp
+                        = new AstConst{nodep->fileline(), AstConst::BitFalseErroring{}};
+                    constp->dtypep(adtypep);
+                    constp->didWidth(true);
+                    nodep->replaceWith(constp);
+                    VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                    return;
+                }
                 if (!VN_IS(stepp, Const)) {
                     stepp->v3warn(E_UNSUPPORTED,
                                   "Unsupported: enum next/prev with non-constant argument");
@@ -8975,9 +8990,13 @@ class WidthVisitor final : public VNVisitor {
         visit(static_cast<AstNodeFTaskRef*>(nodep));
         if (nodep->taskp() && VN_IS(nodep->taskp(), Task)) {
             UASSERT_OBJ(m_vup, nodep, "Function reference where widthed expression expectation");
-            if (m_vup->prelim() && !VN_IS(nodep->backp(), StmtExpr))
+            if (m_vup->prelim() && !VN_IS(nodep->backp(), StmtExpr)) {
                 nodep->v3error(
                     "Cannot call a task/void-function as a function: " << nodep->prettyNameQ());
+                nodep->replaceWith(new AstConst{nodep->fileline(), AstConst::BitFalseErroring{}});
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                return;
+            }
             nodep->dtypeSetVoid();
         } else {
             nodep->dtypeFrom(nodep->taskp());
