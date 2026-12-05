@@ -12,5 +12,27 @@ endclass
 task Base1::noproto();  // <--- Error: Missing prototype
 endtask
 
+class Other;
+  extern function int f();
+endclass
+
+function int Other::f();
+  return 1;
+endfunction
+
+class Outer;
+  class Inner;
+  endclass
+  static int notClass;
+endclass
+
+function int Outer::Other::f();  // <--- Error
+  return 2;
+endfunction
+
+function int Outer::notClass::g();  // <--- Error
+  return 3;
+endfunction
+
 module t;
 endmodule
