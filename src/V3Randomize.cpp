@@ -251,6 +251,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     BaseToDerivedMap m_allDerivedMap;  // As m_baseToDerivedMap, but complete before traversal
     AstClass* m_classp = nullptr;  // Current class
     AstNode* m_constraintExprGenp = nullptr;  // Current constraint or constraint if expression
+    // Associative arrays a constraint reads through an index depending on a randomized variable
+    // or whose size() it reads, and members of classes whose objects are copied
+    std::unordered_set<const AstVar*> m_keepTableVars;
     AstNodeModule* m_modp;  // Current module
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
     AstNodeFTaskRef* m_stdRandCallp = nullptr;  // Current std::randomize() call
@@ -897,6 +900,24 @@ class RandomizeMarkVisitor final : public VNVisitor {
         if (!m_constraintExprGenp && !m_inStdWith) return;
         nodep->user1(anyOpRandDependent(nodep));
     }
+    void visit(AstAssocSel* nodep) override {
+        visit(static_cast<AstNodeExpr*>(nodep));
+        const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
+        if (refp && nodep->bitp()->user1()) m_keepTableVars.emplace(refp->varp());
+    }
+    void visit(AstCMethodHard* nodep) override {
+        visit(static_cast<AstNodeExpr*>(nodep));
+        const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
+        if (refp && m_constraintExprGenp && nodep->method() == VCMethod::ASSOC_SIZE) {
+            m_keepTableVars.emplace(refp->varp());
+        }
+    }
+    void visit(AstNewCopy* nodep) override {
+        visit(static_cast<AstNodeExpr*>(nodep));
+        VN_AS(nodep->dtypep()->skipRefp(), ClassRefDType)
+            ->classp()
+            ->foreachMember([&](AstClass*, AstVar* const varp) { m_keepTableVars.emplace(varp); });
+    }
     void visit(AstArg* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
@@ -924,6 +945,7 @@ public:
         setPackageRefs();
     }
     ~RandomizeMarkVisitor() override = default;
+    const std::unordered_set<const AstVar*>& keepTableVars() const { return m_keepTableVars; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -2863,10 +2885,10 @@ class RandomizeVisitor final : public VNVisitor {
 
 public:
     // CONSTRUCTORS
-    explicit RandomizeVisitor(AstNetlist* nodep)
+    RandomizeVisitor(AstNetlist* nodep, const std::unordered_set<const AstVar*>& keepTableVars)
         : m_inlineUniqueNames{"__Vrandwith"}
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
-                                                           deleter())} {
+                                                           keepTableVars, deleter())} {
         createRandomizeClassVars(nodep);
         // Flag local constraint leaves as solver-owned so __VBasicRand skips them.
         // Runs before any class is lowered. Only a randomized class counts, and
@@ -2901,7 +2923,7 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":");
     {
         const RandomizeMarkVisitor markVisitor{nodep};
-        const RandomizeVisitor randomizeVisitor{nodep};
+        const RandomizeVisitor randomizeVisitor{nodep, markVisitor.keepTableVars()};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }

@@ -274,6 +274,9 @@ class VlRandomizer VL_NOT_FINAL {
     std::set<std::string> m_disabledVars;  // Variables with rand_mode off (skip write-back)
                                            // variables
     ArrayInfoMap m_arr_vars;  // Tracks each element in array structures for iteration
+    // Elements recorded at construction of arrays since recorded from their current keys
+    std::map<std::string, ArrayInfoMap> m_constructedTables;
+    static constexpr int MAX_REFRESHED_KEYS = 64;  // Largest array whose keys are recorded
     // Arrays whose elements must be distinct grouped by unique constraint
     std::map<uint32_t, std::unordered_set<std::string>> m_uniqueArrays;
     const VlQueue<CData>* m_randmodep = nullptr;  // rand_mode state;
@@ -586,6 +589,43 @@ public:
             record_arr_table(var, name, dimension, {}, {});
             m_vars[name]->clearCountCache();
         }
+    }
+
+    // Record the elements again from the current keys, so keys added after construction take
+    // part in the solve. A larger array, whose solve costs seconds per call, or one with a key
+    // the solver cannot index exactly gets back the elements recorded at construction.
+    template <typename T_Key, typename T_Value>
+    void refresh_keys(VlAssocArray<T_Key, T_Value>& var, const std::string& name, int dimension) {
+        bool refresh = var.size() <= MAX_REFRESHED_KEYS;
+        for (auto it = var.begin(); refresh && it != var.end(); ++it)
+            refresh = exactKey(it->first);
+        auto constructedIt = m_constructedTables.find(name);
+        if (!refresh && constructedIt == m_constructedTables.end()) return;
+        if (constructedIt == m_constructedTables.end()) {
+            constructedIt = m_constructedTables.emplace(name, ArrayInfoMap{}).first;
+            for (int index = 0;; ++index) {
+                const auto it = m_arr_vars.find(generateKey(name, index));
+                if (it == m_arr_vars.end()) break;
+                constructedIt->second.emplace(*it);
+            }
+        }
+        clear_arr_table(name);
+        if (refresh) {
+            m_index = 0;
+            record_arr_table(var, name, dimension, {}, {});
+        } else {
+            m_arr_vars.insert(constructedIt->second.begin(), constructedIt->second.end());
+            m_constructedTables.erase(constructedIt);
+        }
+        m_vars.at(name)->clearCountCache();
+    }
+    // Whether the 128-bit solver index of a string key tells it apart from every other key
+    static bool exactKey(const std::string& key) {
+        return key.size() <= 16 && key.find('\0') == std::string::npos;
+    }
+    template <typename T_Key>
+    static bool exactKey(const T_Key&) {
+        return true;
     }
 
     // Register associative array of structs

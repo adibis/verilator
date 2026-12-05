@@ -141,6 +141,25 @@ public:
 };
 
 //######################################################################
+// Associative arrays that record their elements again from their current keys before each solve
+
+struct RefreshKeysState final {
+    using TaskVar = std::pair<const AstNodeFTask*, const AstVar*>;
+    struct TaskVarHash final {
+        size_t operator()(const TaskVar& pair) const {
+            V3Hash hash;
+            hash += pair.first;
+            hash += pair.second;
+            return hash.value();
+        }
+    };
+    // Arrays keeping the elements recorded at construction
+    std::unordered_set<const AstVar*> m_keepTableVars;
+    // Arrays already refreshed in each randomize()
+    std::unordered_set<TaskVar, TaskVarHash> m_added;
+};
+
+//######################################################################
 // Visitor that turns constraints into template strings for solvers
 
 class ConstraintExprVisitor final : public VNVisitor {
@@ -169,6 +188,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
+    RefreshKeysState* const m_refreshKeysp;  // Arrays recording their current keys
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
     std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
@@ -1136,6 +1156,39 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (varp->isRandC()) markRandc(varp, smtName, initp);
     }
 
+    // Whether an associative array registered at construction records its elements again before
+    // each solve: rand, not static, integral elements other than enums, and not kept as recorded
+    bool refreshesKeys(const AstVar* const varp) const {
+        const AstAssocArrayDType* const dtypep = VN_CAST(varp->dtypeSkipRefp(), AssocArrayDType);
+        return dtypep && varp->isRand() && !varp->lifetime().isStatic()
+               && !m_refreshKeysp->m_keepTableVars.count(varp)
+               && dtypep->subDTypep()->skipRefp()->isIntegralOrPacked()
+               && !VN_IS(dtypep->subDTypep()->skipRefToEnump(), EnumDType);
+    }
+    // Refresh once in the randomize() being built, ahead of its solve
+    void addRefreshKeys(AstVar* const varp) {
+        AstNodeFTask* const taskp = m_memberrefInitTaskp;
+        UASSERT_OBJ(taskp, varp, "No randomize() being built");
+        if (!m_refreshKeysp->m_added.emplace(taskp, varp).second) return;
+        FileLine* const fl = varp->fileline();
+        AstNodeModule* const classp = VN_AS(varp->user2p(), NodeModule);
+        AstCMethodHard* const methodp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(m_genp->user2p(), NodeModule), m_genp, VAccess::READWRITE},
+            VCMethod::RANDOMIZER_REFRESH_KEYS};
+        methodp->dtypeSetVoid();
+        AstVarRef* const varRefp = new AstVarRef{fl, classp, varp, VAccess::READWRITE};
+        varRefp->classOrPackagep(classp);
+        methodp->addPinsp(varRefp);
+        AstNodeExpr* const namep
+            = new AstCExpr{fl, AstCExpr::Pure{}, "\"" + varp->name() + "\"", varp->width()};
+        namep->dtypep(varp->dtypep());
+        methodp->addPinsp(namep);
+        methodp->addPinsp(
+            new AstConst{fl, AstConst::Unsized64{},
+                         static_cast<uint64_t>(varp->dtypep()->dimensions(false).second)});
+        newInitBlockp(taskp)->addStmtsp(methodp->makeStmt());
+    }
+
     AstNodeExpr* createVarExprp(AstNodeVarRef* nodep, const RandomizeMode randMode,
                                 const std::string& smtName, const bool isGlobalConstrained,
                                 AstMemberRef* memberRefp, AstVar* const varp) {
@@ -1386,6 +1439,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                                     : perClass         ? m_writtenVars.count(smtName) > 0
                                                        : varp->user3();
         const bool shouldWriteVar = !alreadyWritten;
+        if (!m_inlineInitBlockp && !memberRefp && refreshesKeys(varp)) { addRefreshKeys(varp); }
         if (shouldWriteVar) {
             // Track this variable path as written
             if (m_inlineInitBlockp)
@@ -2461,6 +2515,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                     writeVarCallp->dtypeSetVoid();
                     initp->addStmtsp(new AstStmtExpr{fl, writeVarCallp});
                 }
+                if (!m_inlineInitBlockp && refreshesKeys(varp)) addRefreshKeys(varp);
 
                 // A solver-sized container is resized between solve passes; joining the
                 // size-constrained set gets its element table refreshed in between
@@ -3065,7 +3120,8 @@ public:
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
-                                   AstNodeFTask* prepareConstrainedArraysp = nullptr)
+                                   AstNodeFTask* prepareConstrainedArraysp = nullptr,
+                                   RefreshKeysState* refreshKeysp = nullptr)
         : m_classp{classp}
         , m_inlineInitBlockp{inlineInitp}
         , m_memberrefInitTaskp{memberrefInitTaskp}
@@ -3075,6 +3131,7 @@ public:
         , m_writtenVars{writtenVars}
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
+        , m_refreshKeysp{refreshKeysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
         , m_uniqueNames{uniqueNames} {
         // Pre-pass before SMT lowering: extract conditional disable-soft
@@ -3098,6 +3155,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
+    RefreshKeysState m_refreshKeys;  // Arrays recording their current keys
 
     // METHODS
     AstVar* getStaticRandModeVar(AstClass* const classp) {
@@ -3980,7 +4038,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         }
     }
 
-    static void copyVariableRegistrations(AstFunc* const sourcep, AstFunc* const targetp) {
+    void copyVariableRegistrations(AstFunc* const sourcep, AstFunc* const targetp) {
         for (AstNodeStmt* const stmtp : sourcep->stmtspList()) {
             bool hasRegistration = false;
             bool foundClearConstraints = false;
@@ -3989,6 +4047,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                 if (methodp->method() == VCMethod::RANDOMIZER_WRITE_VAR
                     || methodp->method() == VCMethod::RANDOMIZER_MARK_RANDC) {
                     hasRegistration = true;
+                } else if (methodp->method() == VCMethod::RANDOMIZER_REFRESH_KEYS) {
+                    const AstVar* const varp = VN_AS(methodp->pinsp(), VarRef)->varp();
+                    hasRegistration = m_refreshKeys.m_added.emplace(targetp, varp).second;
                 } else if (methodp->method() == VCMethod::RANDOMIZER_CLEARCONSTRAINTS) {
                     foundClearConstraints = true;
                 }
@@ -4045,12 +4106,29 @@ class SolverSmtLowering final : public V3SolverLowering {
 public:
     // CONSTRUCTORS
     SolverSmtLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames,
-                      const RandModeVars& modeVars, VNDeleter& deleter)
-        : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter} {}
+                      const RandModeVars& modeVars,
+                      const std::unordered_set<const AstVar*>& keepTableVars, VNDeleter& deleter)
+        : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter}
+        , m_refreshKeys{keepTableVars, {}} {}
     ~SolverSmtLowering() override = default;
 
     // V3SolverLowering
-    void prepareClass(AstClass* classp) override { createRandomGenerator(classp); }
+    void prepareClass(AstClass* classp) override {
+        createRandomGenerator(classp);
+        // A member named like a member of a base class shares its solver name
+        for (AstNode* itemp = classp->membersp(); itemp; itemp = itemp->nextp()) {
+            const AstVar* const varp = VN_CAST(itemp, Var);
+            if (!varp) continue;
+            for (const AstClassExtends* extendsp = classp->extendsp(); extendsp;
+                 extendsp = extendsp->classp()->extendsp()) {
+                if (const AstVar* const basep
+                    = VN_CAST(m_memberMap.findMember(extendsp->classp(), varp->name()), Var)) {
+                    m_refreshKeys.m_keepTableVars.emplace(varp);
+                    m_refreshKeys.m_keepTableVars.emplace(basep);
+                }
+            }
+        }
+    }
     void startClass(AstClass*) override {
         m_writtenVars.clear();  // Each class has its own set of written variables
     }
@@ -4136,7 +4214,8 @@ public:
                     ConstraintExprVisitor{
                         classp,        m_memberMap,  holderp->declsp(), nullptr,
                         genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp,
+                        &m_refreshKeys};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4636,12 +4715,11 @@ public:
 //######################################################################
 // V3SolverSmt class functions
 
-std::unique_ptr<V3SolverLowering> V3SolverSmt::newLowering(VMemberMap& memberMap,
-                                                           V3UniqueNames& uniqueNames,
-                                                           const RandModeVars& modeVars,
-                                                           VNDeleter& deleter) const {
+std::unique_ptr<V3SolverLowering> V3SolverSmt::newLowering(
+    VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
+    const std::unordered_set<const AstVar*>& keepTableVars, VNDeleter& deleter) const {
     return std::unique_ptr<V3SolverLowering>{
-        new SolverSmtLowering{memberMap, uniqueNames, modeVars, deleter}};
+        new SolverSmtLowering{memberMap, uniqueNames, modeVars, keepTableVars, deleter}};
 }
 
 std::vector<std::string> V3SolverSmt::runtimeCFlags() const {
