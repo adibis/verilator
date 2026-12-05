@@ -176,6 +176,9 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNode* m_firstExpressionInsideIndexp = nullptr;
     AstBegin* m_foreachBodyp = nullptr;  // Holder of the body of the innermost constraint-foreach
     std::set<const AstVar*> m_foreachIdxVars;  // Index vars of all enclosing constraint-foreaches
+    // Array variable and dimension that each index var of an enclosing constraint-foreach walks
+    std::unordered_map<const AstVar*, std::pair<const AstVar*, int>> m_foreachDims;
+    const AstVar* m_reduceItemVarp = nullptr;  // Loop var of a reduction reading only its items
     // Solver variables named by constraints folded into a single expression (m_wantSingle)
     // by a top-level if; empty except between that fold and m_foldTakerp taking them over
     std::set<std::string> m_constraintVars;
@@ -1994,6 +1997,74 @@ class ConstraintExprVisitor final : public VNVisitor {
             VL_DO_DANGLING(origp->deleteTree(), origp);
         }
     }
+    static bool isPlainStruct(const AstNodeUOrStructDType* sdtypep) {
+        if (sdtypep->packed()) return false;
+        for (const AstMemberDType* memberp = sdtypep->membersp(); memberp;
+             memberp = VN_AS(memberp->nextp(), MemberDType)) {
+            if (!memberp->rand().isRand() || memberp->rand().isRandC()) return false;
+            const AstNodeDType* const subp = memberp->subDTypep()->skipRefToEnump();
+            if (const AstNodeUOrStructDType* const subStructp
+                = VN_CAST(subp, NodeUOrStructDType)) {
+                if (!isPlainStruct(subStructp)) return false;
+            } else if (!VN_IS(subp, BasicDType)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // Struct under the fixed dimensions of a variable, if they hold no more elements than an
+    // array reduction in a constraint takes
+    static const AstNodeUOrStructDType* fixedStructp(const AstNodeDType* dtypep) {
+        uint64_t elements = 1;
+        dtypep = dtypep->skipRefp();
+        while (const AstUnpackArrayDType* const adtypep = VN_CAST(dtypep, UnpackArrayDType)) {
+            elements *= adtypep->elementsConst();
+            if (elements > static_cast<uint64_t>(v3Global.opt.constraintArrayLimit())) {
+                return nullptr;
+            }
+            dtypep = adtypep->subDTypep()->skipRefp();
+        }
+        return VN_CAST(dtypep, NodeUOrStructDType);
+    }
+    // Whether the index is the loop variable of a foreach or reduction walking this dimension
+    bool walksDimension(const AstArraySel* nodep, const AstNodeExpr* indexp) const {
+        int dim = 0;
+        const AstNodeExpr* fromp = nodep->fromp();
+        while (const AstArraySel* const selp = VN_CAST(fromp, ArraySel)) {
+            fromp = selp->fromp();
+            ++dim;
+        }
+        const AstNodeVarRef* const arrayRefp = VN_AS(fromp, NodeVarRef);
+        // The low bits of an index within the dimension are the index itself
+        const AstSel* const truncp = VN_CAST(indexp, Sel);
+        const AstConst* const lsbp = truncp ? VN_CAST(truncp->lsbp(), Const) : nullptr;
+        if (lsbp && lsbp->isZero()) indexp = truncp->fromp();
+        const AstNodeVarRef* const idxRefp = VN_CAST(indexp, NodeVarRef);
+        if (!idxRefp) return false;
+        if (idxRefp->varp() == m_reduceItemVarp) return dim == 0;
+        const auto it = m_foreachDims.find(idxRefp->varp());
+        return it != m_foreachDims.end() && it->second.first == arrayRefp->varp()
+               && it->second.second == dim;
+    }
+    // The runtime names fixed-size struct array elements with an index of this width
+    AstNodeExpr* newStructIndexp(AstArraySel* nodep, AstNodeExpr* indexp) const {
+        const AstNodeVarRef* const baseRefp = VN_CAST(nodep->baseFromp(true), NodeVarRef);
+        if (!baseRefp || baseRefp->varp()->rand().isRandC()
+            || baseRefp->varp()->lifetime().isStatic()) {
+            return indexp;
+        }
+        const AstNodeUOrStructDType* const rootp = fixedStructp(baseRefp->varp()->dtypep());
+        const AstUnpackArrayDType* const adtypep
+            = VN_AS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        if (!rootp || !isPlainStruct(rootp) || adtypep->lo() != 0
+            || !walksDimension(nodep, indexp)) {
+            return indexp;
+        }
+        const uint32_t elements = adtypep->elementsConst();
+        const int addrBits = elements <= 1 ? 0 : V3Number::log2b(elements - 1) + 1;
+        const int width = 1 << (addrBits == 0 ? 0 : V3Number::log2b(addrBits) + 1);
+        return adjustWidth(indexp->fileline(), indexp, width, VSigning::UNSIGNED);
+    }
     void renameArrayExpr(AstSFormatF* const newp) const {
         if (m_structSel) {
             newp->name("%s.%s");
@@ -2050,8 +2121,9 @@ class ConstraintExprVisitor final : public VNVisitor {
             // Index is constant or non-rand -- format as hex literal.
             // Keep a pre-edit clone for the rand_mode hoist below.
             AstNodeExpr* const origp = nodep->cloneTree(false);
-            AstNodeExpr* const indexp
-                = new AstSFormatF{fl, "#x%8x", false, nodep->bitp()->unlinkFrBack(&handle)};
+            AstNodeExpr* bitp = nodep->bitp()->unlinkFrBack(&handle);
+            if (m_structSel) bitp = newStructIndexp(nodep, bitp);
+            AstNodeExpr* const indexp = new AstSFormatF{fl, "#x%8x", false, bitp};
             handle.relink(indexp);
             AstSFormatF* const newp = editSMT(nodep, nodep->fromp(), indexp);
             renameArrayExpr(newp);
@@ -2295,8 +2367,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         } else {
             VL_RESTORER(m_foreachBodyp);
             VL_RESTORER_COPY(m_foreachIdxVars);
+            VL_RESTORER_COPY(m_foreachDims);
+            const AstNodeVarRef* const arrayRefp = VN_CAST(nodep->headerp()->fromp(), NodeVarRef);
+            int dim = 0;
             for (AstNode* const elemp : nodep->headerp()->elementspList()) {
-                if (const AstVar* const varp = VN_CAST(elemp, Var)) m_foreachIdxVars.insert(varp);
+                if (const AstVar* const varp = VN_CAST(elemp, Var)) {
+                    m_foreachIdxVars.insert(varp);
+                    if (arrayRefp) m_foreachDims[varp] = {arrayRefp->varp(), dim};
+                }
+                ++dim;
             }
             AstBegin* const holderp
                 = SmtUtil::newItemsHolderp(fl, nodep->bodyp()->unlinkFrBackWithNext());
@@ -2801,6 +2880,8 @@ class ConstraintExprVisitor final : public VNVisitor {
             if (withp) {
                 // With 'with' clause: evaluate expression for each element
                 const bool randArr = nodep->fromp()->user1();
+                const AstVar* const arrVarp = VN_AS(nodep->fromp(), VarRef)->varp();
+                bool itemsOnly = true;
                 AstNodeExpr* const idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
                 AstNodeExpr* const elemSelp = newSel(fl, nodep->fromp()->unlinkFrBack(), idxRefp);
                 elemSelp->user1(randArr);
@@ -2813,6 +2894,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 if (AstLambdaArgRef* const rootRefp = VN_CAST(perElemExprp, LambdaArgRef)) {
                     if (rootRefp->index()) {
                         // item.index at root -> replace with loop variable, adjust width
+                        itemsOnly = false;
                         AstVarRef* const loopRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
                         perElemExprp = adjustWidth(fl, loopRefp, resultWidth, resultSigning);
                     } else {
@@ -2824,6 +2906,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                     perElemExprp->foreach([&](AstLambdaArgRef* refp) {
                         if (refp->index()) {
                             // item.index -> replace with loop variable, adjust width
+                            itemsOnly = false;
                             AstVarRef* const loopRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
                             AstNode* const replacementp
                                 = adjustWidth(fl, loopRefp, resultWidth, resultSigning);
@@ -2845,6 +2928,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                     if (!VN_IS(nodep, Const)) {
                         if (AstNodeVarRef* const vrefp = VN_CAST(nodep, NodeVarRef)) {
                             if (vrefp->varp() != loopVarp) nodep->user1(true);
+                            if (vrefp->varp() != loopVarp && vrefp->varp() != arrVarp) {
+                                itemsOnly = false;
+                            }
                         } else {
                             nodep->user1(true);
                         }
@@ -2858,6 +2944,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                 bodyp = new AstAssign{
                     fl, new AstVarRef{fl, textVarp, VAccess::WRITE},
                     new AstConcatN{fl, openp, new AstConst{fl, AstConst::String{}, " "}}};
+                VL_RESTORER(m_reduceItemVarp);
+                m_reduceItemVarp = itemsOnly ? loopVarp : nullptr;
                 bodyp->addNext(newTextAppendp(
                     fl, textVarp, VN_AS(iterateSubtreeReturnEdits(perElemExprp), NodeExpr)));
                 bodyp->addNext(
