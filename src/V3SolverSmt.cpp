@@ -185,6 +185,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     // visit(AstConstraintExpr*), the only visit reaching a variable reference: the other
     // constraint items either move their expressions into one or never iterate them.
     std::set<std::string>* m_constraintVarsp = nullptr;
+    bool m_constraintMatchByText = false;  // Current soft constraint is matched by text
+    static constexpr int SMT_INDEX_WIDTH = 32;  // Solver index width of dynamic arrays, queues
 
     class NestedAccessPath final {
         AstMemberRef* m_topNestedArrayMemberRefp
@@ -925,6 +927,18 @@ class ConstraintExprVisitor final : public VNVisitor {
         return m_classp && varp->lifetime().isStatic() && declClassp
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
+    // Whether the variable's name alone identifies it to the solver
+    bool nameIdentifiesVar(const AstVar* varp) {
+        const AstNodeDType* dtypep = varp->dtypep()->skipRefp();
+        while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+        if (VN_IS(dtypep, ClassRefDType) || isForeignStatic(varp)) return false;
+        const AstClass* classp = VN_CAST(varp->user2p(), Class);
+        while (classp && classp->extendsp()) {
+            classp = classp->extendsp()->classp();
+            if (VN_IS(m_memberMap.findMember(classp, varp->name()), Var)) return false;
+        }
+        return true;
+    }
 
     AstBegin* getInitp(AstVar* const varp, const bool memberrefOrStructSel,
                        AstNodeModule* const classp) const {
@@ -1198,6 +1212,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         const bool indexIsRand = nodep->bitp()->exists([](const AstNodeVarRef* const vrefp) {
             return vrefp->varp()->rand().isRandomizable();
         });
+        // Keeps substring matching where the solver text of a random index of another width
+        // than the array's index is not exact
+        if (nodep->bitp()->user1() && nodep->bitp()->width() != SMT_INDEX_WIDTH) {
+            m_constraintMatchByText = true;
+        }
         if (nodep->fromp()->user1()) {
             // Queue/dynamic element: pre-edit clone for the rand_mode hoist, non-rand index
             // only. A std::randomize() with-clause argument carries no rand qualifier of its
@@ -1337,6 +1356,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         UASSERT_OBJ(m_constraintVarsp, nodep,
                     "Variable reference outside a constraint expression");
         if (nodep->user1()) m_constraintVarsp->insert(smtName);
+        if (memberRefp || !nameIdentifiesVar(varp)) m_constraintMatchByText = true;
 
         if (memberRefp) varp = memberRefp->varp();
         // The SMT translation assumes bit-vector operands and does not
@@ -1831,6 +1851,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     }
     void visit(AstSel* nodep) override {
         if (editFormat(nodep)) return;
+        // Keeps substring matching where the solver text of a random position is not exact
+        if (nodep->lsbp()->user1()) m_constraintMatchByText = true;
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
         AstNodeExpr* const msbp = new AstSFormatF{
@@ -2534,6 +2556,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         VL_RESTORER(m_constraintVarsp);
         m_constraintVarsp = m_wantSingle ? &m_constraintVars : &vars;
+        VL_RESTORER(m_constraintMatchByText);
+        m_constraintMatchByText = false;
         if (nodep->isDisableSoft()) {
             nodep->replaceWith(buildDisableSoftCallStmt(nodep));
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2553,6 +2577,15 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
+        // A soft constraint also references the variables it reads before the solve, such as
+        // dist weights, which never reach the solver path
+        if (nodep->isSoft()) {
+            nodep->exprp()->foreach([&](const AstNodeVarRef* refp) {
+                if (refp->varp()->isRand() && nameIdentifiesVar(refp->varp())) {
+                    m_constraintVarsp->insert(refp->name());
+                }
+            });
+        }
         iterateChildren(nodep);
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
@@ -2568,16 +2601,17 @@ class ConstraintExprVisitor final : public VNVisitor {
                           VAccess::READWRITE},
             method, nodep->exprp()->unlinkFrBack()};
         callp->dtypeSetVoid();
-        if (method == VCMethod::RANDOMIZER_HARD) {
-            // hard() pin layout is asserted in EmitCFunc: the variable list is always pin 2
-            callp->addPinsp(
-                new AstCExpr{nodep->fileline(), AstCExpr::Pure{}, constraintVarsList(vars)});
-        }
+        if (method == VCMethod::RANDOMIZER_SOFT && m_constraintMatchByText) vars.clear();
+        // hard() pin layout is asserted in EmitCFunc: the variable list is always pin 2
+        callp->addPinsp(
+            new AstCExpr{nodep->fileline(), AstCExpr::Pure{}, constraintVarsList(vars)});
         // Pass filename, lineno, and source as separate arguments
         // This allows EmitC to call protect() on filename, similar to VL_STOP
         // Add filename parameter
-        callp->addPinsp(new AstCExpr{nodep->fileline(), AstCExpr::Pure{},
-                                     "\"" + nodep->fileline()->filename() + "\""});
+        if (method == VCMethod::RANDOMIZER_HARD) {
+            callp->addPinsp(new AstCExpr{nodep->fileline(), AstCExpr::Pure{},
+                                         "\"" + nodep->fileline()->filename() + "\""});
+        }
         // Add line number parameter
         const uint32_t lineno = static_cast<uint32_t>(nodep->fileline()->lineno());
         callp->addPinsp(new AstConst{nodep->fileline(), lineno});
@@ -2727,6 +2761,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                 AstNodeDType* elemDtp = arrVarp->dtypep()->skipRefp()->subDTypep();
                 const int elemWidth = elemDtp->width();
                 const int hexDigits = (elemWidth + 3) / 4;
+                // Keeps substring matching where the solver text of an empty array's value
+                // (wider than an element) is not exact
+                if (hexDigits * 4 != elemWidth) m_constraintMatchByText = true;
 
                 const std::string zeroIdentity = "#x" + std::string(hexDigits, '0');
                 const std::string oneIdentity = "#x" + std::string(hexDigits - 1, '0') + "1";
@@ -2977,8 +3014,10 @@ class ConstraintExprVisitor final : public VNVisitor {
     // constraint_primary operand (verilog.y, IEEE 1800-2023 18.5.13).
     AstNodeStmt* buildDisableSoftCallStmt(AstConstraintExpr* nodep) {
         std::string varName;
+        const AstVar* varp = nullptr;
         if (const AstNodeVarRef* const vrefp = VN_CAST(nodep->exprp(), NodeVarRef)) {
             varName = vrefp->name();
+            if (vrefp->varp()->isRand() && nameIdentifiesVar(vrefp->varp())) varp = vrefp->varp();
         } else if (const AstMemberRef* const memberRefp = VN_CAST(nodep->exprp(), MemberRef)) {
             varName = memberRefp->name();
         } else {
@@ -2988,9 +3027,13 @@ class ConstraintExprVisitor final : public VNVisitor {
             nodep->fileline(),
             new AstVarRef{nodep->fileline(), VN_AS(m_genp->user2p(), NodeModule), m_genp,
                           VAccess::READWRITE},
-            VCMethod::RANDOMIZER_DISABLE_SOFT,
+            varp ? VCMethod::RANDOMIZER_DISABLE_SOFT_VAR : VCMethod::RANDOMIZER_DISABLE_SOFT,
             new AstConst{nodep->fileline(), AstConst::String{}, varName}};
         callp->dtypeSetVoid();
+        const AstVar* const sizeVarp = varp ? VN_CAST(varp->user4p(), Var) : nullptr;
+        if (sizeVarp) {
+            callp->addPinsp(new AstConst{nodep->fileline(), AstConst::String{}, sizeVarp->name()});
+        }
         return callp->makeStmt();
     }
 
