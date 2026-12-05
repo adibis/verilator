@@ -4,6 +4,11 @@
 // SPDX-FileCopyrightText: 2024 Antmicro
 // SPDX-License-Identifier: CC0-1.0
 
+// verilog_format: off
+`define stop $stop
+`define checkh(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got='h%x exp='h%x\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+// verilog_format: on
+
 class Foo;
   rand int a;
   rand int b;
@@ -100,6 +105,21 @@ class Quux;
   rand int x;
 endclass
 
+typedef struct {
+  rand bit [2:0] f;
+  bit [4:0] g;
+} unpacked_t;
+
+class UnpackedBase;
+  rand int m_base;
+endclass
+
+class UnpackedDerived extends UnpackedBase;
+  rand bit [6:0] m_int;
+  rand unpacked_t m_unpacked;
+  constraint c_unpacked {m_unpacked.f < 6;}
+endclass
+
 module t;
   initial begin
     automatic logic ok = 0;
@@ -146,6 +166,24 @@ module t;
     qux.y = 512;
     qux.rand_mode(0);
     if (qux.randomize() == 1) $stop;
+
+    begin
+      // Object rand_mode() through a base class handle, with an unpacked struct member derived
+      automatic UnpackedDerived ud = new;
+      automatic UnpackedBase ub = ud;
+      ub.rand_mode(0);
+      ud.m_base = 5;
+      ud.m_int = 7'd12;
+      for (int i = 0; i < 20; ++i) begin
+        res = ub.randomize();
+        `checkh(res, 1);
+        `checkh(ud.m_base, 5);
+        `checkh(ud.m_int, 7'd12);
+      end
+      ub.rand_mode(1);
+      res = ud.randomize();
+      `checkh(res, 1);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;
