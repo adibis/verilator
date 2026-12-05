@@ -171,7 +171,7 @@ class LinkResolveVisitor final : public VNVisitor {
             }
             // UINFOTREE(9, letp, "", "let-let");
             // UINFOTREE(9, nodep, "", "let-ref");
-            AstNodeExpr* const newp = letp->exprp()->cloneTree(false);
+            AstNodeExpr* newp = letp->exprp()->cloneTree(false);
             const V3TaskConnects tconnects = V3Task::taskConnects(nodep);
             std::map<const AstVar*, AstNodeExpr*> portToExprs;
             for (const auto& tconnect : tconnects) {
@@ -188,7 +188,12 @@ class LinkResolveVisitor final : public VNVisitor {
                     AstNodeExpr* const pinp = it->second;
                     UINFO(9, "let pin subst " << refp << " <- " << pinp);
                     // Side effects are copied into pins, to match other simulators
-                    refp->replaceWith(pinp->cloneTree(false));
+                    AstNodeExpr* const substp = pinp->cloneTree(false);
+                    if (refp == newp) {
+                        newp = substp;
+                    } else {
+                        refp->replaceWith(substp);
+                    }
                     VL_DO_DANGLING(pushDeletep(refp), refp);
                 }
             });
