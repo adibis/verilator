@@ -325,6 +325,13 @@ class test_struct_kept;
   endfunction
 endclass
 
+// Static struct array, the only struct array of its class
+class test_struct_static;
+  static rand item_t sa[8];
+  rand bit [3:0] other;
+  constraint c {foreach (sa[i]) sa[i].val == i + 3;}
+endclass
+
 class test_struct_large;
   rand item_t big[65];
   constraint c {foreach (big[i]) big[i].flags == 7'(i);}
@@ -378,6 +385,15 @@ module t;
     begin
       automatic test_struct_kept kept_inst = new();
       repeat (3) kept_inst.verify();
+    end
+    begin
+      automatic test_struct_static static_inst = new();
+      automatic int ok;
+      repeat (4) begin
+        ok = static_inst.randomize();
+        `checkd(ok, 1);
+        foreach (test_struct_static::sa[i]) `checkd(test_struct_static::sa[i].val, i + 3);
+      end
     end
     begin
       automatic test_struct_large large_inst = new();
