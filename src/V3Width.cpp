@@ -5528,6 +5528,34 @@ class WidthVisitor final : public VNVisitor {
         }
         return nullptr;
     }
+    void methodSignedOrder(AstCMethodHard* nodep, AstNodeDType* indexDtp, AstNodeDType* valueDtp) {
+        // Items and keys are ordered by their own type (IEEE 1800-2023 7.12.1, 7.12.2), but
+        // compared unsigned at runtime, so a signed key gets its sign bit flipped
+        FileLine* const fl = nodep->fileline();
+        AstWith* withp = nodep->withp();
+        if (!withp) {
+            const AstNodeDType* const itemDtp = valueDtp->skipRefp();
+            if (!itemDtp->isIntegralOrPacked() || !itemDtp->isSigned()) return;
+            AstLambdaArgRef* const indexp = new AstLambdaArgRef{fl, "__Vitem__DOT__index", true};
+            AstLambdaArgRef* const valuep = new AstLambdaArgRef{fl, "__Vitem", false};
+            AstLambdaArgRef* const refp = new AstLambdaArgRef{fl, "__Vitem", false};
+            indexp->dtypep(indexDtp);
+            valuep->dtypep(valueDtp);
+            refp->dtypep(valueDtp);
+            withp = new AstWith{fl, indexp, valuep, refp};
+            nodep->withp(withp);
+        }
+        AstNodeExpr* const keyp = VN_AS(withp->exprp(), NodeExpr);
+        const AstNodeDType* const keyDtp = keyp->dtypep()->skipRefp();
+        if (!keyDtp->isIntegralOrPacked() || !keyDtp->isSigned()) return;
+        V3Number signBit{keyp, keyp->width()};
+        signBit.setBit(keyp->width() - 1, 1);
+        signBit.isSigned(true);
+        AstXor* const newp = new AstXor{fl, keyp->unlinkFrBack(), new AstConst{fl, signBit}};
+        newp->dtypeFrom(keyp);
+        withp->addExprp(newp);
+        withp->dtypeFrom(newp);
+    }
     void methodOkArguments(AstNodeFTaskRef* nodep, int minArg, int maxArg) {
         if (AstWith* const withp = nodep->withp()) {
             withp->v3error("'with' not legal on this method");
@@ -5710,6 +5738,9 @@ class WidthVisitor final : public VNVisitor {
             methodCallLValueRecurse(nodep, nodep->fromp(), VAccess::READ);
             newp = new AstCMethodHard{nodep->fileline(), nodep->fromp()->unlinkFrBack(),
                                       VCMethod::arrayMethod(nodep->name())};
+            if (nodep->name() != "unique") {
+                methodSignedOrder(newp, nodep->findStringDType(), adtypep->subDTypep());
+            }
             newp->dtypep(queueDTypeIndexedBy(adtypep->subDTypep()));
             if (!nodep->firstAbovep()) newp->dtypeSetVoid();
         } else if (nodep->name() == "find" || nodep->name() == "find_first"
@@ -5848,6 +5879,9 @@ class WidthVisitor final : public VNVisitor {
             newp = new AstCMethodHard{nodep->fileline(), nodep->fromp()->unlinkFrBack(),
                                       VCMethod::arrayMethod(nodep->name())};
             newp->withp(withp);
+            if (nodep->name() == "min" || nodep->name() == "max") {
+                methodSignedOrder(newp, adtypep->keyDTypep(), adtypep->subDTypep());
+            }
             if (nodep->name() == "unique_index") {
                 newp->dtypep(queueDTypeIndexedBy(adtypep->keyDTypep()));
             } else {
@@ -5945,6 +5979,9 @@ class WidthVisitor final : public VNVisitor {
             newp = new AstCMethodHard{nodep->fileline(), nodep->fromp()->unlinkFrBack(),
                                       VCMethod::arrayMethod(nodep->name())};
             newp->withp(withp);
+            if (nodep->name() == "sort" || nodep->name() == "rsort") {
+                methodSignedOrder(newp, nodep->findUInt32DType(), adtypep->subDTypep());
+            }
             newp->dtypeSetVoid();
         } else if (nodep->name() == "min" || nodep->name() == "max" || nodep->name() == "unique"
                    || nodep->name() == "unique_index") {
@@ -5955,6 +5992,9 @@ class WidthVisitor final : public VNVisitor {
             newp = new AstCMethodHard{nodep->fileline(), nodep->fromp()->unlinkFrBack(),
                                       VCMethod::arrayMethod(nodep->name())};
             newp->withp(withp);
+            if (nodep->name() == "min" || nodep->name() == "max") {
+                methodSignedOrder(newp, nodep->findUInt32DType(), adtypep->subDTypep());
+            }
             if (nodep->name() == "unique_index") {
                 newp->dtypep(newp->findQueueIndexDType());
             } else {
