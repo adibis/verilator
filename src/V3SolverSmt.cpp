@@ -2086,8 +2086,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return true;
     }
-    // Struct under the fixed dimensions of a variable, if they hold no more elements than an
-    // array reduction in a constraint takes
+    // Struct under the fixed dimensions of a variable, if they hold no more elements than
+    // --constraint-array-limit
     static const AstNodeUOrStructDType* fixedStructp(const AstNodeDType* dtypep) {
         uint64_t elements = 1;
         dtypep = dtypep->skipRefp();
@@ -2101,7 +2101,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         return VN_CAST(dtypep, NodeUOrStructDType);
     }
     // Whether the index is the loop variable of a foreach or reduction walking this dimension
-    bool walksDimension(const AstArraySel* nodep, const AstNodeExpr* indexp) const {
+    bool walksDimension(const AstArraySel* nodep, const AstUnpackArrayDType* adtypep,
+                        const AstNodeExpr* indexp) const {
         int dim = 0;
         const AstNodeExpr* fromp = nodep->fromp();
         while (const AstArraySel* const selp = VN_CAST(fromp, ArraySel)) {
@@ -2109,10 +2110,12 @@ class ConstraintExprVisitor final : public VNVisitor {
             ++dim;
         }
         const AstNodeVarRef* const arrayRefp = VN_AS(fromp, NodeVarRef);
-        // The low bits of an index within the dimension are the index itself
+        // The index truncated to the width that addresses the dimension is the index itself
         const AstSel* const truncp = VN_CAST(indexp, Sel);
         const AstConst* const lsbp = truncp ? VN_CAST(truncp->lsbp(), Const) : nullptr;
-        if (lsbp && lsbp->isZero()) indexp = truncp->fromp();
+        if (lsbp && lsbp->isZero() && truncp->width() == V3Number::log2b(adtypep->hi()) + 1) {
+            indexp = truncp->fromp();
+        }
         const AstNodeVarRef* const idxRefp = VN_CAST(indexp, NodeVarRef);
         if (!idxRefp) return false;
         if (idxRefp->varp() == m_reduceItemVarp) return dim == 0;
@@ -2131,7 +2134,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         const AstUnpackArrayDType* const adtypep
             = VN_AS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
         if (!rootp || !isPlainStruct(rootp) || adtypep->lo() != 0
-            || !walksDimension(nodep, indexp)) {
+            || !walksDimension(nodep, adtypep, indexp)) {
             return indexp;
         }
         const uint32_t elements = adtypep->elementsConst();

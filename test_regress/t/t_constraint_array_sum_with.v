@@ -267,7 +267,7 @@ class holder_c;
   rand item_t arr[8];
 endclass
 
-// Shapes keeping their element names, which match the solver's for these sizes
+// Struct arrays of other sizes, ranges and kinds
 class test_struct_kept;
   rand item_t one[1];
   rand item_t sq[3][3];
