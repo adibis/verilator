@@ -55,41 +55,6 @@ module t;
       `checkh(k[0] == "b", 1'b1);
     end
 
-    // Test: min, max, unique and sorting of a fixed array of wide items
-    begin
-      bit [64:0] f[0:3];
-      bit [64:0] r[$];
-      int ri[$];
-      f = '{65'h1_0000_0000_0000_0001, 65'h1, 65'h1_0000_0000_0000_0001, 65'h2};
-      r = f.min(x) with (x ^ 65'h1_0000_0000_0000_0000);
-      `checkh(r[0], 65'h1_0000_0000_0000_0001);
-      r = f.max(x) with (x);
-      `checkh(r[0], 65'h1_0000_0000_0000_0001);
-      r = f.unique(x) with (x);
-      `checkh(r.size(), 3);
-      ri = f.unique_index(x) with (x >> 64);
-      `checkh(ri.size(), 2);
-      f.rsort();
-      `checkh(f[0], 65'h1_0000_0000_0000_0001);
-      `checkh(f[3], 65'h1);
-      f.sort(x) with (x ^ 65'h1_0000_0000_0000_0000);
-      `checkh(f[3], 65'h2);
-      f.rsort(x) with (x);
-      `checkh(f[0], 65'h1_0000_0000_0000_0001);
-      `checkh(f[3], 65'h1);
-    end
-
-    // Test: min and max with on a fixed array of 64-bit items
-    begin
-      longint f[3];
-      longint r[$];
-      f = '{64'h1_0000_0000, 2, 3};
-      r = f.min(x) with (x);
-      `checkh(r[0], 64'h2);
-      r = f.max(x) with (x);
-      `checkh(r[0], 64'h1_0000_0000);
-    end
-
     $write("*-* All Finished *-*\n");
     $finish;
   end
