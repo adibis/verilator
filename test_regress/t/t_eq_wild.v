@@ -20,6 +20,26 @@ module t;
     if (('bxz10 !=? 'bxxx0) !== 0) $stop;
     if (('bxz10 !=? 'b1xx0) !== 'x) $stop;
 
+    begin
+      bit [6:0] a;
+      bit [6:0] b;
+      bit signed [64:0] wa;
+      bit signed [64:0] wb;
+      for (int i = 0; i < 8; ++i) begin
+        a = 7'($urandom);
+        b = i[0] ? a : a ^ 7'(i + 1);
+        `checkd(a ==? b, i[0]);
+        `checkd(a !=? b, !i[0]);
+        `checkd(!(a ==? b), !i[0]);
+        `checkd(!(a !=? b), i[0]);
+        `checkd(!(a inside {b}), !i[0]);
+        wa = 65'({$urandom, $urandom, $urandom});
+        wb = i[0] ? wa : wa ^ (65'sd1 << 64);
+        `checkd(wa !=? wb, !i[0]);
+        `checkd(!(wa ==? wb), !i[0]);
+      end
+    end
+
     // string/real/shortreal is illegal so not tested here
 
     $write("*-* All Finished *-*\n");
