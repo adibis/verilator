@@ -34,5 +34,13 @@ function int Outer::notClass::g();  // <--- Error
   return 3;
 endfunction
 
+function int Outer::Inner::Other::f();  // <--- Error
+  return 4;
+endfunction
+
+function int Outer::Other::Inner::f();  // <--- Error
+  return 5;
+endfunction
+
 module t;
 endmodule
