@@ -8,6 +8,8 @@ class C;
   bit en = 1;
   rand bit [3:0] i, j;
   rand bit [3:0] arr[3];
+  rand bit [3:0] q[$];
+  rand int unsigned m[int];
   constraint c_if {
     if (en) {
       solve i before j;
@@ -38,6 +40,16 @@ class C;
       foreach (arr[k]) {
         solve i before arr[k];
       }
+    }
+  }
+  constraint c_queue_size {
+    if (en) {
+      solve q.size before i;
+    }
+  }
+  constraint c_assoc_and_var {
+    if (en) {
+      solve m.size, i before j;
     }
   }
 endclass
