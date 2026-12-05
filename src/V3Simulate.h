@@ -744,7 +744,7 @@ private:
     string toStringRecurse(AstNodeExpr* valuep, bool stringArray = false) {
         // Return string representation of a value, or clearOptimizable
         if (const AstConst* const avaluep = VN_CAST(valuep, Const)) {
-            if (stringArray && avaluep->num().isString()) {
+            if (stringArray) {
                 return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::STRING});
             }
             return "'h"s + avaluep->num().displayed(valuep, "%0x");
@@ -1938,10 +1938,10 @@ private:
         checkNodeInfo(nodep);
         iterateChildrenConst(nodep);
         if (m_checkOnly || !optimizable()) return;
-        // Only arrays of strings, converted for %p, print their elements quoted, as at run time
-        const AstNodeDType* const dtypep = nodep->lhsp()->dtypep()->skipRefp();
-        const std::string result = toStringRecurse(
-            fetchValue(nodep->lhsp()), !VN_IS(dtypep, BasicDType) && dtypep->isString());
+        // A string operand here is an array of strings converted for %p, whose elements print
+        // quoted as at run time
+        const std::string result
+            = toStringRecurse(fetchValue(nodep->lhsp()), nodep->lhsp()->isString());
         if (!optimizable()) return;
         AstConst* const resultConstp = new AstConst{nodep->fileline(), AstConst::String{}, result};
         setValue(nodep, resultConstp);
