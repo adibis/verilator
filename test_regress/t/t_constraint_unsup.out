@@ -3,4 +3,22 @@
     9 |   constraint cons { x + 1.0 > 0.0; }
       |                             ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:29:27: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   29 |   constraint c { d[0] == q[0]; }
+      |                           ^
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:30:47: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   30 |   constraint c_cond { (sel ? d[0] : d[1]) == q[0]; }
+      |                                               ^
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:31:38: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   31 |   constraint c_if { if (en) d[1] == q[1]; }
+      |                                      ^
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:32:38: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   32 |   constraint c_impl { en -> q[0] != d[1]; }
+      |                                      ^
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:33:31: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   33 |   constraint c_func { d[1] == f(x); }
+      |                               ^
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:34:50: Unsupported: Unpacked array converted to the opposite range direction in constraint.
+   34 |   constraint c_foreach { foreach (d[i]) d[i] != q[i]; }
+      |                                                  ^
 %Error: Exiting due to
