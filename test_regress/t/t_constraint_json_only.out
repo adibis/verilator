@@ -524,21 +524,21 @@
                "pinsp": [
                 {"type":"SFORMATF","name":"(bvor (bvor (__Vbv (= (select array #x%8x) #x00000002)) (__Vbv (= (select array #x%8x) #x00000004))) (__Vbv (= (select array #x%8x) #x00000006)))","addr":"(WJ)","loc":"d,43:16,43:22","dtypep":"(HB)",
                  "exprsp": [
-                  {"type":"SEL","addr":"(XJ)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,
+                  {"type":"SEL","addr":"(XJ)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,"indexTrunc":true,
                    "fromp": [
                     {"type":"VARREF","name":"i","addr":"(ZJ)","loc":"d,43:13,43:14","dtypep":"(KB)","access":"RD","varp":"(SJ)"}
                   ],
                    "lsbp": [
                     {"type":"CONST","name":"32'h0","addr":"(AK)","loc":"d,43:13,43:14","dtypep":"(T)"}
                   ]},
-                  {"type":"SEL","addr":"(BK)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,
+                  {"type":"SEL","addr":"(BK)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,"indexTrunc":true,
                    "fromp": [
                     {"type":"VARREF","name":"i","addr":"(CK)","loc":"d,43:13,43:14","dtypep":"(KB)","access":"RD","varp":"(SJ)"}
                   ],
                    "lsbp": [
                     {"type":"CONST","name":"32'h0","addr":"(DK)","loc":"d,43:13,43:14","dtypep":"(T)"}
                   ]},
-                  {"type":"SEL","addr":"(EK)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,
+                  {"type":"SEL","addr":"(EK)","loc":"d,43:13,43:14","dtypep":"(YJ)","widthConst":1,"indexTrunc":true,
                    "fromp": [
                     {"type":"VARREF","name":"i","addr":"(FK)","loc":"d,43:13,43:14","dtypep":"(KB)","access":"RD","varp":"(SJ)"}
                   ],
