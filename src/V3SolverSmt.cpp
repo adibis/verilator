@@ -169,6 +169,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
+    // Arrays sized by an always-active class constraint
+    const std::unordered_set<const AstVar*>* m_classSizedArraysp = nullptr;
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
     std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
@@ -1188,9 +1190,49 @@ class ConstraintExprVisitor final : public VNVisitor {
         return exprp;
     }
 
+    // Wrap a read through an index narrower than 32 bits so that an index outside the container
+    // reads the default value (IEEE 1800-2023 7.4.6)
+    AstCond* makeBoundedElementp(AstNodeSel* nodep) {
+        AstNodeExpr* const bitp = nodep->bitp();
+        const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
+        // The size variable is not solved for an array that rand_mode can make state
+        if (!refp || RandomizeMode{.asUQuad = refp->varp()->user1()}.usesMode) return nullptr;
+        if (bitp->width() >= 32 || m_structSel
+            || !nodep->dtypep()->skipRefp()->isIntegralOrPacked() || !m_classSizedArraysp
+            || !m_classSizedArraysp->count(refp->varp())) {
+            return nullptr;
+        }
+        FileLine* const fl = nodep->fileline();
+        AstVar* const sizeVarp = VN_AS(refp->varp()->user4p(), Var);
+        UASSERT_OBJ(sizeVarp, refp, "Class-sized array without a size variable");
+        AstNodeExpr* const sizep
+            = new AstVarRef{fl, VN_AS(sizeVarp->user2p(), NodeModule), sizeVarp, VAccess::READ};
+        sizep->user1(true);
+        bitp->unlinkFrBack();
+        AstNodeExpr* const indexp = bitp->isSigned()
+                                        ? static_cast<AstNodeExpr*>(new AstExtendS{fl, bitp, 32})
+                                        : static_cast<AstNodeExpr*>(new AstExtend{fl, bitp, 32});
+        indexp->user1(bitp->user1());
+        nodep->bitp(indexp);
+        AstLt* const validp = new AstLt{fl, indexp->cloneTreePure(false), sizep};
+        validp->user1(true);
+        VNRelinker relinker;
+        nodep->unlinkFrBack(&relinker);
+        AstCond* const condp = new AstCond{
+            fl, validp, nodep, new AstConst{fl, AstConst::WidthedValue{}, nodep->width(), 0}};
+        condp->dtypeFrom(nodep);
+        condp->user1(true);
+        relinker.relink(condp);
+        return condp;
+    }
+
     // Element of a dynamic array or queue, counted from the front
     void visitElementSel(AstNodeSel* nodep) {
         if (editFormat(nodep)) return;
+        if (AstCond* const condp = makeBoundedElementp(nodep)) {
+            iterate(condp);
+            return;
+        }
         FileLine* const fl = nodep->fileline();
 
         addStringNamePart(nodep->bitp(), "%x");
@@ -3065,7 +3107,9 @@ public:
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
-                                   AstNodeFTask* prepareConstrainedArraysp = nullptr)
+                                   AstNodeFTask* prepareConstrainedArraysp = nullptr,
+                                   const std::unordered_set<const AstVar*>* classSizedArraysp
+                                   = nullptr)
         : m_classp{classp}
         , m_inlineInitBlockp{inlineInitp}
         , m_memberrefInitTaskp{memberrefInitTaskp}
@@ -3075,6 +3119,7 @@ public:
         , m_writtenVars{writtenVars}
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
+        , m_classSizedArraysp{classSizedArraysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
         , m_uniqueNames{uniqueNames} {
         // Pre-pass before SMT lowering: extract conditional disable-soft
@@ -3097,6 +3142,8 @@ class SolverSmtLowering final : public V3SolverLowering {
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
+    // Arrays sized by an always-active class constraint
+    std::unordered_set<const AstVar*> m_classSizedArrays;
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
 
     // METHODS
@@ -4054,6 +4101,18 @@ public:
     void startClass(AstClass*) override {
         m_writtenVars.clear();  // Each class has its own set of written variables
     }
+    // Whether the size is in an unconditional, hard, top-level 'size() == constant' of a
+    // constraint that constraint_mode() never disables, so it is fixed in every solve
+    static bool isAlwaysActiveSize(const AstConstraint* constrp, const AstCMethodHard* sizep) {
+        const RandomizeMode mode = {.asUQuad = constrp->user1()};
+        const AstEq* const eqp = VN_CAST(sizep->aboveLoopp(), Eq);
+        if (mode.usesMode || !eqp
+            || !VN_IS(sizep == eqp->lhsp() ? eqp->rhsp() : eqp->lhsp(), Const)) {
+            return false;
+        }
+        const AstConstraintExpr* const exprp = VN_CAST(eqp->aboveLoopp(), ConstraintExpr);
+        return exprp && !exprp->isSoft() && exprp->aboveLoopp() == constrp;
+    }
     void lowerConstraintMethod(AstNodeModule* modp, AstConstraint* constrp,
                                AstCMethodHard* nodep) override {
         // Replace '.size()' of a constrained array with a solver size variable
@@ -4092,6 +4151,7 @@ public:
                 // to make sure it is always >= 0.
                 constrp->addItemsp(createSizeGteZeroConstraint(fl, sizeVarp));
             }
+            if (isAlwaysActiveSize(constrp, nodep)) m_classSizedArrays.emplace(queueVarp);
             AstVarRef* const sizeVarRefp = new AstVarRef{fl, VN_AS(sizeVarp->user2p(), NodeModule),
                                                          sizeVarp, VAccess::READ};
             sizeVarRefp->user1(true);
@@ -4133,10 +4193,19 @@ public:
                     AstBegin* const holderp = SmtUtil::newItemsHolderp(
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
-                    ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                    ConstraintExprVisitor{classp,
+                                          m_memberMap,
+                                          holderp->declsp(),
+                                          nullptr,
+                                          genp,
+                                          randModeVarp,
+                                          m_writtenVars,
+                                          &m_uniqueConstraintId,
+                                          m_uniqueNames,
+                                          randomizep,
+                                          &sizeArrays,
+                                          prepareArraysTaskp,
+                                          &m_classSizedArrays};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
