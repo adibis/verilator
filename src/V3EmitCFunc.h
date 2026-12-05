@@ -976,9 +976,6 @@ public:
             const size_t npins = nodep->pinspList().size();
             UASSERT_OBJ(npins == 2 || npins == 5, nodep, "Unexpected hard() pin layout");
             filenameArgNum = 2;
-        } else if (nodep->method() == VCMethod::RANDOMIZER_SOFT) {
-            UASSERT_OBJ(nodep->pinspList().size() == 4, nodep, "Unexpected soft() pin layout");
-            filenameArgNum = 1;
         }
         puts("(");
         bool comma = false;
