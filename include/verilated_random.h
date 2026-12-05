@@ -277,6 +277,7 @@ class VlRandomizer VL_NOT_FINAL {
     std::unordered_set<std::string> m_staticVars;  // Names of static rand vars
     int m_index = 0;  // Internal counter for key generation
     std::set<std::string> m_randcVarNames;  // Names of randc variables for cyclic tracking
+    bool m_sizePhase = false;  // Array sizes are solved before the other variables
     std::map<std::string, std::set<uint64_t>>
         m_randcUsedValues;  // Previously used values per randc var (exclusion-based cycling)
     size_t m_randcConstraintHash = 0;  // Hash of constraints when history was valid
@@ -389,6 +390,8 @@ public:
     // Validate the constraints against the current runtime values of every
     // registered rand variable without picking new ones.
     bool next_check_only(VlRNGReseeds& rngr);
+    // Solve for array sizes without consuming randc draws
+    bool next_sizes(VlRNGReseeds& rngr);
 
     // ---  Process the key for associative array  ---
 

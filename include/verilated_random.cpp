@@ -949,6 +949,8 @@ void VlRandomizer::recordRandcValues() {
         const auto varIt = m_vars.find(name);
         if (varIt == m_vars.end()) continue;
         const VlRandomVar& var = *varIt->second;
+        // Exclusions compare scalars, and with a size phase the history is kept between calls
+        if ((m_sizePhase && var.dimension() > 0) || isFrozenVar(name, var)) continue;
         m_randcUsedValues[name].insert(readVarValueU64(var.datap(0), var.width()));
     }
 }
@@ -979,6 +981,15 @@ bool VlRandomizer::hasFrozenVar() const {
 bool VlRandomizer::next_check_only(VlRNGReseeds& rngr) { return nextRandomize(rngr, true); }
 
 bool VlRandomizer::next(VlRNGReseeds& rngr) { return nextRandomize(rngr, false); }
+
+bool VlRandomizer::next_sizes(VlRNGReseeds& rngr) {
+    m_sizePhase = true;
+    std::set<std::string> randcVarNames;
+    std::swap(randcVarNames, m_randcVarNames);
+    const bool ok = nextRandomize(rngr, false);
+    std::swap(randcVarNames, m_randcVarNames);
+    return ok;
+}
 
 bool VlRandomizer::nextRandomize(VlRNGReseeds& rngr, bool checkOnly) {
     // No rand variables: randomize() still checks the constraints (IEEE 1800-2023 18.11.1)
