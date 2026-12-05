@@ -1942,7 +1942,8 @@ private:
         iterateChildrenConst(nodep);
         if (m_checkOnly || !optimizable()) return;
         // A string operand here is an array of strings converted for %p, whose elements print
-        // quoted as at run time; a real operand is an array of reals, whose elements print as reals
+        // quoted as at run time; a real operand is an array of reals, whose elements print as
+        // reals
         const std::string result = toStringRecurse(
             fetchValue(nodep->lhsp()), nodep->lhsp()->isString(), nodep->lhsp()->isDouble());
         if (!optimizable()) return;
