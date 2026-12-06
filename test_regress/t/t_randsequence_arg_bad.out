@@ -1,0 +1,63 @@
+%Error-ENUMVALUE: t/t_randsequence_arg_bad.v:25:21: Implicit conversion to enum 'enum t.e_t' from 'bit[6:0]' (IEEE 1800-2023 6.19.3)
+                                                  : ... note: In instance 't'
+                                                  : ... Suggest use enum's mnemonic, or static cast
+   25 |       main: to_enum(raw) to_int(s) to_int(c) to_arr(raw) to_ref(ig);
+      |                     ^~~
+                  t/t_randsequence_arg_bad.v:17:5: ... Source data type: 'bit[6:0]'
+   17 |     bit [6:0] raw;
+      |     ^~~
+                  t/t_randsequence_arg_bad.v:8:11: ... Target enum data type: 'enum t.e_t'
+    8 |   typedef enum bit [6:0] {
+      |           ^~~~
+                  ... For error description see https://verilator.org/warn/ENUMVALUE?v=latest
+%Error: t/t_randsequence_arg_bad.v:25:33: Function Argument of string type is not implicitly convertible to the destination data type (IEEE 1800-2023 6.16)
+                                        : ... note: In instance 't'
+                                        : ... Source data type: 'string'
+                                        : ... Destination data type: 'int'
+                                        : ... Suggest use an explicit cast to the destination type
+   25 |       main: to_enum(raw) to_int(s) to_int(c) to_arr(raw) to_ref(ig);
+      |                                 ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_randsequence_arg_bad.v:25:36: Function Argument 'class Cls' cannot be assigned to non-class 'int'
+                                        : ... note: In instance 't'
+   25 |       main: to_enum(raw) to_int(s) to_int(c) to_arr(raw) to_ref(ig);
+      |                                    ^~~~~~
+%Error: t/t_randsequence_arg_bad.v:25:53: Function Argument expects 'int$[0:2]', got 'bit[6:0]'
+                                        : ... note: In instance 't'
+   25 |       main: to_enum(raw) to_int(s) to_int(c) to_arr(raw) to_ref(ig);
+      |                                                     ^~~
+%Error: t/t_randsequence_arg_bad.v:25:65: Ref argument requires matching types; port 'v' requires 'int' but connection is 'integer'.
+                                        : ... note: In instance 't'
+   25 |       main: to_enum(raw) to_int(s) to_int(c) to_arr(raw) to_ref(ig);
+      |                                                                 ^~
+%Error: t/t_randsequence_arg_bad.v:41:21: Illegal assignment: types are not assignment compatible (IEEE 1800-2023 7.6)
+                                        : ... note: In instance 't'
+                                        : ... Left-hand data type: 'bit[6:0]'
+                                        : ... Right-hand data type: 'struct t.s_t'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                     ^~
+%Error: t/t_randsequence_arg_bad.v:41:32: Illegal assignment: Array element types are not equivalent (IEEE 1800-2023 6.22.2)
+                                        : ... note: In instance 't'
+                                        : ... Left-hand data type: 'int$[]'
+                                        : ... Right-hand data type: 'byte$[0:1]'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                                ^~
+%Error: t/t_randsequence_arg_bad.v:41:45: Illegal assignment: Array element types are not equivalent (IEEE 1800-2023 6.22.2)
+                                        : ... note: In instance 't'
+                                        : ... Left-hand data type: 'string$[$]'
+                                        : ... Right-hand data type: 'int$[0:1]'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                                             ^~
+%Error: t/t_randsequence_arg_bad.v:41:59: Ref argument requires matching types; port 'v' requires 'bit[6:0]$[1:2]' but connection is 'bit[6:0]$[0:1]'.
+                                        : ... note: In instance 't'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                                                           ^~
+%Error: t/t_randsequence_arg_bad.v:41:73: Ref argument requires matching types; port 'v' requires 'struct t.s_t$[1:2]' but connection is 'struct t.s_t$[0:1]'.
+                                        : ... note: In instance 't'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                                                                         ^~
+%Error: t/t_randsequence_arg_bad.v:41:87: Ref argument requires matching types; port 'v' requires 'bit[7:0]' but connection is 'byte'.
+                                        : ... note: In instance 't'
+   41 |       main: to_enum(st) to_dyn(ba) to_str_q(ia) to_ref_ea(ea) to_ref_sa(sa) to_ref8(ba[0]);
+      |                                                                                       ^
+%Error: Exiting due to
