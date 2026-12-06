@@ -164,6 +164,10 @@ class ConstraintExprVisitor final : public VNVisitor {
     bool m_deferRandModeHoist = false;  // Wait for the complete struct member path
     std::set<std::string>& m_writtenVars;  // Track which variable paths have write_var generated
                                            // (shared across all constraints)
+    // Ids of the variables soft constraints reference, numbered in first use order. Only looked
+    // up: these variables stay in the tree while constraints are lowered
+    std::unordered_map<const AstVar*, uint32_t>& m_softVarIds;
+    std::set<uint32_t>* m_softIdsp = nullptr;  // Ids the current soft constraint references
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
@@ -185,6 +189,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // visit(AstConstraintExpr*), the only visit reaching a variable reference: the other
     // constraint items either move their expressions into one or never iterate them.
     std::set<std::string>* m_constraintVarsp = nullptr;
+    bool m_constraintMatchByText = false;  // Current soft constraint is matched by text
 
     class NestedAccessPath final {
         AstMemberRef* m_topNestedArrayMemberRefp
@@ -375,6 +380,10 @@ class ConstraintExprVisitor final : public VNVisitor {
             list += "\"" + name + "\"";
         }
         return list + "}";
+    }
+    // Id of a variable's declaration, which soft constraints record instead of its paths
+    uint32_t softVarId(const AstVar* varp) {
+        return m_softVarIds.emplace(varp, m_softVarIds.size() + 1).first->second;
     }
 
     static AstNodeExpr* getFromp(const AstNodeExpr* const nodep) {
@@ -924,6 +933,37 @@ class ConstraintExprVisitor final : public VNVisitor {
         return m_classp && varp->lifetime().isStatic() && declClassp
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
+    // Reads a soft constraint emitted on its own before it is lowered. It keeps substring
+    // matching where the solver text of an operand is not exact, and it also references the
+    // variables it reads before the solve, such as dist weights, which never reach the solver path
+    class SoftOperandVisitor final : public VNVisitorConst {
+        ConstraintExprVisitor& m_parent;  // Visitor lowering the constraint
+        void visit(AstNode* nodep) override {
+            if (const AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr)) {
+                if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked()) {
+                    m_parent.m_constraintMatchByText = true;
+                }
+                if (const AstVar* const varp = randVarp(exprp)) {
+                    m_parent.m_softIdsp->insert(m_parent.softVarId(varp));
+                }
+            }
+            iterateChildrenConst(nodep);
+        }
+
+    public:
+        SoftOperandVisitor(ConstraintExprVisitor& parent, AstNodeExpr* exprp)
+            : m_parent{parent} {
+            iterateConst(exprp);
+        }
+    };
+    // The variable of a reference, if it is a rand variable that is not a handle
+    static const AstVar* randVarp(const AstNodeExpr* exprp) {
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        if (!refp || !refp->varp()->isRand()) return nullptr;
+        const AstNodeDType* dtypep = refp->varp()->dtypep()->skipRefp();
+        while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+        return VN_IS(dtypep, ClassRefDType) ? nullptr : refp->varp();
+    }
 
     AstBegin* getInitp(AstVar* const varp, const bool memberrefOrStructSel,
                        AstNodeModule* const classp) const {
@@ -1336,8 +1376,12 @@ class ConstraintExprVisitor final : public VNVisitor {
         UASSERT_OBJ(m_constraintVarsp, nodep,
                     "Variable reference outside a constraint expression");
         if (nodep->user1()) m_constraintVarsp->insert(smtName);
-
-        if (memberRefp) varp = memberRefp->varp();
+        if (memberRefp) {
+            // Keeps substring matching for members, whose paths are formatted at run time
+            m_constraintMatchByText = true;
+            varp = memberRefp->varp();
+        }
+        if (m_softIdsp && nodep->user1()) m_softIdsp->insert(softVarId(varp));
         // The SMT translation assumes bit-vector operands and does not
         // type-check; embedding a real value produces a malformed width.
         // Check the selected field/element's type, not the whole
@@ -1830,6 +1874,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     }
     void visit(AstSel* nodep) override {
         if (editFormat(nodep)) return;
+        // Keeps substring matching where the solver text of a random position is not exact
+        if (nodep->lsbp()->user1()) m_constraintMatchByText = true;
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
         AstNodeExpr* const msbp = new AstSFormatF{
@@ -2533,6 +2579,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         VL_RESTORER(m_constraintVarsp);
         m_constraintVarsp = m_wantSingle ? &m_constraintVars : &vars;
+        std::set<uint32_t> softIds;
+        VL_RESTORER(m_softIdsp);
+        m_softIdsp = nodep->isSoft() && !m_wantSingle ? &softIds : nullptr;
+        VL_RESTORER(m_constraintMatchByText);
+        m_constraintMatchByText = false;
         if (nodep->isDisableSoft()) {
             nodep->replaceWith(buildDisableSoftCallStmt(nodep));
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2552,6 +2603,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
+        if (nodep->isSoft() && !m_wantSingle) SoftOperandVisitor{*this, nodep->exprp()};
         iterateChildren(nodep);
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
@@ -2567,16 +2619,20 @@ class ConstraintExprVisitor final : public VNVisitor {
                           VAccess::READWRITE},
             method, nodep->exprp()->unlinkFrBack()};
         callp->dtypeSetVoid();
-        if (method == VCMethod::RANDOMIZER_HARD) {
-            // hard() pin layout is asserted in EmitCFunc: the variable list is always pin 2
-            callp->addPinsp(
-                new AstCExpr{nodep->fileline(), AstCExpr::Pure{}, constraintVarsList(vars)});
-        }
+        if (m_constraintMatchByText) softIds.clear();
+        std::string ids;
+        for (const uint32_t id : softIds) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
+        // hard() pin layout is asserted in EmitCFunc: the variable list is always pin 2
+        callp->addPinsp(
+            new AstCExpr{nodep->fileline(), AstCExpr::Pure{},
+                         nodep->isSoft() ? "{" + ids + "}" : constraintVarsList(vars)});
         // Pass filename, lineno, and source as separate arguments
         // This allows EmitC to call protect() on filename, similar to VL_STOP
         // Add filename parameter
-        callp->addPinsp(new AstCExpr{nodep->fileline(), AstCExpr::Pure{},
-                                     "\"" + nodep->fileline()->filename() + "\""});
+        if (method == VCMethod::RANDOMIZER_HARD) {
+            callp->addPinsp(new AstCExpr{nodep->fileline(), AstCExpr::Pure{},
+                                         "\"" + nodep->fileline()->filename() + "\""});
+        }
         // Add line number parameter
         const uint32_t lineno = static_cast<uint32_t>(nodep->fileline()->lineno());
         callp->addPinsp(new AstConst{nodep->fileline(), lineno});
@@ -2983,13 +3039,18 @@ class ConstraintExprVisitor final : public VNVisitor {
         } else {
             nodep->v3fatalSrc("Unexpected expression type in disable soft");
         }
+        const AstVar* const varp = randVarp(nodep->exprp());
         AstCMethodHard* const callp = new AstCMethodHard{
             nodep->fileline(),
             new AstVarRef{nodep->fileline(), VN_AS(m_genp->user2p(), NodeModule), m_genp,
                           VAccess::READWRITE},
-            VCMethod::RANDOMIZER_DISABLE_SOFT,
+            varp ? VCMethod::RANDOMIZER_DISABLE_SOFT_VAR : VCMethod::RANDOMIZER_DISABLE_SOFT,
             new AstConst{nodep->fileline(), AstConst::String{}, varName}};
         callp->dtypeSetVoid();
+        // A rand variable is matched by its declaration, with its size variable
+        if (varp) callp->addPinsp(new AstConst{nodep->fileline(), softVarId(varp)});
+        const AstVar* const sizeVarp = varp ? VN_CAST(varp->user4p(), Var) : nullptr;
+        if (sizeVarp) callp->addPinsp(new AstConst{nodep->fileline(), softVarId(sizeVarp)});
         return callp->makeStmt();
     }
 
@@ -3062,6 +3123,7 @@ public:
     explicit ConstraintExprVisitor(AstClass* classp, VMemberMap& memberMap, AstNode* nodep,
                                    AstBegin* inlineInitp, AstVar* genp, AstVar* randModeVarp,
                                    std::set<std::string>& writtenVars,
+                                   std::unordered_map<const AstVar*, uint32_t>& softVarIds,
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
@@ -3073,6 +3135,7 @@ public:
         , m_randModeVarp{randModeVarp}
         , m_memberMap{memberMap}
         , m_writtenVars{writtenVars}
+        , m_softVarIds{softVarIds}
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
@@ -3096,6 +3159,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     // STATE
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
+    std::unordered_map<const AstVar*, uint32_t> m_softVarIds;  // Soft constraint variable ids
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
 
@@ -4133,10 +4197,19 @@ public:
                     AstBegin* const holderp = SmtUtil::newItemsHolderp(
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
-                    ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                    ConstraintExprVisitor{classp,
+                                          m_memberMap,
+                                          holderp->declsp(),
+                                          nullptr,
+                                          genp,
+                                          randModeVarp,
+                                          m_writtenVars,
+                                          m_softVarIds,
+                                          &m_uniqueConstraintId,
+                                          m_uniqueNames,
+                                          randomizep,
+                                          &sizeArrays,
+                                          prepareArraysTaskp};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4401,10 +4474,10 @@ public:
         // class-level size-constrained arrays.
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
-        ConstraintExprVisitor{
-            classp,        m_memberMap,  holderp->declsp(), setupBlockp,
-            localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+        ConstraintExprVisitor{classp,        m_memberMap,  holderp->declsp(),
+                              setupBlockp,   localGenp,    randModeVarp,
+                              m_writtenVars, m_softVarIds, &m_uniqueConstraintId,
+                              m_uniqueNames, nullptr,      &allSizeArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -4556,6 +4629,7 @@ public:
                                   localGenp,
                                   randModeVarp,
                                   m_writtenVars,
+                                  m_softVarIds,
                                   &m_uniqueConstraintId,
                                   m_uniqueNames,
                                   nullptr};
@@ -4605,9 +4679,10 @@ public:
         randomizeFuncp->addStmtsp(setupBlockp);
         {
             expandUniqueElementList(holderp->declsp());
-            ConstraintExprVisitor{
-                nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+            ConstraintExprVisitor{nullptr,       m_memberMap,  holderp->declsp(),
+                                  setupBlockp,   stdrandp,     nullptr,
+                                  m_writtenVars, m_softVarIds, &m_uniqueConstraintId,
+                                  m_uniqueNames, nullptr};
             SmtUtil::replaceWithLowered(holderp);
         }
         AstCExpr* const solverCallp = new AstCExpr{fl};

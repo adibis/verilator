@@ -1532,14 +1532,16 @@ void VlRandomizer::relaxSoftConstraints(VlSolverSession& sess) VL_REQUIRES(sess.
     if (m_softConstraints.empty()) return;
     std::iostream& os = sess.os();
     os << "(push 1)\n";
-    for (const auto& s : m_softConstraints) os << "(assert (= #b1 " << s << "))\n";
+    for (const SoftConstraint& s : m_softConstraints) {
+        os << "(assert (= #b1 " << s.m_constraint << "))\n";
+    }
     os << "(check-sat)\n";
     const VlSolverStatus status = sess.readStatus();
     if (status == VlSolverStatus::SAT || status == VlSolverStatus::FAIL) return;
     os << "(pop 1)\n";
     for (auto it = m_softConstraints.rbegin(); it != m_softConstraints.rend(); ++it) {
         os << "(push 1)\n";
-        os << "(assert (= #b1 " << *it << "))\n";
+        os << "(assert (= #b1 " << it->m_constraint << "))\n";
         os << "(check-sat)\n";
         const VlSolverStatus probe = sess.readStatus();
         if (probe == VlSolverStatus::FAIL) return;
@@ -1790,16 +1792,31 @@ void VlRandomizer::hard(std::string constraint, std::initializer_list<const char
     }
 }
 
-void VlRandomizer::soft(std::string constraint, const char* /*filename*/, uint32_t /*linenum*/,
-                        const char* /*source*/) {
-    m_softConstraints.emplace_back(std::move(constraint));
+void VlRandomizer::soft(std::string constraint, std::initializer_list<uint32_t> varIds,
+                        uint32_t /*linenum*/, const char* /*source*/) {
+    m_softConstraints.push_back({std::move(constraint), varIds});
 }
 
-void VlRandomizer::disable_soft(const std::string& varName) {
+void VlRandomizer::disable_soft(const std::string& varName) { disable_soft_var(varName, 0); }
+
+void VlRandomizer::disable_soft_var(const std::string& varName, uint32_t varId, uint32_t sizeId) {
     // IEEE 1800-2023 18.5.13: Remove all soft constraints referencing the variable
+    const auto hasName = [&](const SoftConstraint& s) {
+        return s.m_constraint.find(varName) != std::string::npos;
+    };
+    // A name that a soft constraint matched by text holds matches all of them by text
+    const bool byText = !varId
+                        || std::any_of(m_softConstraints.begin(), m_softConstraints.end(),
+                                       [&](const SoftConstraint& s) {
+                                           return s.m_varIds.empty() && hasName(s);
+                                       });
+    const auto references = [&](const SoftConstraint& s) {
+        if (byText) return hasName(s);
+        return std::any_of(s.m_varIds.begin(), s.m_varIds.end(),
+                           [&](uint32_t id) { return id == varId || id == sizeId; });
+    };
     m_softConstraints.erase(
-        std::remove_if(m_softConstraints.begin(), m_softConstraints.end(),
-                       [&](const std::string& c) { return c.find(varName) != std::string::npos; }),
+        std::remove_if(m_softConstraints.begin(), m_softConstraints.end(), references),
         m_softConstraints.end());
 }
 
