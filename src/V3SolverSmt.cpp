@@ -1211,13 +1211,37 @@ class ConstraintExprVisitor final : public VNVisitor {
     }
 
     // Whether an associative array registered at construction records its elements again before
-    // each solve: rand, not static, integral elements other than enums, and not kept as recorded
+    // each solve: rand, not static, elements as below, and not kept as recorded
     bool refreshesKeys(const AstVar* const varp) const {
         const AstAssocArrayDType* const dtypep = VN_CAST(varp->dtypeSkipRefp(), AssocArrayDType);
         return dtypep && varp->isRand() && !varp->lifetime().isStatic()
                && !m_refreshKeysp->m_keepTableVars.count(varp)
-               && dtypep->subDTypep()->skipRefp()->isIntegralOrPacked()
-               && !VN_IS(dtypep->subDTypep()->skipRefToEnump(), EnumDType);
+               && refreshableElement(dtypep->subDTypep())
+               // Struct members are recorded with numbered keys, unlike an array keeping raw keys
+               && (dtypep->subDTypep()->skipRefp()->isIntegralOrPacked() || !keepsRawKeys(varp));
+    }
+    // Integral other than an enum, or an unpacked struct whose members are rand, not randc, and,
+    // below any array dimensions, such elements
+    static bool refreshableElement(const AstNodeDType* const dtypep) {
+        if (VN_IS(dtypep->skipRefToEnump(), EnumDType)) return false;
+        const AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
+        if (!structp || structp->packed()) return dtypep->skipRefp()->isIntegralOrPacked();
+        for (const AstMemberDType* const memberp : structp->memberspList()) {
+            const AstNodeDType* leafp = memberp->subDTypep();
+            while (true) {
+                const AstNodeDType* const arrayp = leafp->skipRefp();
+                if (!VN_IS(arrayp, AssocArrayDType) && !VN_IS(arrayp, UnpackArrayDType)
+                    && !VN_IS(arrayp, QueueDType) && !VN_IS(arrayp, DynArrayDType)) {
+                    break;
+                }
+                leafp = arrayp->subDTypep();
+            }
+            if (!memberp->rand().isRandomizable() || memberp->rand().isRandC()
+                || !refreshableElement(leafp)) {
+                return false;
+            }
+        }
+        return true;
     }
     // Refresh once in the randomize() being built, ahead of its solve
     void addRefreshKeys(AstVar* const varp) {
@@ -1240,6 +1264,13 @@ class ConstraintExprVisitor final : public VNVisitor {
         methodp->addPinsp(
             new AstConst{fl, AstConst::Unsized64{},
                          static_cast<uint64_t>(varp->dtypep()->dimensions(false).second)});
+        // Struct members are registered again, under the array's rand_mode
+        const RandomizeMode randMode = {.asUQuad = varp->user1()};
+        const AstStructDType* const structp
+            = VN_CAST(varp->dtypep()->skipRefp()->subDTypep()->skipRefp(), StructDType);
+        if (randMode.usesMode && structp && !structp->packed()) {
+            methodp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, randMode.index});
+        }
         newInitBlockp(taskp)->addStmtsp(methodp->makeStmt());
     }
 

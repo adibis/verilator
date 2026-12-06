@@ -252,7 +252,8 @@ class RandomizeMarkVisitor final : public VNVisitor {
     AstClass* m_classp = nullptr;  // Current class
     AstNode* m_constraintExprGenp = nullptr;  // Current constraint or constraint if expression
     // Associative arrays a constraint reads through an index depending on a randomized variable
-    // or whose size() it reads, and members of classes whose objects are copied
+    // or, for integral elements, whose size() it reads, and members of classes whose objects are
+    // copied
     std::unordered_set<const AstVar*> m_keepTableVars;
     // Associative arrays named whole in a unique constraint, of a class or of a with clause
     std::unordered_set<const AstVar*> m_uniqueArrays;
@@ -917,7 +918,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstCMethodHard* nodep) override {
         visit(static_cast<AstNodeExpr*>(nodep));
         const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
-        if (refp && m_constraintExprGenp && nodep->method() == VCMethod::ASSOC_SIZE) {
+        if (!refp || !m_constraintExprGenp || nodep->method() != VCMethod::ASSOC_SIZE) return;
+        // The size solve records integral elements again, not struct members
+        if (refp->varp()->dtypeSkipRefp()->subDTypep()->skipRefp()->isIntegralOrPacked()) {
             m_keepTableVars.emplace(refp->varp());
         }
     }

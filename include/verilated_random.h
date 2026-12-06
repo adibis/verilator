@@ -278,6 +278,10 @@ class VlRandomizer VL_NOT_FINAL {
     ArrayInfoMap m_arr_vars;  // Tracks each element in array structures for iteration
     // Elements recorded at construction of arrays since recorded from their current keys
     std::map<std::string, ArrayInfoMap> m_constructedTables;
+    using ConstructedMembers
+        = std::pair<std::map<std::string, std::shared_ptr<const VlRandomVar>>, ArrayInfoMap>;
+    // Struct members recorded at construction of arrays since recorded from their current keys
+    std::map<std::string, ConstructedMembers> m_constructedMembers;
     static constexpr int MAX_REFRESHED_KEYS = 64;  // Largest array whose keys are recorded
     static constexpr size_t INDEX_BYTES = 16;  // String key bytes the 128-bit solver index holds
     mutable std::unordered_map<std::string, uint64_t> m_stringKeyIds;  // Long or NUL key numbers
@@ -617,7 +621,8 @@ public:
     // keys unnumbered with a key the solver cannot index exactly gets back the elements
     // recorded at construction.
     template <typename T_Key, typename T_Value>
-    void refresh_keys(VlAssocArray<T_Key, T_Value>& var, const std::string& name, int dimension) {
+    typename std::enable_if<!VlContainsCustomStruct<T_Value>::value, void>::type
+    refresh_keys(VlAssocArray<T_Key, T_Value>& var, const std::string& name, int dimension) {
         bool refresh = var.size() <= MAX_REFRESHED_KEYS;
         if (refresh && m_vars.at(name)->m_rawKeys) {
             for (const auto& item : var) {
@@ -646,6 +651,41 @@ public:
             m_constructedTables.erase(constructedIt);
         }
         m_vars.at(name)->clearCountCache();
+    }
+    // An array of structs registers each member of each element under "name.key.member"
+    template <typename T_Key, typename T_Value>
+    typename std::enable_if<VlContainsCustomStruct<T_Value>::value, void>::type
+    refresh_keys(VlAssocArray<T_Key, T_Value>& var, const std::string& name, int dimension,
+                 std::uint32_t randmodeIdx = std::numeric_limits<std::uint32_t>::max()) {
+        const bool refresh = var.size() <= MAX_REFRESHED_KEYS;
+        auto constructedIt = m_constructedMembers.find(name);
+        if (!refresh && constructedIt == m_constructedMembers.end()) return;
+        const std::string prefix = name + ".";
+        if (constructedIt == m_constructedMembers.end()) {
+            constructedIt = m_constructedMembers.emplace(name, ConstructedMembers{}).first;
+            moveWithPrefix(m_vars, prefix, &constructedIt->second.first);
+            moveWithPrefix(m_arr_vars, prefix, &constructedIt->second.second);
+        } else {
+            moveWithPrefix(m_vars, prefix);
+            moveWithPrefix(m_arr_vars, prefix);
+        }
+        if (refresh) {
+            record_struct_arr(var, name, dimension, {}, {}, randmodeIdx);
+        } else {
+            m_vars.insert(constructedIt->second.first.begin(), constructedIt->second.first.end());
+            m_arr_vars.insert(constructedIt->second.second.begin(),
+                              constructedIt->second.second.end());
+            m_constructedMembers.erase(constructedIt);
+        }
+    }
+    // Remove the entries under a name prefix, moving them to another map when one is given
+    template <typename T_Map>
+    static void moveWithPrefix(T_Map& map, const std::string& prefix, T_Map* intop = nullptr) {
+        auto it = map.lower_bound(prefix);
+        while (it != map.end() && !it->first.compare(0, prefix.size(), prefix)) {
+            if (intop) intop->insert(*it);
+            it = map.erase(it);
+        }
     }
     // Whether the 128-bit solver index of a string key tells it apart from every other key
     static bool exactKey(const std::string& key) {

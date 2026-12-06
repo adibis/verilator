@@ -76,6 +76,72 @@ class Modes;
   constraint r {foreach (rc[k]) rc[k] != 0;}
 endclass
 
+typedef struct {
+  rand bit [6:0] f;
+  rand bit [32:0] g;
+} pair_t;
+
+typedef struct {
+  rand pair_t p;
+  rand bit [4:0] h;
+} nest_t;
+
+typedef struct {
+  rand bit [6:0] f;
+  rand bit [4:0] a[3];
+  rand bit [3:0] q[$];
+  rand bit [3:0] m[string];
+} arrays_t;
+
+typedef struct {rand pair_t m[int];} outer_t;
+
+class Structs;
+  rand pair_t ps[int], pk[string];
+  rand nest_t ns[longint];
+  rand arrays_t as[int];
+  rand outer_t os[int];
+  rand pair_t sz[int] = '{11: '{default: 0}};
+  constraint c {
+    foreach (ps[k]) {
+      ps[k].f == 7'(k + 1);
+      ps[k].g == 33'(k) * 2;
+    }
+    foreach (pk[k]) pk[k].f == 7'(k.len());
+    foreach (ns[k]) {
+      ns[k].p.f == 7'(k);
+      ns[k].h == 5'(k + 2);
+    }
+    foreach (as[k]) {
+      as[k].f == 7'(k);
+      as[k].a[1] == 5'(k + 1);
+    }
+    foreach (os[k]) foreach (os[k].m[j]) os[k].m[j].f == 7'(k + j);
+    sz.size() == 2;
+    foreach (sz[k]) sz[k].f == 7'(k + 50);
+  }
+endclass
+
+class DerivedStructs extends Structs;
+  constraint d {foreach (ps[k]) ps[k].f != 0;}
+endclass
+
+class UniqueStructs;
+  rand pair_t uq[string] = '{"abcdefghijklmnop_1": '{default: 0}};
+  constraint c {
+    unique {uq};
+    foreach (uq[k]) uq[k].f inside {[1 : 9]};
+  }
+endclass
+
+class LinkedStructs;
+  rand pair_t sp[int] = '{0: '{default: 0}};
+  rand bit [6:0] x;
+  constraint c {
+    x inside {[1 : 9]};
+    sp[0].f == x;
+  }
+endclass
+
 typedef enum bit [2:0] {
   EA = 1,
   EB = 3
@@ -104,6 +170,47 @@ endclass
 class Copied;
   rand bit [6:0] cp[int] = '{2: 0};
   constraint c {foreach (cp[k]) cp[k] == 7'(k);}
+endclass
+
+typedef struct packed {
+  bit [3:0] hi;
+  bit [2:0] lo;
+} packed_t;
+
+typedef struct {
+  rand bit [6:0] f;
+  rand bit [6:0] m[string];
+  rand bit [3:0] d[];
+  bit [6:0] n;
+  rand e_t e;
+} members_t;
+
+typedef struct {
+  randc bit [1:0] r;
+  rand bit [3:0] g;
+} cyclic_t;
+
+typedef struct {
+  rand bit [6:0] f;
+  rand e_t e;
+} enums_t;
+
+class Members;
+  rand packed_t pp[int];
+  rand members_t ms[int];
+  rand cyclic_t cs[int];
+  rand enums_t es[int];
+  constraint c {
+    foreach (pp[k]) pp[k].lo == 3'(k);
+    foreach (ms[k]) ms[k].f == 4;
+    foreach (cs[k]) cs[k].g == 4'(k);
+    foreach (es[k]) es[k].f == 7'(k);
+  }
+  function new;
+    ms[1].f = 0;
+    cs[5].g = 0;
+    es[6].f = 0;
+  endfunction
 endclass
 
 class Reduced;
@@ -154,6 +261,11 @@ module t;
     automatic Copied copied = new, copy;
     automatic Linked linked = new, big = new;
     automatic Reduced reduced = new;
+    automatic DerivedStructs structs = new;
+    automatic LinkedStructs linkeds = new, bigs = new;
+    automatic Members members = new;
+    automatic UniqueStructs uniques = new;
+    automatic outer_t outer;
     automatic int ok;
 
     keys.si = '{-9: 0, 40: 0};
@@ -237,6 +349,51 @@ module t;
     `checkd(modes.m[3], modes.x);
     `checkd(Modes::sm[8], 9);
 
+    structs.ps = '{3: '{default: 0}, -4: '{default: 0}};
+    structs.pk["abc"] = '{default: 0};
+    structs.ns[64'h1_0000_0005] = '{default: 0};
+    structs.as[6] = '{f: 0, a: '{default: 0}, q: '{4'd1, 4'd2}, m: '{"key": 0}};
+    outer.m = '{2: '{default: 0}, -1: '{default: 0}};
+    structs.os[3] = outer;
+    structs.sz[-7] = '{default: 0};
+    ok = structs.randomize();
+    `checkd(ok, 1);
+    `checkd(structs.ps[3].f, 4);
+    `checkd(structs.ps[3].g, 6);
+    `checkd(structs.ps[-4].f, 7'(-3));
+    `checkd(structs.pk["abc"].f, 3);
+    `checkd(structs.ns[64'h1_0000_0005].p.f, 5);
+    `checkd(structs.ns[64'h1_0000_0005].h, 7);
+    `checkd(structs.as[6].f, 6);
+    `checkd(structs.as[6].a[1], 7);
+    `checkd(structs.as[6].q.size(), 2);
+    `checkd(structs.as[6].m.size(), 1);
+    `checkd(structs.os[3].m[2].f, 5);
+    `checkd(structs.os[3].m[-1].f, 2);
+    `checkd(structs.sz[-7].f, 43);
+    `checkd(structs.sz[11].f, 61);
+    structs.ps.delete(-4);
+    structs.ps[9] = '{default: 0};
+    ok = structs.randomize() with {ps[9].g == 18;};
+    `checkd(ok, 1);
+    `checkd(structs.ps.size(), 2);
+    `checkd(structs.ps[9].f, 10);
+    structs.ps.rand_mode(0);
+    structs.ps[20] = '{f: 21, g: 40};
+    ok = structs.randomize();
+    `checkd(ok, 1);
+    `checkd(structs.ps[20].g, 40);
+    for (int k = 100; k < 170; ++k) bigs.sp[k] = '{default: 0};
+    ok = bigs.randomize();
+    `checkd(ok, 1);
+    `checkd(bigs.sp[0].f, bigs.x);
+    ok = linkeds.randomize();
+    `checkd(ok, 1);
+    for (int k = 100; k < 170; ++k) linkeds.sp[k] = '{default: 0};
+    ok = linkeds.randomize();
+    `checkd(ok, 1);
+    `checkd(linkeds.sp[0].f, linkeds.x);
+
     keys.st[$sformatf("%c%s", 8'h00, "z")] = 0;
     ok = keys.randomize();
     `checkd(ok, 1);
@@ -273,6 +430,18 @@ module t;
     `checkd(linked.a[1], linked.x);
     `checkd(linked.s["x"], linked.x);
     `checkd(linked.z[5], linked.x);
+    members.pp[3] = '0;
+    members.pp.rand_mode(1);
+    ok = members.randomize();
+    `checkd(ok, 1);
+    `checkd(members.pp[3].lo, 3);
+    `checkd(members.ms[1].f, 4);
+    `checkd(members.cs[5].g, 5);
+    `checkd(members.es[6].f, 6);
+    uniques.uq["abcdefghijklmnop_2"] = '{default: 0};
+    ok = uniques.randomize();
+    `checkd(ok, 1);
+    if (uniques.uq["abcdefghijklmnop_1"].f < 1 || uniques.uq["abcdefghijklmnop_1"].f > 9) `stop;
     reduced.r1[9] = 0;
     reduced.r2[9] = 0;
     reduced.r3[9] = 0;
