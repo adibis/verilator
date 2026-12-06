@@ -47,7 +47,111 @@ class Case5;
   constraint c_hard {x > 10;}
 endclass
 
+class Case6Inner;
+  rand bit [6:0] z;
+endclass
+class Case6Base;
+  rand bit [6:0] q = 7'd5, w;
+  constraint c_base {soft q == 7'd5 && w == 7'd9;}
+endclass
+class Case6 extends Case6Base;
+  rand bit [6:0] num, den, aa, a, x, q, samples[];
+  rand Case6Inner other;
+  function new;
+    other = new;
+    super.q.rand_mode(0);
+  endfunction
+  constraint c_kept {
+    den == 7'd3;
+    soft num / den == 7'd3;
+    soft aa == 7'd9;
+    disable soft x;
+    disable soft q;
+  }
+  constraint c_dropped {
+    samples.size() inside {[1 : 3]};
+    soft a == 7'd5;
+    soft other.z == 7'd5;
+    soft samples.size() == 2;
+    disable soft a;
+    disable soft other;
+    disable soft samples;
+  }
+endclass
+
+class Case7;
+  rand bit [6:0] data, x;
+  rand bit [2:0] idx;
+  constraint c_bit {idx == 3'd5; soft data == 7'h20; soft data[idx] == 1'b1; disable soft x;}
+endclass
+class Case8;
+  rand bit [3:0] t, w, u;
+  rand bit [7:0] pt, pw, pn;
+  constraint c_tw {t == 4'd15; w == 4'd15; u == 4'd15;}
+  constraint c_dist {
+    soft pt dist {8'd104 := t, 8'd9 := 1};
+    soft pw dist {8'd104 := w, 8'd9 := 1};
+    soft pn dist {8'd104 := u, 8'd9 := 1};
+    disable soft t;
+    disable soft w;
+  }
+endclass
+
 module t;
+  initial begin
+    automatic Case7 c7 = new;
+    automatic Case8 c8 = new;
+    automatic int nt = 0, nw = 0, nu = 0;
+    int ok;
+    c8.t = 15;
+    c8.w = 15;
+    c8.u = 15;
+    repeat (200) begin
+      ok = c8.randomize();
+      `checkd(ok, 1)
+      if (c8.pt == 104) ++nt;
+      if (c8.pw == 104) ++nw;
+      if (c8.pn == 104) ++nu;
+    end
+    if (nt > 150 || nw > 150 || nu < 150) `stop;
+    repeat (20) begin
+      ok = c7.randomize();
+      `checkd(ok, 1)
+      `checkd(c7.data, 7'h20)
+    end
+  end
+
+  initial begin
+    automatic Case6 c6 = new;
+    int ok;
+    int a_seen[int], z_seen[int];
+    repeat (40) begin
+      ok = c6.randomize();
+      `checkd(ok, 1)
+      `checkd(c6.num / c6.den, 3)
+      `checkd(c6.aa, 9)
+      `checkd(c6.w, 9)
+      a_seen[int'(c6.a)] = 1;
+      z_seen[int'(c6.other.z)] = 1;
+      ok = c6.randomize() with {samples.size() == 2;};
+      `checkd(ok, 1)
+      `checkd(c6.samples.size(), 2)
+      `checkd(c6.aa, 9)
+    end
+    if (a_seen.num() < 2 || z_seen.num() < 2) `stop;
+  end
+
+  // disable soft on variables randomized by std::randomize()
+  initial begin
+    bit [3:0] x, y;
+    int ok;
+    repeat (10) begin
+      ok = std::randomize(x, y) with {soft x == 4'd5; soft y == 4'd6; disable soft x; x != 4'd5;};
+      `checkd(ok, 1)
+      `checkd(y, 4'd6)
+    end
+  end
+
   Case1 c1;
   Case2 c2;
   Case3 c3;
