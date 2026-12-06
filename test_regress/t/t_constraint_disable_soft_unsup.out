@@ -1,0 +1,14 @@
+%Error-UNSUPPORTED: t/t_constraint_disable_soft_unsup.v:17:21: Unsupported: disable soft of an element, member or bit select
+                                                             : ... note: In instance 't'
+   17 |     disable soft arr[1];
+      |                     ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_disable_soft_unsup.v:18:19: Unsupported: disable soft of an element, member or bit select
+                                                             : ... note: In instance 't'
+   18 |     disable soft v[2];
+      |                   ^
+%Error-UNSUPPORTED: t/t_constraint_disable_soft_unsup.v:19:20: Unsupported: disable soft of an element, member or bit select
+                                                             : ... note: In instance 't'
+   19 |     disable soft s.f;
+      |                    ^
+%Error: Exiting due to

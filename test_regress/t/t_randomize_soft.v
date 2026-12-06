@@ -47,6 +47,7 @@ class Case5;
   constraint c_hard {x > 10;}
 endclass
 
+typedef struct {rand bit [6:0] f;} case6_st;
 class Case6Inner;
   rand bit [6:0] z;
 endclass
@@ -55,7 +56,8 @@ class Case6Base;
   constraint c_base {soft q == 7'd5 && w == 7'd9;}
 endclass
 class Case6 extends Case6Base;
-  rand bit [6:0] num, den, aa, a, x, q, samples[];
+  rand bit [6:0] num, den, aa, a, x, f, q, samples[];
+  rand case6_st s;
   rand Case6Inner other;
   function new;
     other = new;
@@ -65,7 +67,9 @@ class Case6 extends Case6Base;
     den == 7'd3;
     soft num / den == 7'd3;
     soft aa == 7'd9;
+    soft s.f == 7'd5;
     disable soft x;
+    disable soft f;
     disable soft q;
   }
   constraint c_dropped {
@@ -97,12 +101,129 @@ class Case8;
   }
 endclass
 
+class Case9;
+  rand bit [6:0] sel, x, r, v, arr[], odd[];
+  rand bit [1:0] di;
+  constraint c_dyn {
+    arr.size() == 4;
+    foreach (arr[i]) arr[i] == 7'(i + 10);
+    di == 2'd2;
+    soft r == 7'd12;
+    soft r == arr[di];
+    disable soft sel;
+  }
+  constraint c_empty {odd.size() == 0; soft v == 7'd9; soft odd.sum() == 7'd0; disable soft x;}
+endclass
+
+// Soft compares with a whole state array next to a disabled variable
+class Case10;
+  rand bit [3:0] f[4], b;
+  bit [3:0] g[4] = '{4'd1, 4'd0, 4'd1, 4'd1};
+  constraint c_s {soft f == g; soft b == 4'd3; soft b inside {g};}
+  constraint c_h {foreach (f[i]) f[i] inside {[0 : 1]};}
+endclass
+
+// A preference on the size of an array, disabled by a subclass
+class Case11Base;
+  rand bit [6:0] samples[];
+  rand bit [6:0] score;
+  constraint prefs {soft score == 7'd7; soft samples.size() == 2 && score == 7'd9;}
+endclass
+class Case11 extends Case11Base;
+  constraint d {disable soft super.samples;}
+endclass
+
+// Soft reads through a random index next to a disabled variable
+class Case13;
+  rand bit [6:0] x, y, z, w, v, r[4];
+  bit [6:0] s[4] = '{7'd1, 7'd2, 7'd3, 7'd4};
+  rand bit [1:0] idx;
+  constraint c_s {soft y == s[idx]; soft z == r[idx]; soft w == s[1];}
+  constraint c_h {idx == 2'd2;}
+  constraint c_f {if (idx == 2'd2) soft v == 7'd5;}
+endclass
+
+// Soft compares of two rand arrays next to a disabled variable stay when they can only need to
+// hold, but not next to compares that can also need to fail
+class Case12;
+  rand bit [3:0] p[2], q[2], b, y;
+  constraint c_s {soft p == q; soft (p == q) && (y == 4'd2);}
+endclass
+class Case12Text extends Case12;
+  rand bit [3:0] m[2][2], n[2][2];
+  rand bit c;
+  constraint c_t {
+    soft (p == q) || c;
+    soft c ? (p == q) : (y == 4'd1);
+    soft m[0] == n[0];
+    soft (p == q) ? (y == 4'd2) : (y == 4'd3);
+    soft (p == q) != 1'b0;
+  }
+endclass
+
+// Soft reads of a rand sub-object's members next to disabled variables of similar names, and
+// a member disabled through another handle to its object
+class Case14Inner;
+  rand bit [6:0] bb, b, cc[3], dd[3], hz;
+  rand bit [1:0] i;
+  rand Case6Inner lf = new;
+  constraint c_i {i < 3;}
+endclass
+class Case14;
+  rand Case14Inner h, g, ha[2];
+  rand bit [6:0] b, bb, z;
+  function new;
+    h = new;
+    g = h;
+    foreach (ha[k]) ha[k] = new;
+  endfunction
+  constraint c_s {
+    soft h.bb == 7'd5;
+    soft h.cc[h.i] == 7'd6;
+    soft h.cc == h.dd;
+    soft h.b == 7'd7;
+    soft h.lf.z == 7'd4;
+    soft ha[1].hz == 7'd8;
+    disable soft b;
+    disable soft bb;
+    disable soft z;
+    disable soft g.b;
+    disable soft ha[1].hz;
+  }
+endclass
+
 module t;
+  initial begin
+    automatic Case14 c14 = new;
+    int ok;
+    int b_seen[int], hz_seen[int];
+    repeat (20) begin
+      ok = c14.randomize();
+      `checkd(ok, 1)
+      `checkd(c14.h.bb, 7'd5)
+      `checkd(c14.h.cc[c14.h.i], 7'd6)
+      `checkd(c14.h.cc == c14.h.dd, 1)
+      `checkd(c14.h.lf.z, 7'd4)
+      b_seen[int'(c14.h.b)] = 1;
+      hz_seen[int'(c14.ha[1].hz)] = 1;
+    end
+    if (b_seen.num() < 2 || hz_seen.num() < 2) `stop;
+  end
+
   initial begin
     automatic Case7 c7 = new;
     automatic Case8 c8 = new;
+    automatic Case9 c9 = new;
+    automatic Case10 c10 = new;
+    automatic Case11 c11 = new;
+    automatic Case12 c12 = new;
+    automatic Case12Text c12t = new;
+    int y_seen[int];
+    automatic Case13 c13 = new;
     automatic int nt = 0, nw = 0, nu = 0;
     int ok;
+    c11.samples = new[2];
+    c13.r.rand_mode(0);
     c8.t = 15;
     c8.w = 15;
     c8.u = 15;
@@ -118,7 +239,29 @@ module t;
       ok = c7.randomize();
       `checkd(ok, 1)
       `checkd(c7.data, 7'h20)
+      ok = c9.randomize();
+      `checkd(ok, 1)
+      `checkd(c9.r, 7'd12)
+      `checkd(c9.v, 7'd9)
+      ok = c10.randomize() with {disable soft b; b == 4'd9;};
+      `checkd(ok, 1)
+      `checkd(c10.b, 4'd9)
+      ok = c11.randomize() with {this.samples.size() inside {[1 : 3]};};
+      `checkd(ok, 1)
+      `checkd(c11.score, 7'd7)
+      ok = c12.randomize() with {disable soft b;};
+      `checkd(ok, 1)
+      `checkd(c12.p == c12.q, 1)
+      `checkd(c12.y, 4'd2)
+      ok = c12t.randomize() with {disable soft b;};
+      `checkd(ok, 1)
+      y_seen[int'(c12t.y)] = 1;
+      ok = c13.randomize() with {disable soft x; x == 7'd9;};
+      `checkd(ok, 1)
+      `checkd(c13.w, 7'd2)
+      `checkd(c13.v, 7'd5)
     end
+    if (y_seen.num() < 2) `stop;
   end
 
   initial begin
@@ -130,6 +273,7 @@ module t;
       `checkd(ok, 1)
       `checkd(c6.num / c6.den, 3)
       `checkd(c6.aa, 9)
+      `checkd(c6.s.f, 5)
       `checkd(c6.w, 9)
       a_seen[int'(c6.a)] = 1;
       z_seen[int'(c6.other.z)] = 1;
