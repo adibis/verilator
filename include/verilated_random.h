@@ -98,6 +98,7 @@ public:
     }
     mutable std::map<std::string, int> count_cache;
     mutable uint64_t m_epoch = 0;  // Randomizer epoch of the latest registration
+    mutable bool m_follows = false;  // Registered by a registration that follows storage
     void clearCountCache() const { count_cache.clear(); }
     int countMatchingElements(const ArrayInfoMap& arr_vars, const std::string& base_name) const {
         if (VL_LIKELY(count_cache.find(base_name) != count_cache.end()))
@@ -511,12 +512,14 @@ public:
         if (!varp) {
             // TODO: make_unique once VlRandomizer is per-instance not per-ref
             varp = std::make_shared<const VlRandomVar>(name, width, &var, dimension, randmodeIdx);
+            varp->m_follows = m_followStorage;
         } else if (varp->dimension() == 0 && varp->datap(0) != &var) {
             if (varp->m_epoch == m_epoch) {
                 m_sharedNames.insert(name);
             } else if (m_followStorage && !m_sharedNames.count(name)) {
                 varp = std::make_shared<const VlRandomVar>(name, width, &var, dimension,
                                                            randmodeIdx);
+                varp->m_follows = true;
             }
         }
         varp->m_epoch = m_epoch;
