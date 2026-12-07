@@ -139,6 +139,58 @@ class FrozenHolder;
   constraint c {h.x == 8'd5;}
 endclass
 
+class ArrHolder;
+  rand Sub fa[3];
+  rand bit [3:0] y;
+  constraint c {foreach (fa[i]) fa[i].x == 7'(y) + 7'(i);}
+endclass
+
+class ArrBase;
+  rand Sub fa[2];
+  function new;
+    foreach (fa[i]) fa[i] = new;
+  endfunction
+endclass
+
+class ArrDerived extends ArrBase;
+  constraint c {foreach (fa[i]) fa[i].x == 7'd30 + 7'(i);}
+endclass
+
+class AliasHolder;
+  rand Sub fa[2];
+  bit conflict;
+  constraint c {
+    fa[0].x < 7'd10;
+    fa[1].x > 7'd5;
+    conflict -> fa[1].x > 7'd20;
+  }
+endclass
+
+class EnumArrHolder;
+  rand EnumSub ea[2];
+  constraint c {foreach (ea[i]) ea[i].e == EnumSub::E1;}
+  function new;
+    foreach (ea[i]) ea[i] = new;
+  endfunction
+endclass
+
+class ModeArrHolder;
+  rand Sub fa[2];
+  rand bit [3:0] y;
+  constraint c {foreach (fa[i]) fa[i].x == 7'd2 + 7'(i);}
+  function new;
+    foreach (fa[i]) fa[i] = new;
+  endfunction
+endclass
+
+class StaticArrHolder;
+  static rand Sub sa[2];
+  constraint c {foreach (sa[i]) sa[i].x == 7'd60 + 7'(i);}
+  function new;
+    if (sa[0] == null) foreach (sa[i]) sa[i] = new;
+  endfunction
+endclass
+
 module t;
   initial begin
     Holder o;
@@ -323,6 +375,104 @@ module t;
       `checkd(ok, 1);
       `checkd(s2.x, 9);
     end
+  end
+
+  // Elements of a fixed-size rand handle array created or replaced after construction
+  initial begin
+    ArrHolder o;
+    Sub old, n;
+    SubDerived sd;
+    int ok;
+    o = new;
+    foreach (o.fa[i]) o.fa[i] = new;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(o.fa[2].x, 7'(o.y) + 7'd2);
+    old = o.fa[1];
+    old.x = 0;
+    n = new;
+    o.fa[1] = n;
+    sd = new;
+    o.fa[2] = sd;
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(n.x, 7'(o.y) + 7'd1);
+      `checkd(sd.x, 7'(o.y) + 7'd2);
+    end
+    `checkd(old.x, 0);
+    o.fa[0] = sd;
+    o.fa[2] = old;
+    ok = o.randomize() with {y == 4'd5;};
+    `checkd(ok, 1);
+    `checkd(sd.x, 7'd5);
+    `checkd(old.x, 7'd7);
+  end
+
+  // The array is declared in a base class and constrained in a derived class
+  initial begin
+    ArrDerived o;
+    ArrBase b;
+    Sub n;
+    int ok;
+    o = new;
+    b = o;
+    n = new;
+    o.fa[1] = n;
+    ok = b.randomize();
+    `checkd(ok, 1);
+    `checkd(o.fa[0].x, 7'd30);
+    `checkd(n.x, 7'd31);
+  end
+
+  // Two elements referring to one object constrain the same member
+  initial begin
+    AliasHolder o;
+    int ok;
+    o = new;
+    o.fa[0] = new;
+    o.fa[1] = o.fa[0];
+    repeat (10) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(o.fa[0].x > 7'd5 && o.fa[0].x < 7'd10, 1);
+    end
+    o.conflict = 1;
+    ok = o.randomize();
+    `checkd(ok, 0);
+  end
+
+  // An element class with an enum member keeps the binding made at construction
+  initial begin
+    EnumArrHolder o;
+    int ok;
+    o = new;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(o.ea[1].e, EnumSub::E1);
+  end
+
+  // A class with rand_mode() state keeps the binding made at construction
+  initial begin
+    ModeArrHolder o;
+    int ok;
+    o = new;
+    o.y = 4'd11;
+    o.y.rand_mode(0);
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(o.fa[1].x, 7'd3);
+    `checkd(o.y, 4'd11);
+  end
+
+  // A static array keeps the binding made at construction
+  initial begin
+    StaticArrHolder o;
+    int ok;
+    o = new;
+    ok = o.randomize();
+    `checkd(ok, 1);
+    `checkd(StaticArrHolder::sa[1].x, 7'd61);
   end
 
   initial begin

@@ -933,14 +933,17 @@ class ConstraintExprVisitor final : public VNVisitor {
     // Whether the solver variable of a sub-object member may follow the handles of its path to
     // the objects they refer to: no rand_mode can exclude a part of the path, and the object
     // has no enum member
-    static bool followsHandles(const AstMemberRef* memberRefp) {
-        for (const AstClass* classp = VN_CAST(memberRefp->varp()->user2p(), Class); classp;
-             classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
+    static bool hasRandEnumPart(const AstClass* classp) {
+        for (; classp; classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
             for (const AstNode* itemp = classp->membersp(); itemp; itemp = itemp->nextp()) {
                 const AstVar* const varp = VN_CAST(itemp, Var);
-                if (varp && varp->isRand() && hasEnumPart(varp->dtypep())) return false;
+                if (varp && varp->isRand() && hasEnumPart(varp->dtypep())) return true;
             }
         }
+        return false;
+    }
+    static bool followsHandles(const AstMemberRef* memberRefp) {
+        if (hasRandEnumPart(VN_CAST(memberRefp->varp()->user2p(), Class))) return false;
         // The path is a MemberRef chain down to a variable reference
         const AstNodeExpr* exprp = memberRefp;
         while (true) {
@@ -1026,6 +1029,13 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     }
 
+    // Whether the members of the elements of a fixed-size rand handle array may follow the
+    // elements to the objects they refer to, under the same conditions as a sub-object member
+    static bool followsElements(const AstVar* const varp, AstClass* const elemClassp) {
+        return VN_IS(varp->dtypep()->skipRefp(), UnpackArrayDType) && !varp->lifetime().isStatic()
+               && !RandModeVars::randModeVarp(VN_AS(varp->user2p(), NodeModule))
+               && !RandModeVars::randModeVarp(elemClassp) && !hasRandEnumPart(elemClassp);
+    }
     void createSolverArrayHandle(AstVar* const varp, AstClassRefDType* elemClassRefDtp,
                                  AstNodeModule* const classOrPackagep,
                                  const bool isUnpackedClassRefArray,
@@ -1083,12 +1093,11 @@ class ConstraintExprVisitor final : public VNVisitor {
             new AstAdd{fl, new AstConst{fl, 1}, new AstVarRef{fl, iterVarp, VAccess::READ}}});
 
         varp->user3(true);
-        AstBegin* initp = m_inlineInitBlockp;
-        if (!initp) {
-            AstNodeFTask* const taskp = VN_AS(m_memberMap.findMember(varClassp, "new"), NodeFTask);
-            UASSERT_OBJ(taskp, varClassp, "No new() in class");
-            initp = newInitBlockp(taskp);
-        }
+        // Elements may be replaced after construction, so following elements are bound on each
+        // call, in the randomize() of the class whose constraint reads them
+        const bool follows = followsElements(varp, elemClassp);
+        AstBegin* const initp = getInitp(varp, follows, follows ? m_classp : varClassp);
+        if (follows) initp->addStmtsp(newFollowStorageStmtp(fl, true));
         // At the beginning, so declared before referenced
         initp->addDeclsp(iterVarp);
         if (assocDtp) {
@@ -1104,6 +1113,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             loopp->addStmtsp(nextp->makeStmt());
         }
         initp->addStmtsp(stmtsp);
+        if (follows) initp->addStmtsp(newFollowStorageStmtp(fl, false));
     }
 
     AstNodeStmt* newFollowStorageStmtp(FileLine* fl, bool flag) const {
