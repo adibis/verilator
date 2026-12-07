@@ -1,0 +1,6 @@
+%Error-UNSUPPORTED: t/t_randsequence_randjoin_unsup.v:11:18: Unsupported: rand join in a rule after the first, with a break or return in a joined production, or a jump out of the randsequence
+                                                           : ... note: In instance 't'
+   11 |       main : z | rand join x y;
+      |                  ^~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error: Exiting due to
