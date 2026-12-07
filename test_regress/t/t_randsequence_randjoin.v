@@ -25,6 +25,25 @@ module t;
     for (int i = 0; i < COUNT; ++i) counts[i] = 0;
   endtask
 
+  task automatic rule_can_break();
+    randsequence(main)
+      main: rand join count_1 count_2 := 1 | count_3 := 1 { ++counts[7]; break; };
+      count_1: { ++counts[1]; };
+      count_2: { ++counts[2]; };
+      count_3: { ++counts[3]; };
+    endsequence
+  endtask
+
+  task automatic join_can_return();
+    randsequence(main)
+      main: rand join count_4 leave := 1 | count_5 := 1;
+      leave: leave_now;
+      leave_now: { ++counts[6]; return; };
+      count_4: { ++counts[4]; };
+      count_5: { ++counts[5]; };
+    endsequence
+  endtask
+
   initial begin
     prep();
 
@@ -185,6 +204,162 @@ module t;
     `checkd(counts[3], COUNT);
     `checkd(counts[5] + counts[6], COUNT);
     `checkd(counts[7], 4 * COUNT);
+
+    // A rand join rule is picked by its weight among the other rules, and runs its code block
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_1 count_2 := 1 { ++counts[5]; } | count_3 := 3 | rand join count_4 count_4 := 0;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 4);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[5], counts[1]);
+    `checkd(counts[1] + counts[3], COUNT);
+    `checkd(counts[4], 0);
+
+    // The same rules in the other order
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_4 count_4 := 0 | count_3 := 3 | rand join count_1 count_2 := 1 { ++counts[5]; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 4);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[5], counts[1]);
+    `checkd(counts[1] + counts[3], COUNT);
+    `checkd(counts[4], 0);
+
+    // A return in another rule only leaves that rule's production
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_1 count_2 := 1 | leave := 1;
+        leave: { ++counts[3]; return; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+      endsequence
+      randsequence(main)
+        main: leave := 1 | rand join count_1 count_2 := 1;
+        leave: { ++counts[3]; return; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[1] + counts[3], 2 * COUNT);
+
+    // A single rand join rule keeps its weight and code block
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_1 count_2 := 0;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+      endsequence
+      randsequence(main)
+        main: rand join count_3 count_4 := 1 { ++counts[5]; };
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+      endsequence
+      randsequence(main)
+        main: rand join count_6 count_6 := 1 | { } := 1;
+        count_6: { ++counts[6]; };
+      endsequence
+    end
+    `checkd(counts[1] + counts[2], 0);
+    `checkd(counts[3], COUNT);
+    `checkd(counts[5], COUNT);
+    `checkd(counts[6] % 2, 0);
+
+    // Each call runs one rule, also where a production can break or a joined one can return
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      rule_can_break();
+      join_can_return();
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 2);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[1] + counts[7], COUNT);
+    `checkd(counts[5] + counts[6], COUNT);
+
+    // A loop in a rule's code block keeps the rules weighted
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_1 count_2 := 1 | count_3 := 1 { while (1) begin ++counts[7]; break; end };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[1], COUNT * 1 / 2);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[3], counts[7]);
+    `checkd(counts[1] + counts[3], COUNT);
+
+    // Each iteration of a loop runs one rule, also when a rule breaks
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: rand join count_1 count_2 := 1 | count_3 := 1 { ++counts[7]; break; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[1] + counts[7], COUNT);
+
+    // A rand join of a production whose rules include a rand join, declared before or after it
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        inner: rand join count_2 count_3 := 1 { ++counts[5]; } | count_4 := 1;
+        main: rand join inner count_1;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+      endsequence
+      randsequence(main)
+        main: rand join later count_1;
+        later: count_4 | rand join count_2 count_3;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+        count_4: { ++counts[4]; };
+      endsequence
+    end
+    `checkd(counts[1], 2 * COUNT);
+    `checkd(counts[3], counts[2]);
+    `checkd(counts[2] + counts[4], 2 * COUNT);
+    `check_within_30_percent(counts[4], COUNT);
+    `check_within_30_percent(counts[5], COUNT / 2);
+
+    // A rand join that is not the first rule
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: count_3 := 1 | rand join (0.0) count_1 count_2 := 1;
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+        count_3: { ++counts[3]; };
+      endsequence
+    end
+    `check_within_30_percent(counts[3], COUNT * 1 / 2);
+    `checkd(counts[2], counts[1]);
+    `checkd(counts[1] + counts[3], COUNT);
 
     $write("*-* All Finished *-*\n");
     $finish;
