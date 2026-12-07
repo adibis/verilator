@@ -256,6 +256,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::unordered_set<const AstVar*> m_keepTableVars;
     // Associative arrays named whole in a unique constraint, of a class or of a with clause
     std::unordered_set<const AstVar*> m_uniqueArrays;
+    // Associative arrays whose size() a dist reads, keeping a free size variable
+    std::unordered_set<const AstVar*> m_distSizeVars;
+    bool m_inDist = false;  // Under a dist expression
     AstNodeModule* m_modp;  // Current module
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
     AstNodeFTaskRef* m_stdRandCallp = nullptr;  // Current std::randomize() call
@@ -917,9 +920,14 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstCMethodHard* nodep) override {
         visit(static_cast<AstNodeExpr*>(nodep));
         const AstNodeVarRef* const refp = VN_CAST(nodep->fromp(), NodeVarRef);
-        if (refp && m_constraintExprGenp && nodep->method() == VCMethod::ASSOC_SIZE) {
-            m_keepTableVars.emplace(refp->varp());
-        }
+        if (!refp || nodep->method() != VCMethod::ASSOC_SIZE) return;
+        if (m_constraintExprGenp) m_keepTableVars.emplace(refp->varp());
+        if (m_inDist) m_distSizeVars.emplace(refp->varp());
+    }
+    void visit(AstDist* nodep) override {
+        VL_RESTORER(m_inDist);
+        m_inDist = true;
+        visit(static_cast<AstNodeExpr*>(nodep));
     }
     void visit(AstNewCopy* nodep) override {
         visit(static_cast<AstNodeExpr*>(nodep));
@@ -956,6 +964,7 @@ public:
     ~RandomizeMarkVisitor() override = default;
     const std::unordered_set<const AstVar*>& keepTableVars() const { return m_keepTableVars; }
     const std::unordered_set<const AstVar*>& uniqueArrays() const { return m_uniqueArrays; }
+    const std::unordered_set<const AstVar*>& distSizeVars() const { return m_distSizeVars; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -2896,10 +2905,12 @@ class RandomizeVisitor final : public VNVisitor {
 public:
     // CONSTRUCTORS
     RandomizeVisitor(AstNetlist* nodep, const std::unordered_set<const AstVar*>& keepTableVars,
-                     const std::unordered_set<const AstVar*>& uniqueArrays)
+                     const std::unordered_set<const AstVar*>& uniqueArrays,
+                     const std::unordered_set<const AstVar*>& distSizeVars)
         : m_inlineUniqueNames{"__Vrandwith"}
-        , m_solverp{v3Global.solverBackendp()->newLowering(
-              m_memberMap, m_uniqueNames, m_modeVars, keepTableVars, uniqueArrays, deleter())} {
+        , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
+                                                           keepTableVars, uniqueArrays,
+                                                           distSizeVars, deleter())} {
         createRandomizeClassVars(nodep);
         // Flag local constraint leaves as solver-owned so __VBasicRand skips them.
         // Runs before any class is lowered. Only a randomized class counts, and
@@ -2935,7 +2946,8 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
     {
         const RandomizeMarkVisitor markVisitor{nodep};
         const RandomizeVisitor randomizeVisitor{nodep, markVisitor.keepTableVars(),
-                                                markVisitor.uniqueArrays()};
+                                                markVisitor.uniqueArrays(),
+                                                markVisitor.distSizeVars()};
     }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }

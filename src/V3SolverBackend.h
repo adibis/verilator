@@ -163,12 +163,13 @@ public:
     virtual std::vector<std::string> runtimeCFlags() const VL_MT_DISABLED = 0;
 
     // Lowering for one V3Randomize pass, sharing the given state with the front end, with the
-    // associative arrays that keep the elements recorded at construction, and those named
-    // whole in a unique constraint
+    // associative arrays that keep the elements recorded at construction, those named whole in a
+    // unique constraint, and those whose size() a dist reads
     virtual std::unique_ptr<V3SolverLowering>
     newLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
                 const std::unordered_set<const AstVar*>& keepTableVars,
                 const std::unordered_set<const AstVar*>& uniqueArrays,
+                const std::unordered_set<const AstVar*>& distSizeVars,
                 VNDeleter& deleter) const VL_MT_DISABLED
         = 0;
 };

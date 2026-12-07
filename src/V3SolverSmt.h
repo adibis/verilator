@@ -33,6 +33,7 @@ public:
     newLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
                 const std::unordered_set<const AstVar*>& keepTableVars,
                 const std::unordered_set<const AstVar*>& uniqueArrays,
+                const std::unordered_set<const AstVar*>& distSizeVars,
                 VNDeleter& deleter) const override VL_MT_DISABLED;
 };
 

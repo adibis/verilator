@@ -3234,6 +3234,8 @@ class SolverSmtLowering final : public V3SolverLowering {
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
     RefreshKeysState m_refreshKeys;  // Arrays recording their current keys
     const std::unordered_set<const AstVar*>& m_uniqueArrays;  // Arrays named whole in unique{}
+    // Associative arrays whose size() a dist reads
+    const std::unordered_set<const AstVar*>& m_distSizeVars;
 
     // METHODS
     AstVar* getStaticRandModeVar(AstClass* const classp) {
@@ -4186,10 +4188,12 @@ public:
     SolverSmtLowering(VMemberMap& memberMap, V3UniqueNames& uniqueNames,
                       const RandModeVars& modeVars,
                       const std::unordered_set<const AstVar*>& keepTableVars,
-                      const std::unordered_set<const AstVar*>& uniqueArrays, VNDeleter& deleter)
+                      const std::unordered_set<const AstVar*>& uniqueArrays,
+                      const std::unordered_set<const AstVar*>& distSizeVars, VNDeleter& deleter)
         : V3SolverLowering{memberMap, uniqueNames, modeVars, deleter}
         , m_refreshKeys{keepTableVars, {}}
-        , m_uniqueArrays{uniqueArrays} {}
+        , m_uniqueArrays{uniqueArrays}
+        , m_distSizeVars{distSizeVars} {}
     ~SolverSmtLowering() override = default;
 
     // V3SolverLowering
@@ -4226,13 +4230,28 @@ public:
                 return;
             }
             AstVar* const queueVarp = queueVarRefp->varp();
+            const bool assocSize = nodep->method() == VCMethod::ASSOC_SIZE;
+            // Shared by every class constraining the array, so it belongs to the declaring class
+            AstClass* const ownerp = assocSize ? VN_AS(queueVarp->user2p(), Class) : classp;
             bool wasCreated = false;
             AstVar* const sizeVarp
-                = createOrGetSizeVar(classp, queueVarp, fl, nodep->findIntDType(), wasCreated);
+                = createOrGetSizeVar(ownerp, queueVarp, fl, nodep->findIntDType(), wasCreated);
+            if (assocSize && !m_distSizeVars.count(queueVarp)) {
+                // An associative array's size is its key count (IEEE 1800-2023 18.4)
+                AstCMethodHard* const countp = nodep->cloneTree(false);
+                countp->user1(false);
+                countp->fromp()->user1(false);
+                AstVarRef* const pinRefp = new AstVarRef{fl, VN_AS(sizeVarp->user2p(), NodeModule),
+                                                         sizeVarp, VAccess::READ};
+                pinRefp->user1(true);
+                AstEq* const pinp = new AstEq{fl, pinRefp, countp};
+                pinp->user1(true);
+                constrp->addItemsp(new AstConstraintExpr{fl, pinp});
+            }
             if (wasCreated) {
                 // Associative arrays have no resize(); only generate resize
                 // for dynamic arrays and queues
-                if (!VN_IS(queueVarp->dtypep()->skipRefp(), AssocArrayDType)) {
+                if (!assocSize) {
                     AstTask* resizerTaskp = VN_AS(constrp->user3p(), Task);
                     if (!resizerTaskp) {
                         resizerTaskp = newResizeConstrainedArrayTask(classp, constrp->name());
@@ -4523,7 +4542,7 @@ public:
                 // Only handle rand-declared dynamic/assoc array variables
                 if (!arrVarp->rand().isRandomizable()) continue;
                 // Do not randomize associative array size (IEEE 18.4)
-                if (VN_IS(arrVarp->dtypep()->skipRefp(), AssocArrayDType)) continue;
+                if (methodp->method() == VCMethod::ASSOC_SIZE) continue;
                 FileLine* const fl = methodp->fileline();
                 bool wasCreated = false;
                 AstClass* const varClassp = VN_AS(arrVarp->user2p(), Class);
@@ -4805,9 +4824,10 @@ public:
 std::unique_ptr<V3SolverLowering> V3SolverSmt::newLowering(
     VMemberMap& memberMap, V3UniqueNames& uniqueNames, const RandModeVars& modeVars,
     const std::unordered_set<const AstVar*>& keepTableVars,
-    const std::unordered_set<const AstVar*>& uniqueArrays, VNDeleter& deleter) const {
+    const std::unordered_set<const AstVar*>& uniqueArrays,
+    const std::unordered_set<const AstVar*>& distSizeVars, VNDeleter& deleter) const {
     return std::unique_ptr<V3SolverLowering>{new SolverSmtLowering{
-        memberMap, uniqueNames, modeVars, keepTableVars, uniqueArrays, deleter}};
+        memberMap, uniqueNames, modeVars, keepTableVars, uniqueArrays, distSizeVars, deleter}};
 }
 
 std::vector<std::string> V3SolverSmt::runtimeCFlags() const {
