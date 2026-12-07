@@ -1143,6 +1143,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                     "\"" + smtName + "\"", varp->width()};
             namep->dtypep(varp->dtypep());
             markp->addPinsp(namep);
+            markp->addPinsp(newReadCopyp(methodp->pinsp()));
             markp->dtypeSetVoid();
             initp->addStmtsp(markp->makeStmt());
         }
@@ -2087,13 +2088,27 @@ class ConstraintExprVisitor final : public VNVisitor {
         return classp->user2p() == varp || allowStatic;
     }
     // Whether a frozen static element can be read as its value without exposing another bug:
-    // fixed arrays at known constant indices, not under a select at a solved position
+    // fixed arrays at known indices, in range in struct arrays, not under a solved select
     bool isStaticFrozenReadable(const AstNodeExpr* origp) const {
         if (m_inRandSel || !origp->dtypep()->skipRefp()->isIntegralOrPacked()) return false;
         const AstNodeExpr* exprp = origp;
-        while (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+        bool inStruct = false;
+        while (true) {
+            if (const AstStructSel* const memberp = VN_CAST(exprp, StructSel)) {
+                inStruct = true;
+                exprp = memberp->fromp();
+                continue;
+            }
+            const AstArraySel* const selp = VN_CAST(exprp, ArraySel);
+            if (!selp) break;
+            const AstUnpackArrayDType* const adtypep
+                = VN_AS(selp->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
             const AstConst* const constp = VN_CAST(selp->bitp(), Const);
-            if (!constp || constp->num().isAnyXZ()) return false;
+            if (!constp || constp->num().isAnyXZ()
+                || (inStruct
+                    && constp->toUQuad() >= static_cast<uint64_t>(adtypep->elementsConst()))) {
+                return false;
+            }
             exprp = selp->fromp();
         }
         const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);

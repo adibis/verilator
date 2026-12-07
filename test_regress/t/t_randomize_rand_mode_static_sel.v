@@ -9,17 +9,27 @@
 `define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
+typedef struct {
+  rand bit [6:0] f;
+  rand bit [4:0] arr[2];
+} sf_t;
+
 // Constraints read elements of static rand arrays whose rand_mode is off
 class StaticArr;
   static rand bit [6:0] f[3:1];
   static rand bit [4:0] g[2][3];
+  static rand sf_t s[1:3];
   rand bit [6:0] x;
   rand bit [6:0] r;
+  rand bit [6:0] v;
+  rand bit [4:0] u;
   constraint c {
     f[1] != 7'd1;
     g[0][0] != g[0][1];
     x == f[3] + 1;
     r < f[2];
+    v == s[2].f;
+    u == s[3].arr[1];
   }
 endclass
 
@@ -34,7 +44,7 @@ class StaticDist;
   }
 endclass
 
-// Reads at a solved bit position, an invalid index, an X index and next to a same-named static
+// Reads at a solved bit position, invalid indices, an X index and next to a same-named static
 // array of a rand member class keep the frozen values, and satisfy the constraints on success
 class SelPin;
   static rand bit [6:0] sa[2];
@@ -57,6 +67,19 @@ class XPin;
   static rand bit [6:0] xa[3];
   rand bit [6:0] x;
   constraint c {x == xa[2'bx1];}
+endclass
+
+class RangePin;
+  static rand sf_t ra[3];
+  rand bit [6:0] x;
+  constraint c {x == ra[3].f;}
+endclass
+
+// A read outside a static integral array gives the default value
+class OutArr;
+  static rand bit [6:0] oa[3];
+  rand bit [6:0] x;
+  constraint c {x == oa[3];}
 endclass
 // verilator lint_on SELRANGE
 
@@ -85,8 +108,11 @@ module t;
       StaticArr::f[3] = 7'd40;
       StaticArr::g[0][0] = 5'd3;
       StaticArr::g[0][1] = 5'd4;
+      StaticArr::s[2].f = 7'd77;
+      StaticArr::s[3].arr[1] = 5'd13;
       StaticArr::f.rand_mode(0);
       StaticArr::g.rand_mode(0);
+      StaticArr::s.rand_mode(0);
       repeat (20) begin
         ok = sa.randomize();
         `checkd(ok, 1);
@@ -95,6 +121,9 @@ module t;
         `checkd(StaticArr::g[0][1], 4);
         `checkd(sa.x, 41);
         `checkd(sa.r < 100, 1);
+        `checkd(StaticArr::s[2].f, 77);
+        `checkd(sa.v, 77);
+        `checkd(sa.u, 13);
         if (sa.r != prev_r) r_changed = 1;
         prev_r = sa.r;
       end
@@ -104,13 +133,19 @@ module t;
       `checkd(ok, 0);
       StaticArr::g[0][1] = 5'd4;
       StaticArr::f.rand_mode(1);
+      StaticArr::s.rand_mode(1);
+      r_changed = 0;
       repeat (20) begin
         ok = sa.randomize();
         `checkd(ok, 1);
         `checkd(StaticArr::f[1] != 1, 1);
         `checkd(sa.x, 7'(StaticArr::f[3] + 1));
         `checkd(sa.r < StaticArr::f[2], 1);
+        `checkd(sa.v, StaticArr::s[2].f);
+        `checkd(sa.u, StaticArr::s[3].arr[1]);
+        if (StaticArr::s[2].f != 77) r_changed = 1;
       end
+      `checkd(r_changed, 1);
     end
     begin
       automatic StaticDist sd = new;
@@ -146,6 +181,21 @@ module t;
       XPin::xa = '{7'd11, 7'd45, 7'd99};
       XPin::xa.rand_mode(0);
       if (p.randomize() == 1) `checkd(p.x, 0);
+    end
+    begin
+      automatic RangePin p = new;
+      RangePin::ra[0].f = 7'd11;
+      RangePin::ra.rand_mode(0);
+      if (p.randomize() == 1) `checkd(p.x, 0);
+    end
+    begin
+      automatic OutArr p = new;
+      automatic int ok;
+      OutArr::oa = '{7'd11, 7'd45, 7'd99};
+      OutArr::oa.rand_mode(0);
+      ok = p.randomize();
+      `checkd(ok, 1);
+      `checkd(p.x, 0);
     end
     begin
       automatic DupParent p = new;
