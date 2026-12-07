@@ -1013,7 +1013,11 @@ public:
     // Shared across all instances; consulted instead of m_randmodep for vars marked via
     // mark_var_static().
     void set_static_randmode(const VlQueue<CData>& randmode) { m_static_randmodep = &randmode; }
-    void mark_var_static(const char* const name) { m_staticVars.insert(name); }
+    template <typename T>
+    void mark_var_static(const char* const name, const T& var) {
+        forVarAndMembers(name, var,
+                         [this](const std::string& varName) { m_staticVars.insert(varName); });
+    }
 #ifdef VL_DEBUG
     void dump() const;
 #endif
