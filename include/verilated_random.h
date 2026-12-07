@@ -34,6 +34,7 @@
 #include <ostream>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 //=============================================================================
@@ -275,6 +276,9 @@ class VlRandomizer VL_NOT_FINAL {
     const VlQueue<CData>* m_randmodep = nullptr;  // rand_mode state;
     const VlQueue<CData>* m_static_randmodep = nullptr;  // Static rand_mode state (shared)
     std::unordered_set<std::string> m_staticVars;  // Names of static rand vars
+    // Vars a constraint defines, and whether they read solved vars: not sampled, not held
+    std::unordered_map<std::string, bool> m_dependentVars;
+    bool m_skipSolvedDependent = false;  // Leave out constraints naming those reading solved vars
     int m_index = 0;  // Internal counter for key generation
     std::set<std::string> m_randcVarNames;  // Names of randc variables for cyclic tracking
     std::map<std::string, std::set<uint64_t>>
@@ -971,6 +975,11 @@ public:
     // mark_var_static().
     void set_static_randmode(const VlQueue<CData>& randmode) { m_static_randmodep = &randmode; }
     void mark_var_static(const char* const name) { m_staticVars.insert(name); }
+    void mark_var_dependent(const char* const name, bool solved) {
+        m_dependentVars.emplace(name, solved);
+    }
+    // Until cleared, leave out the constraints naming a dependent var that reads solved vars
+    void skip_solved_dependent() { m_skipSolvedDependent = true; }
 #ifdef VL_DEBUG
     void dump() const;
 #endif
