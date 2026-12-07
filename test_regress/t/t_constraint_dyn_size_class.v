@@ -750,6 +750,95 @@ module t;
     if (seen.size() < 2) `stop;
   end
 
+  class Relation;
+    rand bit [6:0] v[];
+    rand bit [6:0] w[];
+    rand bit [6:0] s[$];
+    rand bit [2:0] x;
+    rand bit y;
+    rand bit [2:0] e[];
+    constraint ce {
+      e.size() == 2;
+      foreach (e[i]) e[i] inside {[1 : 3]};
+    }
+    constraint cv {
+      v.size() == int'(x) + 1;
+      if (y) w.size() == int'(x) + 2;
+      s.size() == e.sum() with (int'(item));
+    }
+  endclass
+  initial begin : relation
+    automatic Relation o = new;
+    automatic int randomize_result;
+    automatic int prev;
+    automatic int seen[int];
+    o.w = new[11];
+    repeat (40) begin
+      prev = o.w.size();
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.v.size(), int'(o.x) + 1);
+      `checkd(o.w.size(), o.y ? int'(o.x) + 2 : prev);
+      `checkd(o.s.size(), int'(o.e[0]) + int'(o.e[1]));
+      seen[int'(o.x)] = 1;
+    end
+    if (seen.size() < 3) `stop;
+    randomize_result = o.randomize() with {x == 3'd4;};
+    `checkd(randomize_result, 1);
+    `checkd(o.v.size(), 5);
+    `checkd(o.s.size(), int'(o.e[0]) + int'(o.e[1]));
+  end
+
+  class RelBase;
+    rand bit [3:0] e[];
+    constraint ce {
+      e.size() == 2;
+      foreach (e[i]) e[i] < 4'd9;
+    }
+  endclass
+  class RelDerived extends RelBase;
+    rand bit [6:0] q[$];
+    constraint c {q.size() inside {[1 : 4]};}
+  endclass
+  initial begin : relation_frozen
+    automatic RelDerived o = new;
+    automatic int randomize_result;
+    o.q = '{1, 2, 3};
+    o.q.rand_mode(0);
+    repeat (10) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.q.size(), 3);
+      `checkd(o.e.size(), 2);
+    end
+  end
+
+  class SolvedPinned;
+    rand bit [6:0] v[];
+    rand bit [6:0] x;
+    bit force_x;
+    constraint g {if (x > 7'd60) v.size() == 5;}
+    constraint e {
+      foreach (v[i]) v[i] < 7'd100;
+      force_x -> x > 7'd70;
+      !force_x -> x < 7'd20;
+    }
+  endclass
+  initial begin : solved_pinned
+    automatic SolvedPinned o = new;
+    automatic int randomize_result;
+    o.v = new[2];
+    repeat (4) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.v.size(), 2);
+    end
+    o.force_x = 1;
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.v.size(), 5);
+  end
+
   initial begin
     int randomize_result;
     indep = new;
@@ -828,5 +917,59 @@ module t;
 
     $write("*-* All Finished *-*\n");
     $finish();
+  end
+
+  class SharedGuard;
+    rand bit [6:0] v[];
+    rand bit [4:0] q[$];
+    rand bit [3:0] x;
+    constraint c {
+      if (x > 4'd9) {
+        v.size() == 3;
+        q.size() == 4;
+        foreach (q[i]) int'(q[i]) > i;
+      }
+    }
+  endclass
+  initial begin : shared_guard
+    automatic SharedGuard o;
+    automatic int randomize_result;
+    for (int i = 0; i < 200; ++i) begin
+      o = new;
+      o.srandom(i);
+      o.v = new[1];
+      o.q = '{5'd9};
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.v.size(), o.x > 4'd9 ? 3 : 1);
+      `checkd(o.q.size(), o.x > 4'd9 ? 4 : 1);
+    end
+  end
+
+  class GuardCallPinned;
+    rand bit [6:0] fx;
+    rand bit [3:0] x;
+    rand bit [4:0] q[$];
+    function int get_fx();
+      return int'(fx);
+    endfunction
+    constraint c {
+      fx >= 7'd100;
+      if (get_fx() < 50 && x > 4'd3) {
+        q.size() == 4;
+        foreach (q[i]) int'(q[i]) > i;
+      }
+    }
+  endclass
+  initial begin : guard_call_pinned
+    automatic GuardCallPinned o = new;
+    automatic int randomize_result;
+    repeat (20) begin
+      o.fx = 7'd10;
+      o.q = '{5'd9};
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      if (o.q.size() != 1 && o.q.size() != 4) `stop;
+    end
   end
 endmodule
