@@ -564,6 +564,192 @@ module t;
   OuterSizeInnerElem outSizeInElem;
   OuterSizeInnerSize outSizeInSize;
 
+  class GuardRand;
+    rand bit [6:0] da[];
+    rand bit [32:0] db[];
+    rand bit [5:1] q[$];
+    rand bit [3:0] x;
+    bit [3:0] y;
+    constraint u {da.size() == 3;}
+    constraint c {if (x > 4'd15) da.size() == 7; x > 4'd15 -> da.size() > 1;}
+    constraint d {
+      if ((x > 4'd3) -> (x > 4'd10)) {
+        db.size() > 4;
+        db.size() < 8;
+      }
+    }
+    constraint n {
+      if (y[2]) q.size() == 4;
+      x > 4'd15 -> {if (y[2]) q.size() == 3;}
+      if (y[1]) {
+        if (x > 4'd15) q.size() == 5;
+      }
+      else {
+        soft q.size() == 6;
+      }
+    }
+  endclass
+  initial begin : guard_rand
+    automatic GuardRand o = new;
+    automatic int randomize_result;
+    automatic int prev;
+    automatic int seen[int];
+    o.da = new[4];
+    o.db = new[2];
+    o.q = '{1, 2};
+    o.y = 3;
+    o.u.constraint_mode(0);
+    repeat (40) begin
+      prev = o.db.size();
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), 4);
+      `checkd(o.q.size(), 2);
+      if (o.x <= 4'd3 || o.x > 4'd10) begin
+        if (o.db.size() < 5 || o.db.size() > 7) `stop;
+      end
+      else begin
+        `checkd(o.db.size(), prev);
+      end
+      seen[int'(o.x)] = 1;
+    end
+    if (seen.size() < 3) `stop;
+    prev = o.db.size();
+    o.y = 1;
+    randomize_result = o.randomize() with {x == 4'd7;};
+    `checkd(randomize_result, 1);
+    `checkd(o.db.size(), prev);
+    `checkd(o.q.size(), 6);
+  end
+
+  class GuardElem;
+    rand bit [3:0] e[];
+    constraint ce {
+      e.size() == 2;
+      foreach (e[i]) e[i] < 4'd9;
+    }
+  endclass
+  class GuardState extends GuardElem;
+    rand bit [6:0] da[], dz[];
+    rand bit [6:0] dc[];
+    rand bit [6:0] fc[];
+    rand bit [6:0] fx;
+    rand bit [6:0] q[$];
+    rand bit [3:0] x;
+    bit en;
+    bit [2:0] m;
+    function int get_fx();
+      int s = 0;
+      for (int i = 0; i < 1; ++i) s += int'(fx);
+      return s;
+    endfunction
+    constraint c {
+      if (en && $countones(m) < 3) da.size() == 6;
+      fx >= 7'd100;
+      if (fx >= 7'd100) dz.size() == 3;
+      if (get_fx() < 50) fc.size() == 3;
+      if (x > 4'd15) q.size() == 1;
+      q.size() inside {[1 : 4]};
+    }
+    constraint h {dc.size() < 7;}
+    constraint k {
+      if (m == 3'd0) dc.size() == 1;
+      else if (m == 3'd1) dc.size() == 2;
+      else if (m == 3'd2) dc.size() == 3;
+      else if (m == 3'd3) dc.size() == 4;
+      else if (m == 3'd4) dc.size() == 5;
+    }
+  endclass
+  initial begin : guard_state
+    automatic GuardState o = new;
+    automatic int randomize_result;
+    automatic int seen[int];
+    automatic bit big = 0;
+    o.da = new[2];
+    repeat (20) begin
+      o.fx = 7'd10;
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), 2);
+      `checkd(o.e.size(), 2);
+      `checkd(o.fc.size(), 3);
+      `checkd(o.dz.size(), 3);
+      if (o.q.size() < 1 || o.q.size() > 4) `stop;
+      seen[o.q.size()] = 1;
+    end
+    if (seen.size() < 2) `stop;
+    repeat (2) begin
+      randomize_result = o.randomize() with {if (big) da.size() == 5;};
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), big ? 5 : 2);
+      big = 1;
+    end
+    o.en = 1;
+    for (int m = 0; m < 5; ++m) begin
+      o.m = 3'(m);
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), 6);
+      `checkd(o.dc.size(), m + 1);
+    end
+  end
+
+  class GuardNoCons;
+    rand bit [3:0] q[$];
+    rand bit [6:0] w[];
+  endclass
+  initial begin : guard_no_cons
+    automatic GuardNoCons o = new;
+    automatic int randomize_result;
+    automatic bit en = 0;
+    o.w = new[4];
+    randomize_result = o.randomize() with {
+      q.size() == 2;
+      foreach (q[i]) q[i] < 4'd5;
+      if (en) w.size() == 3;
+    };
+    `checkd(randomize_result, 1);
+    `checkd(o.w.size(), 4);
+  end
+
+  class GuardOverBase;
+    rand bit [6:0] a[];
+    rand bit [6:0] b[];
+    rand bit [6:0] w[3];
+    constraint c {b.size() == 3;}
+  endclass
+  class GuardOverride extends GuardOverBase;
+    rand bit [3:0] x;
+    rand bit [6:0] l[$];
+    constraint c {if (x > 4'd15) b.size() == 7;}
+    constraint s {
+      w.sum() with (int'(item > 7'd2 -> l.size() == 2)) == 3;
+      w[0] == 7'd9;
+    }
+    constraint d {
+      a.size() inside {[1 : 4]};
+      if (a.size() > 2) b.size() == 3;
+      foreach (w[i]) if (w[i] <= 7'h7f) a.size() < 5;
+    }
+  endclass
+  initial begin : guard_override
+    automatic GuardOverride o = new;
+    automatic int randomize_result;
+    automatic int prev;
+    automatic int seen[int];
+    o.b = new[6];
+    repeat (30) begin
+      prev = o.b.size();
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      if (o.a.size() < 1 || o.a.size() > 4) `stop;
+      `checkd(o.b.size(), o.a.size() > 2 ? 3 : prev);
+      `checkd(o.l.size(), 2);
+      seen[o.a.size()] = 1;
+    end
+    if (seen.size() < 2) `stop;
+  end
+
   initial begin
     int randomize_result;
     indep = new;
