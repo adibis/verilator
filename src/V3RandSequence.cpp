@@ -171,12 +171,39 @@ class RandSequenceVisitor final : public VNVisitor {
         return newp;
     }
 
-    void newProdFunc(AstRSProd* nodep) {
+    AstTask* newProdFunc(AstRSProd* nodep) {
         // Task, as time may pass
         AstTask* const newp = new AstTask{nodep->fileline(), m_rsp->name() + "_" + nodep->name()};
         m_modp->addStmtsp(newp);
         m_prodFuncps.emplace(nodep, newp);
         UINFOTREE(9, newp, "newProd", "");
+        return newp;
+    }
+
+    // V3Task needs to know which production functions can call themselves, directly or through
+    // other productions. Linear in the calls times the productions, which are few.
+    static void markRecursive(const std::vector<AstNodeFTask*>& funcps) {
+        std::unordered_map<const AstNodeFTask*, std::vector<AstNodeFTask*>> callees;
+        for (AstNodeFTask* const funcp : funcps) callees[funcp];
+        for (AstNodeFTask* const funcp : funcps) {
+            funcp->foreach([&](const AstNodeFTaskRef* refp) {
+                if (callees.count(refp->taskp())) callees[funcp].push_back(refp->taskp());
+            });
+        }
+        for (AstNodeFTask* const funcp : funcps) {
+            std::unordered_set<const AstNodeFTask*> seen;
+            std::vector<AstNodeFTask*> pending = callees[funcp];
+            while (!pending.empty()) {
+                AstNodeFTask* const calleep = pending.back();
+                pending.pop_back();
+                if (calleep == funcp) {
+                    funcp->recursive(true);
+                    break;
+                }
+                if (!seen.emplace(calleep).second) continue;
+                pending.insert(pending.end(), callees[calleep].begin(), callees[calleep].end());
+            }
+        }
     }
 
     // Statements of a rule, its code block followed by its productions
@@ -437,8 +464,9 @@ class RandSequenceVisitor final : public VNVisitor {
         if (nodep->prodp()) m_startProdp = nodep->prodp();  // Has a start production selected
 
         // Build production functions
+        std::vector<AstNodeFTask*> funcps;
         for (AstRSProd* const prodp : nodep->prodspList()) {
-            newProdFunc(prodp);
+            funcps.push_back(newProdFunc(prodp));
             // Don't iterate yet, need to have tasks we can reference
         }
 
@@ -459,6 +487,7 @@ class RandSequenceVisitor final : public VNVisitor {
             if (!prodHasRandJoin.count(prodp)) VL_DO_DANGLING(iterate(prodp), prodp);
         }
         UINFOTREE(9, nodep, "RS Tree post-it", "-");
+        markRecursive(funcps);
 
         // Replace randsequence with call to randsequence start function
         AstTask* const startFuncp = newStartFunc(nodep);
@@ -556,10 +585,6 @@ class RandSequenceVisitor final : public VNVisitor {
             iterateAndNextNull(randcasep);
         }
 
-        // V3Task needs to know if we ended up making a recursive function
-        m_prodFuncp->foreach([&](AstNodeFTaskRef* const nodep) {
-            if (nodep->taskp() == m_prodFuncp) m_prodFuncp->recursive(true);
-        });
         UINFOTREE(9, m_prodFuncp, "rsprod-task-done " << nodep, "-");
 
         // Done with production, should have moved everything to new task
