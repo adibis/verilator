@@ -712,6 +712,90 @@ module t;
     `checkd(o.w.size(), 4);
   end
 
+  class GuardForeach;
+    rand bit [6:0] a[];
+    rand bit [6:0] b[$];
+    rand bit [6:0] c[];
+    rand bit [7:0] w[3];
+    bit stv[3];
+    bit [3:0] sq[$];
+    constraint ca {foreach (stv[i]) if (stv[i]) a.size() == 3;}
+    constraint cb {foreach (sq[i]) if (sq[i] > 4'd4) b.size() == 2;}
+    constraint cc {
+      foreach (w[i]) w[i] < 8'd100;
+      foreach (w[i]) if (w[i] > 8'd200) c.size() == 4;
+    }
+  endclass
+  initial begin : guard_foreach
+    automatic GuardForeach o = new;
+    automatic int randomize_result;
+    o.a = new[5];
+    o.b = '{1, 2, 3};
+    o.c = new[6];
+    o.sq = '{4'd1, 4'd2};
+    repeat (4) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.a.size(), 5);
+      `checkd(o.b.size(), 3);
+      `checkd(o.c.size(), 6);
+    end
+    o.stv[1] = 1;
+    o.sq.push_back(4'd9);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.a.size(), 3);
+    `checkd(o.b.size(), 2);
+    `checkd(o.c.size(), 6);
+  end
+
+  class GuardImpure;
+    rand bit [6:0] d[];
+    rand bit [6:0] f[];
+    rand bit [6:0] e[];
+    rand bit [6:0] x;
+    int calls = 0;
+    bit en;
+    function bit gate();
+      ++calls;
+      return en;
+    endfunction
+    function bit peek();
+      ++calls;
+      return !en;
+    endfunction
+    // verilator lint_off SIDEEFFECT
+    constraint cd {
+      if (x > 7'd3 && gate()) d.size() == 4;
+      else f.size() == 2;
+      if (peek()) e.size() == 3;
+    }
+    constraint cx {x > 7'd5;}
+    // verilator lint_on SIDEEFFECT
+  endclass
+  initial begin : guard_impure
+    automatic GuardImpure o = new;
+    automatic int randomize_result;
+    o.d = new[5];
+    o.f = new[6];
+    o.e = new[1];
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.d.size(), 5);
+    `checkd(o.f.size(), 2);
+    `checkd(o.e.size(), 3);
+    `checkd(o.calls, 2);
+    o.en = 1;
+    o.f = new[6];
+    o.e = new[1];
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.d.size(), 4);
+    `checkd(o.f.size(), 6);
+    `checkd(o.e.size(), 1);
+    `checkd(o.calls, 4);
+  end
+
   class GuardOverBase;
     rand bit [6:0] a[];
     rand bit [6:0] b[];
@@ -971,5 +1055,48 @@ module t;
       `checkd(randomize_result, 1);
       if (o.q.size() != 1 && o.q.size() != 4) `stop;
     end
+  end
+
+  class GuardLoops;
+    rand bit [6:0] g[];
+    rand bit [6:0] h[];
+    rand bit [6:0] k[];
+    rand bit [6:0] m[];
+    rand bit [6:0] n[];
+    rand bit [6:0] p[];
+    rand bit [6:0] x;
+    bit stv[2] = '{1'b0, 1'b1};
+    bit st2[2][2] = '{'{1'b0, 1'b1}, '{1'b0, 1'b0}};
+    int calls = 0;
+    function int bump(bit [6:0] v);
+      ++calls;
+      return int'(v) + 1;
+    endfunction
+    function bit gate();
+      ++calls;
+      return 1'b1;
+    endfunction
+    // verilator lint_off SIDEEFFECT
+    constraint c {
+      if (bump(x) > 0) g.size() == 3;
+      foreach (stv[i]) if (gate()) h.size() == 2;
+      foreach (stv[i]) foreach (stv[j]) foreach (stv[l]) if (stv[l]) k.size() == 4;
+      foreach (st2[i, j]) if (st2[i][j]) m.size() == 5;
+      foreach (st2[, j]) if (st2[0][j]) p.size() == 1;
+      foreach (stv[i]) n.size() == 6;
+    }
+    // verilator lint_on SIDEEFFECT
+  endclass
+  initial begin : guard_loops
+    automatic GuardLoops o = new;
+    automatic int randomize_result;
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.g.size(), 3);
+    `checkd(o.h.size(), 2);
+    `checkd(o.k.size(), 4);
+    `checkd(o.m.size(), 5);
+    `checkd(o.p.size(), 1);
+    `checkd(o.n.size(), 6);
   end
 endmodule

@@ -2612,6 +2612,26 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
 
+        if (nodep->method() == VCMethod::ARRAY_ANY) {
+            // Whether the condition holds for an element, OR-ed over the elements at run time
+            AstNodeExpr* const condp = nodep->pinsp()->unlinkFrBack();
+            AstVar* const oldIdxp = VN_AS(nodep->pinsp(), VarRef)->varp();
+            AstVar* const idxVarp = oldIdxp->cloneTree(false);
+            condp->foreach([&](AstVarRef* refp) {
+                if (refp->varp() == oldIdxp) refp->varp(idxVarp);
+            });
+            AstVar* const textVarp = newTextVarp(nodep);
+            AstStmtExpr* const appendp
+                = newTermAppendp(fl, textVarp, VN_AS(iterateSubtreeReturnEdits(condp), NodeExpr));
+            AstForeachHeader* const headerp
+                = new AstForeachHeader{fl, nodep->fromp()->unlinkFrBack(), idxVarp};
+            nodep->replaceWith(newTextBuildp(fl, textVarp, "",
+                                             new AstForeach{fl, headerp, appendp},
+                                             newTextApplyp(fl, textVarp, "bvor", "#b0")));
+            VL_DO_DANGLING(nodep->deleteTree(), nodep);
+            return;
+        }
+
         if (nodep->method() == VCMethod::ARRAY_INSIDE) {
             const bool randArr = nodep->fromp()->user1();
 
@@ -3090,18 +3110,48 @@ public:
 };
 
 //######################################################################
+// Largest parts of a constraint condition that are computed before the solve and have side
+// effects
+
+class ConstraintImpurePartVisitor final : public VNVisitorConst {
+    // STATE
+    std::vector<AstNodeExpr*> m_partps;  // Parts found
+
+    // VISITORS
+    void visit(AstNodeExpr* nodep) override {
+        if (nodep->isPure()) return;
+        if (!nodep->user1()) {
+            m_partps.push_back(nodep);
+            return;
+        }
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit ConstraintImpurePartVisitor(AstNodeExpr* condp) { iterateConst(condp); }
+    const std::vector<AstNodeExpr*>& partps() const { return m_partps; }
+};
+
+//######################################################################
 // Conditions under which the size references of each array in a constraint apply
 
 class ConstraintSizeGuardVisitor final : public VNVisitorConst {
     // Array -> condition under which one of its size references applies, null if one always does
     using Guards = std::unordered_map<const AstVar*, AstNodeExpr*>;
+    // Condition with side effects -> member holding its value
+    using Captures = std::vector<std::pair<AstNodeExpr*, AstVar*>>;
     // STATE
+    AstClass* const m_classp;  // Class of the constraint
     const std::unordered_map<const AstVar*, AstVar*>& m_arrays;  // Size variable -> its array
     std::unordered_set<const AstVar*>& m_solvedps;  // Arrays whose size relates to solved values
+    Captures m_capturedps;  // Conditions the guards read through a member
     Guards m_guardps;  // Of the nodes iterated so far
     std::vector<const AstVar*> m_itemArrays;  // Arrays the constraint expression iterated sizes
     bool m_itemSolved = false;  // That expression reads a solved variable other than a size
     bool m_inLoop = false;  // Under a foreach or a with-clause, whose variables bind only there
+    bool m_inForeach = false;  // In the body of a foreach whose element conditions are covered
 
     // METHODS
     // Add that a size reference of an array applies when a condition holds, always if none
@@ -3128,21 +3178,52 @@ class ConstraintSizeGuardVisitor final : public VNVisitorConst {
         std::swap(guardps, m_guardps);
         return guardps;
     }
+    // The condition as a guard reads it, or null if it cannot: a part with side effects is
+    // computed only where it is written, so the guard reads the member its value is captured in
+    AstNodeExpr* newCondp(AstNodeExpr* condp) {
+        AstNodeExpr* guardp = condp->cloneTreePure(false);
+        if (condp->isPure()) return guardp;
+        const ConstraintImpurePartVisitor partVisitor{condp};
+        for (AstNodeExpr* const partp : partVisitor.partps()) {
+            AstNode* const copyp = partp->clonep();
+            AstVar* varp = nullptr;
+            for (const std::pair<AstNodeExpr*, AstVar*>& capture : m_capturedps) {
+                if (capture.first == partp) varp = capture.second;
+            }
+            if (!varp) {
+                varp = new AstVar{partp->fileline(), VVarType::MEMBER, "__Vsize_cond",
+                                  partp->dtypep()};
+                m_capturedps.emplace_back(partp, varp);
+            }
+            AstVarRef* const refp
+                = new AstVarRef{partp->fileline(), m_classp, varp, VAccess::READ};
+            if (copyp == guardp) {
+                guardp = refp;
+            } else {
+                copyp->replaceWith(refp);
+            }
+            VL_DO_DANGLING(copyp->deleteTree(), copyp);
+        }
+        if (guardp->isPure()) return guardp;
+        VL_DO_DANGLING(guardp->deleteTree(), guardp);
+        return nullptr;
+    }
     // Add the guards of a branch taken when a condition holds, or does not if negated
     void addBranch(AstNodeExpr* condp, bool negate, const Guards& branchps) {
-        // A condition with side effects is computed only where it is written
-        const bool usable = !m_inLoop && condp->isPure();
+        // A foreach body computes a condition with side effects once per element
+        const bool usable = !m_inLoop && (!m_inForeach || condp->isPure());
         for (const auto& it : branchps) {
-            if (!usable) {
+            AstNodeExpr* guardp = usable ? newCondp(condp) : nullptr;
+            if (!guardp) {
                 addGuard(it.first, it.second);
                 continue;
             }
             if (condp->user1()) m_solvedps.insert(it.first);
             FileLine* const fl = condp->fileline();
-            AstNodeExpr* guardp = condp->cloneTreePure(false);
             if (negate) {
+                const bool solved = guardp->user1();
                 guardp = new AstLogNot{fl, guardp};
-                guardp->user1(condp->user1());
+                guardp->user1(solved);
             }
             if (it.second) {
                 const bool solved = guardp->user1() || it.second->user1();
@@ -3176,7 +3257,35 @@ class ConstraintSizeGuardVisitor final : public VNVisitorConst {
         iterateAndNextConstNull(nodep->lhsp());
         addBranch(nodep->lhsp(), false, guardsOf(nodep->rhsp()));
     }
-    void visit(AstConstraintForeach* nodep) override { iterateLoop(nodep); }
+    void visit(AstConstraintForeach* nodep) override {
+        // A reference in the body of a one-dimensional foreach applies when its conditions hold
+        // for an element
+        AstVar* const idxVarp = VN_CAST(nodep->headerp()->elementsp(), Var);
+        if (m_inLoop || m_inForeach || !idxVarp || idxVarp->nextp()) {
+            iterateLoop(nodep);
+            return;
+        }
+        Guards bodyps;
+        {
+            VL_RESTORER(m_inForeach);
+            m_inForeach = true;
+            bodyps = guardsOf(nodep->bodyp());
+        }
+        for (const auto& it : bodyps) {
+            if (!it.second) {
+                addGuard(it.first, nullptr);
+                continue;
+            }
+            FileLine* const fl = it.second->fileline();
+            AstCMethodHard* const anyp
+                = new AstCMethodHard{fl, nodep->headerp()->fromp()->cloneTreePure(false),
+                                     VCMethod::ARRAY_ANY, it.second};
+            anyp->addPinsp(new AstVarRef{fl, idxVarp, VAccess::READ});
+            anyp->dtypeSetBit();
+            anyp->user1(true);
+            addGuard(it.first, anyp);
+        }
+    }
     void visit(AstWith* nodep) override { iterateLoop(nodep); }
     void visit(AstConstraintExpr* nodep) override {
         VL_RESTORER_CLEAR(m_itemArrays);
@@ -3198,14 +3307,16 @@ class ConstraintSizeGuardVisitor final : public VNVisitorConst {
 
 public:
     // CONSTRUCTORS
-    ConstraintSizeGuardVisitor(AstNode* itemsp, const AstNode* endp,
+    ConstraintSizeGuardVisitor(AstClass* classp, AstNode* itemsp, const AstNode* endp,
                                const std::unordered_map<const AstVar*, AstVar*>& arrays,
                                Guards& guardps, std::unordered_set<const AstVar*>& solvedps)
-        : m_arrays{arrays}
+        : m_classp{classp}
+        , m_arrays{arrays}
         , m_solvedps{solvedps} {
         for (AstNode* itemp = itemsp; itemp != endp; itemp = itemp->nextp()) iterateConst(itemp);
         std::swap(guardps, m_guardps);
     }
+    const Captures& capturedps() const { return m_capturedps; }
 };
 
 //######################################################################
@@ -4144,7 +4255,22 @@ class SolverSmtLowering final : public V3SolverLowering {
         std::unordered_map<const AstVar*, AstVar*> sizeArrays;
         for (AstVar* const arrp : arrays) sizeArrays.emplace(VN_AS(arrp->user4p(), Var), arrp);
         std::unordered_map<const AstVar*, AstNodeExpr*> guardps;
-        ConstraintSizeGuardVisitor{itemsp, endp, sizeArrays, guardps, m_solvedSizeArrays};
+        const ConstraintSizeGuardVisitor guardVisitor{classp,     itemsp,  endp,
+                                                      sizeArrays, guardps, m_solvedSizeArrays};
+        for (const auto& it : guardVisitor.capturedps()) {
+            FileLine* const fl = it.first->fileline();
+            AstVar* const varp = it.second;
+            varp->name(m_uniqueNames.get("__Vsize_cond"));
+            varp->isInternal(true);
+            classp->addMembersp(varp);
+            m_memberMap.insert(classp, varp);
+            varp->user2p(classp);
+            VNRelinker relinker;
+            it.first->unlinkFrBack(&relinker);
+            relinker.relink(new AstExprStmt{
+                fl, new AstAssign{fl, new AstVarRef{fl, classp, varp, VAccess::WRITE}, it.first},
+                new AstVarRef{fl, classp, varp, VAccess::READ}});
+        }
         AstNodeStmt* marksp = nullptr;
         for (AstVar* const arrVarp : arrays) {
             AstNodeExpr* const guardp = guardps[arrVarp];
