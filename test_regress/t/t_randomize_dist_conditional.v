@@ -27,6 +27,41 @@ class DistScalar;
   endfunction
 endclass
 
+// A dist under a guard is soft as at top level: a hard constraint on the variable still holds
+class DistGuardedHard;
+  rand bit [63:0] x;
+  bit en = 1;
+  constraint d {
+    if (en) x dist {[64'd0 : 64'd7] :/ 1};
+    else x dist {[64'd8 : 64'd15] :/ 1};
+  }
+  constraint h {x == (en ? 64'd3 : 64'd12);}
+endclass
+
+// The pick of a guarded dist keeps its place among soft constraints: a later soft wins over it,
+// it wins over an earlier soft
+class DistGuardedOrder;
+  rand bit [7:0] x;
+  rand bit [7:0] y;
+  bit en = 1;
+  constraint s0 {soft y == 8'd2;}
+  constraint d {
+    en -> x dist {[8'd0 : 8'd7] :/ 1};
+    if (en) {
+      if (en) y dist {[8'd0 : 8'd7] :/ 1};
+    }
+  }
+  constraint s1 {soft x == 8'd3;}
+endclass
+
+// A guarded dist on a state variable is only its membership
+class DistGuardedState;
+  rand bit [7:0] x;
+  bit [7:0] s = 8'd3;
+  bit en = 1;
+  constraint d {if (en) s dist {[8'd0 : 8'd7] :/ 1};}
+endclass
+
 module t;
   DistScalar obj;
   int mode1_zeros = 0;  // Count of zeros when mode=1 (favor 255)
@@ -100,6 +135,43 @@ module t;
 
     // Mode 0: x dist { 0 := 3, 255 := 1 } means 75% for 0, 25% for 255
     check_distribution(mode0_trials, mode0_zeros, "zeros", 75, "Mode 0");
+
+    begin
+      automatic DistGuardedHard g = new;
+      repeat (20) begin
+        p = g.randomize();
+        `checkd(p, 1);
+        `checkd(g.x, 3);
+      end
+      g.en = 0;
+      repeat (20) begin
+        p = g.randomize();
+        `checkd(p, 1);
+        `checkd(g.x, 12);
+      end
+    end
+
+    begin
+      automatic DistGuardedOrder o = new;
+      int ytwo;
+      ytwo = 0;
+      repeat (200) begin
+        p = o.randomize();
+        `checkd(p, 1);
+        `checkd(o.x, 3);
+        if (o.y == 2) ++ytwo;
+        if (o.y > 7) `stop;
+      end
+      if (ytwo > 60) `stop;
+    end
+
+    begin
+      automatic DistGuardedState st = new;
+      repeat (5) begin
+        p = st.randomize();
+        `checkd(p, 1);
+      end
+    end
 
     $display("");
     $display("PASSED: Conditional dist constraint test");

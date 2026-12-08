@@ -3724,10 +3724,57 @@ class SolverSmtLowering final : public V3SolverLowering {
         return chainExprp;
     }
 
+    // Conditions of the constraint ifs above a dist, and the item after which its soft pick goes
+    struct DistGuards final {
+        std::vector<std::pair<AstNodeExpr*, bool>> conds;  // Condition, and whether in its else
+        AstNode* lastp = nullptr;  // Last item placed after the outermost if
+    };
+
+    void lowerDistUnderIf(AstTask* taskp, AstConstraintIf* cifp, AstVar* randModeVarp,
+                          AstConstraintForeach* foreachp, DistGuards* guardsp) {
+        DistGuards topGuards;
+        if (!guardsp) {
+            topGuards.lastp = cifp;
+            guardsp = &topGuards;
+        }
+        guardsp->conds.emplace_back(cifp->condp(), false);
+        lowerDistConstraints(taskp, cifp->thensp(), randModeVarp, foreachp, guardsp);
+        guardsp->conds.back().second = true;
+        lowerDistConstraints(taskp, cifp->elsesp(), randModeVarp, foreachp, guardsp);
+        guardsp->conds.pop_back();
+    }
+
+    // An if folds its items into one hard constraint, so the soft pick of a dist under it is
+    // placed after the outermost if, guarded by the same conditions (IEEE 1800-2023 18.5.4)
+    void hoistDistPick(AstNodeConstraintItem* chainp, DistGuards* guardsp) {
+        // A dist gated by rand_mode is one hard constraint, as outside an if
+        AstConstraintExpr* const pickp = VN_CAST(chainp, ConstraintExpr);
+        if (!pickp || !pickp->isSoft()) return;
+        FileLine* const fl = chainp->fileline();
+        AstNodeExpr* exprp = pickp->unlinkFrBack()->exprp()->unlinkFrBack();
+        for (auto it = guardsp->conds.rbegin(); it != guardsp->conds.rend(); ++it) {
+            AstNodeExpr* condp = it->first->cloneTreePure(false);
+            if (it->second) {
+                AstNodeExpr* const notp = new AstLogNot{fl, condp};
+                notp->user1(condp->user1());
+                condp = notp;
+            }
+            exprp = new AstLogIf{fl, condp, exprp};
+            exprp->dtypeSetBit();
+            exprp->user1(true);
+        }
+        AstConstraintExpr* const softp = new AstConstraintExpr{fl, exprp};
+        softp->isSoft(true);
+        VL_DO_DANGLING(pushDeletep(pickp), pickp);
+        guardsp->lastp->addNextHere(softp);
+        guardsp->lastp = softp;
+    }
+
     // Replace AstDist with weighted bucket selection via AstConstraintIf chain.
     // Supports both constant and variable weight expressions.
     void lowerDistConstraints(AstTask* taskp, AstNodeConstraintItem* constrItemsp,
-                              AstVar* randModeVarp, AstConstraintForeach* foreachp = nullptr) {
+                              AstVar* randModeVarp, AstConstraintForeach* foreachp = nullptr,
+                              DistGuards* guardsp = nullptr) {
         // When inside a foreach, bucket preamble stmts are stored in foreachp->user3p()
         // (as a linked list) so visit(AstConstraintForeach*) can inject them into the
         // real AstForeach body. Outside a foreach, they go directly into taskp. The
@@ -3750,10 +3797,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         for (AstNodeConstraintItem* const itemp : VNList<AstNodeConstraintItem>{constrItemsp}) {
             // dist can appear inside an if/else or foreach constraint.
             if (AstConstraintIf* const cifp = VN_CAST(itemp, ConstraintIf)) {
-                lowerDistConstraints(taskp, cifp->thensp(), randModeVarp, foreachp);
-                if (cifp->elsesp()) {
-                    lowerDistConstraints(taskp, cifp->elsesp(), randModeVarp, foreachp);
-                }
+                lowerDistUnderIf(taskp, cifp, randModeVarp, foreachp, guardsp);
                 continue;
             }
             if (AstConstraintForeach* const cfep = VN_CAST(itemp, ConstraintForeach)) {
@@ -3777,7 +3821,7 @@ class SolverSmtLowering final : public V3SolverLowering {
                     AstConstraintIf* const liftedp = liftLogIfChainToConstraintIf(topLogIfp);
                     constrExprp->replaceWith(liftedp);
                     VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
-                    lowerDistConstraints(taskp, liftedp->thensp(), randModeVarp, foreachp);
+                    lowerDistUnderIf(taskp, liftedp, randModeVarp, foreachp, guardsp);
                     continue;
                 }
             }
@@ -3866,6 +3910,7 @@ class SolverSmtLowering final : public V3SolverLowering {
             VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
             // Hard membership precedes the soft bucket chain in the constraint list.
             chainp->addHereThisAsNext(membershipp);
+            if (guardsp) hoistDistPick(chainp, guardsp);
 
             // Clean up nodes used only as clone templates (never inserted into tree)
             for (auto& bucket : buckets) {
