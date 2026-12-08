@@ -124,6 +124,19 @@ public:
         const AstBasicDType* const basicp = VN_CAST(dtypep, BasicDType);
         return basicp && basicp->isDouble();
     }
+    // Whether a type is, or contains anywhere through array/struct nesting, an enum
+    static bool dtypeContainsEnum(AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefToEnump();
+        if (VN_IS(dtypep, EnumDType)) return true;
+        if (const AstNodeUOrStructDType* const structp = VN_CAST(dtypep, NodeUOrStructDType)) {
+            for (AstMemberDType* const memberp : structp->memberspList()) {
+                if (dtypeContainsEnum(memberp->subDTypep())) return true;
+            }
+            return false;
+        }
+        AstNodeDType* const subp = dtypep->subDTypep();
+        return subp && dtypeContainsEnum(subp);
+    }
     // Constraint items are lowered in place, so while lowered they are held in the declarations
     // of a temporary block. When lowered to statements, the block stands where these go.
     static AstBegin* newItemsHolderp(FileLine* fl, AstNode* itemsp) {
@@ -191,6 +204,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     std::set<std::string>* m_constraintVarsp = nullptr;
     bool m_constraintMatchByText = false;  // Current soft constraint is matched by text
     std::unordered_set<const AstNode*> m_positives;  // Expressions only ever needed to hold
+    // Compares of the current soft constraint lowered whole, each with a copy to unroll
+    std::vector<std::pair<AstSFormatF*, AstNodeBiop*>>* m_softWholesp = nullptr;
     static constexpr int SMT_INDEX_WIDTH = 32;  // Solver index width of dynamic arrays, queues
 
     class NestedAccessPath final {
@@ -936,13 +951,15 @@ class ConstraintExprVisitor final : public VNVisitor {
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
     // Mark the expressions the constraint only ever needs to hold: its own, and from those the
-    // operands of conjunctions and disjunctions and the values of conditions
+    // operands of conjunctions and disjunctions, implied sides and the values of conditions
     void markPositive(const AstNode* nodep) {
         m_positives.emplace(nodep);
         const AstNodeBiop* const biopp = VN_CAST(nodep, NodeBiop);
         if (biopp && (VN_IS(biopp, LogAnd) || VN_IS(biopp, LogOr))) {
             markPositive(biopp->lhsp());
             markPositive(biopp->rhsp());
+        } else if (const AstLogIf* const ifp = VN_CAST(nodep, LogIf)) {
+            markPositive(ifp->rhsp());
         } else if (const AstCond* const condp = VN_CAST(nodep, Cond)) {
             markPositive(condp->thenp());
             markPositive(condp->elsep());
@@ -957,10 +974,11 @@ class ConstraintExprVisitor final : public VNVisitor {
     }
     // Add the operands of an expression whose solver text is exact although they are not integral:
     // the array and key of an element (the array at a random index only if it is a solver array),
-    // the struct or object of a member, the array of size() or sum(), and solver arrays a positive
-    // '==' compares
+    // the struct or object of a member, the array of size() or sum(), the arrays of a compare of
+    // their elements, and solver arrays a positive '==' compares
     void addExactOperands(const AstNodeExpr* nodep,
                           std::unordered_set<const AstNode*>& exactsr) const {
+        const AstNodeBiop* const cmpp = VN_CAST(nodep, NodeBiop);
         if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
             if (!selp->bitp()->user1() || isSolverVarRef(selp->fromp())) {
                 exactsr.emplace(selp->fromp());
@@ -974,6 +992,14 @@ class ConstraintExprVisitor final : public VNVisitor {
             if (methodp->method() == VCMethod::DYN_SIZE
                 || methodp->method() == VCMethod::ARRAY_R_SUM) {
                 exactsr.emplace(methodp->fromp());
+            }
+        } else if (cmpp && (VN_IS(cmpp, Eq) || VN_IS(cmpp, Neq))
+                   && isElementwiseCompare(cmpp, m_positives.count(cmpp))) {
+            exactsr.emplace(cmpp->lhsp());
+            exactsr.emplace(cmpp->rhsp());
+            if (const AstCvtUnpackToUnpack* const cvtp
+                = VN_CAST(cmpp->rhsp(), CvtUnpackToUnpack)) {
+                exactsr.emplace(cvtp->fromp());
             }
         } else if (const AstEq* const eqp = VN_CAST(nodep, Eq)) {
             if (m_positives.count(eqp) && isSolverVarRef(eqp->lhsp())
@@ -1904,6 +1930,142 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    // Unpacked array of integral or packed elements
+    static bool isElementwiseDType(const AstNodeDType* dtypep) {
+        if (!VN_IS(dtypep->skipRefp(), UnpackArrayDType)) return false;
+        while (const AstUnpackArrayDType* const adtypep
+               = VN_CAST(dtypep->skipRefToEnump(), UnpackArrayDType)) {
+            dtypep = adtypep->subDTypep();
+        }
+        return dtypep->skipRefToEnump()->isIntegralOrPacked();
+    }
+    // rand_mode cannot change it. rand_mode of a whole object marks only the class of the handle.
+    bool isModeFixed(const AstVar* varp) const {
+        if (RandomizeMode{.asUQuad = varp->user1()}.usesMode) return false;
+        AstClass* const classp = varp->isRand() ? VN_AS(varp->user2p(), Class) : nullptr;
+        if (!classp || !classp->extendsp()) return true;
+        return !RandModeVars::randModeVarp(classp) && !findStaticRandModeVarMember(classp);
+    }
+    // An array operand, possibly direction-converted, that is read again for each element: a
+    // variable that rand_mode cannot make state, or a row at a constant index inside its array,
+    // struct member or object member of one, so each element is always solved or always a constant
+    bool isElementwiseOperand(const AstNodeExpr* exprp) const {
+        if (const AstCvtUnpackToUnpack* const cvtp = VN_CAST(exprp, CvtUnpackToUnpack)) {
+            exprp = cvtp->fromp();
+        }
+        // Solved enum parts of elements would get no enum range
+        if (!isElementwiseDType(exprp->dtypep())
+            || (exprp->user1() && SmtUtil::dtypeContainsEnum(exprp->dtypep()))) {
+            return false;
+        }
+        while (true) {
+            if (const AstVarRef* const refp = VN_CAST(exprp, VarRef)) {
+                return isModeFixed(refp->varp());
+            } else if (const AstMemberRef* const memberRefp = VN_CAST(exprp, MemberRef)) {
+                if (!isModeFixed(memberRefp->varp())) return false;
+                exprp = memberRefp->fromp();
+            } else if (const AstStructSel* const structSelp = VN_CAST(exprp, StructSel)) {
+                exprp = structSelp->fromp();
+            } else if (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+                const AstConst* const constp = VN_CAST(selp->bitp(), Const);
+                const uint32_t elements = static_cast<uint32_t>(
+                    VN_AS(selp->fromp()->dtypep()->skipRefp(), UnpackArrayDType)->elementsConst());
+                if (!constp || !constp->num().isLt(V3Number{&constp->num(), 32, elements})) {
+                    return false;
+                }
+                exprp = selp->fromp();
+            } else {
+                return false;
+            }
+        }
+    }
+    // Select of an element of an array operand by its offset from the low index
+    static AstNodeExpr* newElementSelp(FileLine* fl, AstNodeExpr* fromp, AstNodeExpr* offsetp) {
+        AstArraySel* const selp = new AstArraySel{fl, fromp, offsetp};
+        selp->user1(fromp->user1());
+        return selp;
+    }
+    // Text of an array compare: the compares of its corresponding elements (IEEE 1800-2023 7.6),
+    // joined at run time by bvand for '==' and by bvor for '!='
+    AstSFormatF* newElementComparesp(const AstNodeBiop* cmpp) {
+        FileLine* const fl = cmpp->fileline();
+        const bool isEq = VN_IS(cmpp, Eq);
+        AstNodeExpr* lhsp = cmpp->lhsp()->cloneTreePure(false);
+        AstNodeExpr* rhsp = cmpp->rhsp();
+        if (const AstCvtUnpackToUnpack* const cvtp = VN_CAST(rhsp, CvtUnpackToUnpack)) {
+            rhsp = cvtp->fromp();
+        }
+        rhsp = rhsp->cloneTreePure(false);
+        AstForeachHeader* const headerp
+            = new AstForeachHeader{fl, lhsp->cloneTreePure(false), nullptr};
+        // Per dimension, the right operand's element is at the same offset, or at the mirrored one
+        // when its direction differs
+        while (const AstUnpackArrayDType* const ldtypep
+               = VN_CAST(lhsp->dtypep()->skipRefp(), UnpackArrayDType)) {
+            const AstUnpackArrayDType* const rdtypep
+                = VN_AS(rhsp->dtypep()->skipRefp(), UnpackArrayDType);
+            // Driven by the loop, which is lowered after undriven variables are checked
+            FileLine* const varFlp = new FileLine{fl};
+            varFlp->warnOff(V3ErrorCode::UNDRIVEN, true);
+            AstVar* const loopVarp = new AstVar{
+                varFlp, VVarType::BLOCKTEMP, m_uniqueNames.get("__Vcmp"), headerp->findIntDType()};
+            headerp->addElementsp(loopVarp);
+            const auto newIntp = [&](int value) {
+                AstConst* const constp
+                    = new AstConst{fl, AstConst::WidthedValue{}, 32, static_cast<uint32_t>(value)};
+                constp->dtypeFrom(loopVarp);
+                return constp;
+            };
+            AstNodeExpr* const offsetp = new AstSub{fl, new AstVarRef{fl, loopVarp, VAccess::READ},
+                                                    newIntp(ldtypep->lo())};
+            offsetp->dtypeFrom(loopVarp);
+            AstNodeExpr* rOffsetp = offsetp->cloneTreePure(false);
+            if (ldtypep->declRange().ascending() != rdtypep->declRange().ascending()) {
+                rOffsetp = new AstSub{fl, newIntp(ldtypep->elementsConst() - 1), rOffsetp};
+                rOffsetp->dtypeFrom(loopVarp);
+            }
+            lhsp = newElementSelp(fl, lhsp, offsetp);
+            rhsp = newElementSelp(fl, rhsp, rOffsetp);
+        }
+        AstNodeExpr* const elemCmpp = isEq ? static_cast<AstNodeExpr*>(new AstEq{fl, lhsp, rhsp})
+                                           : new AstNeq{fl, lhsp, rhsp};
+        elemCmpp->dtypeSetBit();
+        elemCmpp->user1(true);
+        AstVar* const textVarp = newTextVarp(headerp);
+        AstNodeExpr* const termp = VN_AS(iterateSubtreeReturnEdits(elemCmpp), NodeExpr);
+        return newTextBuildp(
+            fl, textVarp, "", new AstForeach{fl, headerp, newTermAppendp(fl, textVarp, termp)},
+            newTextApplyp(fl, textVarp, isEq ? "bvand" : "bvor", isEq ? "#b1" : "#b0"));
+    }
+    // IEEE 1800-2023 7.6: unpacked arrays compare only declared elements, as solver arrays do only
+    // for a positive '==' in one direction
+    bool isElementwiseCompare(const AstNodeBiop* nodep, bool positive) const {
+        const AstNodeExpr* const lhsp = nodep->lhsp();
+        const AstNodeExpr* const rhsp = nodep->rhsp();
+        if (!isElementwiseOperand(lhsp) || !isElementwiseOperand(rhsp)) return false;
+        // Only the right operand of a compare is converted to the other's dimension order
+        return !positive || !VN_IS(nodep, Eq) || !lhsp->user1() || !rhsp->user1()
+               || VN_IS(rhsp, CvtUnpackToUnpack);
+    }
+    // Replace a node by the text of the compares of the elements of an array compare
+    void unrollCompare(AstNodeExpr* oldp, const AstNodeBiop* cmpp) {
+        AstSFormatF* const newp = newElementComparesp(cmpp);
+        oldp->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(oldp), oldp);
+    }
+    void visitArrayEqNeq(AstNodeBiop* nodep) {
+        if (editFormat(nodep)) return;
+        if (!isElementwiseCompare(nodep, m_positives.count(nodep))) {
+            editSMT(nodep, nodep->lhsp(), nodep->rhsp());
+        } else if (m_softWholesp) {
+            AstNodeBiop* const copyp = nodep->cloneTreePure(false);
+            m_softWholesp->emplace_back(editSMT(nodep, nodep->lhsp(), nodep->rhsp()), copyp);
+        } else {
+            unrollCompare(nodep, nodep);
+        }
+    }
+    void visit(AstEq* nodep) override { visitArrayEqNeq(nodep); }
+    void visit(AstNeq* nodep) override { visitArrayEqNeq(nodep); }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());
@@ -2090,6 +2252,12 @@ class ConstraintExprVisitor final : public VNVisitor {
             newp->name("%s.%s");
             newp->exprsp()->nextp()->name("%x");
         }
+    }
+    void visit(AstCvtUnpackToUnpack* nodep) override {
+        if (editFormat(nodep)) return;
+        nodep->v3warn(E_UNSUPPORTED, "Unsupported: Whole array compare with opposite directions");
+        nodep->user1(false);
+        editFormat(nodep);
     }
     void visit(AstArraySel* nodep) override {
         if (editFormat(nodep)) return;
@@ -2644,6 +2812,9 @@ class ConstraintExprVisitor final : public VNVisitor {
         m_softIdsp = nodep->isSoft() && !m_wantSingle ? &softIds : nullptr;
         VL_RESTORER(m_constraintMatchByText);
         m_constraintMatchByText = false;
+        std::vector<std::pair<AstSFormatF*, AstNodeBiop*>> softWholes;
+        VL_RESTORER(m_softWholesp);
+        m_softWholesp = nodep->isSoft() && !m_wantSingle ? &softWholes : nullptr;
         if (nodep->isDisableSoft()) {
             nodep->replaceWith(buildDisableSoftCallStmt(nodep));
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2664,11 +2835,14 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
         }
         VL_RESTORER_CLEAR(m_positives);
-        if (nodep->isSoft() && !m_wantSingle) {
-            markPositive(nodep->exprp());
-            SoftOperandVisitor{*this, nodep->exprp()};
-        }
+        markPositive(nodep->exprp());
+        if (nodep->isSoft() && !m_wantSingle) SoftOperandVisitor{*this, nodep->exprp()};
         iterateChildren(nodep);
+        // Matched by text, a soft constraint keeps the whole compares 'disable soft' searches
+        for (const auto& wholeCopy : softWholes) {
+            if (!m_constraintMatchByText) unrollCompare(wholeCopy.first, wholeCopy.second);
+            wholeCopy.second->deleteTree();
+        }
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -3077,6 +3251,7 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         inlinedp->dtypep(nodep->dtypep());
         propagateUser1InlineRecurse(inlinedp);
+        if (m_positives.count(nodep)) markPositive(inlinedp);
         nodep->replaceWith(inlinedp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         iterate(inlinedp);
