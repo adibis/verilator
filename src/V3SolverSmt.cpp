@@ -147,31 +147,18 @@ public:
 class SolverWithTermVisitor final : public VNVisitorConst {
     // TYPES
     struct Facts final {
-        bool index = false;  // The value depends on the index
-        bool sgn = false;  // It has a signed or narrower than int value
         int64_t hi = -1;  // Largest value it can have when known, else -1
     };
 
     // STATE
     int64_t m_itemsHi = -1;  // Largest index of the iterated fixed array, else -1
-    bool m_indexNotInt = false;  // The index is not typed as its IEEE type
+    std::string m_indexName;  // Name of the index argument of the 'with'
     bool m_readsValues = true;  // Non-random variables can be read as values
     std::vector<const AstVar*> m_stateVarps;  // Non-random variables read
     Facts m_facts;  // Of the expressions just visited, for their parent
     bool m_arrayFrom = false;  // Visiting the array a select or method call reads from
 
     // METHODS
-    static bool signedOrNarrow(const AstNodeExpr* nodep) {
-        return nodep->isSigned() || nodep->width() < VL_IDATASIZE;
-    }
-    // True if the result depends on the signedness or width of the operands
-    static bool signsMatter(const AstNodeExpr* nodep) {
-        return VN_IS(nodep, Lt) || VN_IS(nodep, Lte) || VN_IS(nodep, Gt) || VN_IS(nodep, Gte)
-               || VN_IS(nodep, Eq) || VN_IS(nodep, Neq) || VN_IS(nodep, Div)
-               || VN_IS(nodep, ModDiv) || VN_IS(nodep, ShiftR) || VN_IS(nodep, Add)
-               || VN_IS(nodep, Sub) || VN_IS(nodep, Mul) || VN_IS(nodep, Extend)
-               || VN_IS(nodep, ExtendS);
-    }
     Facts factsOf(AstNode* nodep, bool arrayFrom = false) {
         VL_RESTORER(m_facts);
         VL_RESTORER(m_arrayFrom);
@@ -180,28 +167,25 @@ class SolverWithTermVisitor final : public VNVisitorConst {
         iterateAndNextConstNull(nodep);
         return m_facts;
     }
-    void merge(const Facts& facts) {
-        m_facts.index |= facts.index;
-        m_facts.sgn |= facts.sgn;
-        m_facts.hi = facts.hi;
-    }
-    void mergeVar(const AstNodeExpr* nodep, const AstVar* varp, const Facts& from) {
+    void merge(const Facts& facts) { m_facts.hi = facts.hi; }
+    void mergeVar(const AstVar* varp) {
         if (!varp->rand().isRandomizable()) m_stateVarps.push_back(varp);
-        merge({from.index, signedOrNarrow(nodep), -1});
+        merge({});
     }
 
     // VISITORS
-    // The expansion does not bind a nested 'with's arguments to it
+    // A nested 'with' whose index has the name of this one hides it
     void visit(AstWith* nodep) override {
-        m_readsValues = false;
+        VL_RESTORER(m_itemsHi);
+        if (nodep->indexArgRefp()->name() == m_indexName) m_itemsHi = -1;
         iterateChildrenConst(nodep);
     }
     void visit(AstConst*) override {}
     void visit(AstLambdaArgRef* nodep) override {
-        if (nodep->index()) merge({m_indexNotInt, false, m_itemsHi});
+        merge({nodep->index() && nodep->name() == m_indexName ? m_itemsHi : -1});
     }
     void visit(AstNodeVarRef* nodep) override {
-        mergeVar(nodep, nodep->varp(), {});
+        mergeVar(nodep->varp());
         // The solver reads no current value of a whole array
         if (!nodep->user1() && !m_arrayFrom
             && VN_IS(nodep->dtypep()->skipRefp(), UnpackArrayDType)) {
@@ -209,13 +193,13 @@ class SolverWithTermVisitor final : public VNVisitorConst {
         }
     }
     void visit(AstMemberRef* nodep) override {
-        const Facts from = factsOf(nodep->fromp());
+        factsOf(nodep->fromp());
         // Another handle can alias the randomized object
         if (!nodep->user1() && nodep->varp()->rand().isRandomizable()) m_readsValues = false;
-        mergeVar(nodep, nodep->varp(), from);
+        mergeVar(nodep->varp());
     }
     void visit(AstNodeSel* nodep) override {
-        const Facts from = factsOf(nodep->fromp(), true);
+        factsOf(nodep->fromp(), true);
         const Facts pos = factsOf(nodep->bitp());
         const AstUnpackArrayDType* const adtypep
             = VN_CAST(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
@@ -226,7 +210,7 @@ class SolverWithTermVisitor final : public VNVisitorConst {
         if (!nodep->fromp()->user1() && (nodep->bitp()->user1() || !inRange)) {
             m_readsValues = false;
         }
-        merge({from.index, signedOrNarrow(nodep), -1});
+        merge({});
     }
     void visit(AstSel* nodep) override {
         const Facts from = factsOf(nodep->fromp());
@@ -240,29 +224,21 @@ class SolverWithTermVisitor final : public VNVisitorConst {
         // A truncation keeps a value that fits its width; a known value is an index of 32 bits
         const bool keeps
             = lsbp && lsbp->isZero() && from.hi >= 0 && from.hi < (int64_t{1} << nodep->width());
-        merge(from);
-        merge({false, signedOrNarrow(nodep), keeps ? from.hi : -1});
+        merge({keeps ? from.hi : -1});
     }
     void visit(AstCMethodHard* nodep) override {
-        merge(factsOf(nodep->fromp(), true));
-        merge(factsOf(nodep->pinsp()));
+        factsOf(nodep->fromp(), true);
+        factsOf(nodep->pinsp());
         iterateAndNextConstNull(nodep->withp());
-        merge({false, signedOrNarrow(nodep), -1});
+        merge({});
     }
     void visit(AstNodeExpr* nodep) override {
-        Facts facts;
         {
-            VL_RESTORER(m_facts);
             VL_RESTORER(m_arrayFrom);
-            m_facts = Facts{};
             m_arrayFrom = false;
             iterateChildrenConst(nodep);
-            facts = m_facts;
         }
-        facts.sgn |= signedOrNarrow(nodep);
-        // The index is not typed int
-        if (facts.index && facts.sgn && signsMatter(nodep)) m_readsValues = false;
-        merge({facts.index, facts.sgn, -1});
+        merge({});
     }
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
 
@@ -272,13 +248,12 @@ public:
         const AstNodeDType* const dtypep = methodp->fromp()->dtypep()->skipRefp();
         const AstUnpackArrayDType* const itemsDtp = VN_CAST(dtypep, UnpackArrayDType);
         const AstAssocArrayDType* const assocDtp = VN_CAST(dtypep, AssocArrayDType);
-        // Elements are selected at the storage index, and keys iterated as integers
-        if ((itemsDtp && itemsDtp->lo())
-            || (assocDtp && !assocDtp->keyDTypep()->skipRefp()->isIntegralOrPacked())) {
+        // Keys are iterated as integers
+        if (assocDtp && !assocDtp->keyDTypep()->skipRefp()->isIntegralOrPacked()) {
             m_readsValues = false;
         }
         if (itemsDtp) m_itemsHi = itemsDtp->elementsConst() - 1;
-        m_indexNotInt = !assocDtp;
+        m_indexName = methodp->withp()->indexArgRefp()->name();
         iterateConst(methodp->withp()->exprp());
     }
     bool readsValues() const { return m_readsValues; }
@@ -407,6 +382,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // Non-random variables 'with' terms read as solver variables
     const std::unordered_set<const AstVar*>& m_withSolvedVars;
     bool m_withMarksAll = false;  // Lowering a 'with' term whose every read is solved
+    std::unordered_set<const AstVar*> m_reduceVarps;  // Loop variables of lowered reductions
     std::set<std::string> m_inlineWrittenVars;  // Per-instance tracking for inline constraints
     VInsertionSet<AstVar*>* m_sizeConstrainedArraysp = nullptr;  // Arrays with size constraints
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
@@ -2929,6 +2905,13 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->v3fatalSrc("Method not handled in constraints? " << nodep);
                 return;
             }
+            if (nodep->fromp()->exists(
+                    [&](const AstVarRef* refp) { return m_reduceVarps.count(refp->varp()); })) {
+                nodep->v3warn(
+                    E_UNSUPPORTED,
+                    "Unsupported: Reduction over an item of a reduction in a constraint");
+                return;
+            }
             if (!VN_IS(nodep->fromp(), VarRef)) {
                 // Non-dynamic subarrays and member arrays are handled in other parts of code
                 nodep->v3warn(CONSTRAINTIGN, "Unsupported: Array reduction constraint on dynamic "
@@ -2937,8 +2920,13 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
 
             // Create loop variable and header
+            // Driven by the loop, which is lowered after undriven variables are checked
+            FileLine* const varFlp = new FileLine{fl};
+            varFlp->warnOff(V3ErrorCode::UNDRIVEN, true);
             AstVar* const loopVarp
-                = new AstVar{fl, VVarType::BLOCKTEMP, "__Vreduce", nodep->findIntDType()};
+                = new AstVar{varFlp, VVarType::BLOCKTEMP, m_uniqueNames.get("__Vreduce"),
+                             nodep->findIntDType()};
+            m_reduceVarps.emplace(loopVarp);
             AstForeachHeader* const headerp
                 = new AstForeachHeader{fl, nodep->fromp()->cloneTreePure(false), loopVarp};
 
@@ -3005,8 +2993,24 @@ class ConstraintExprVisitor final : public VNVisitor {
                 const bool marksAll
                     = m_withMarksAll || !m_classp || !term.readsValues()
                       || SolverWithTermVisitor::anyIn(term.stateVarps(), m_withSolvedVars);
-                AstNodeExpr* const idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
-                AstNodeExpr* const elemSelp = newSel(fl, nodep->fromp()->unlinkFrBack(), idxRefp);
+                // The loop variable is the declared index; the 'with' index argument takes the
+                // storage index, as does the element select of a term not kept on solver variables
+                AstNodeExpr* idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
+                const AstNodeDType* const fromDtp = nodep->fromp()->dtypep()->skipRefp();
+                const AstUnpackArrayDType* const unpackDtp = VN_CAST(fromDtp, UnpackArrayDType);
+                // The index of a keyed array, and in a std::randomize(), keeps its type, so
+                // solver-variable terms keep the existing index width
+                const bool keyIndex = !m_classp || VN_IS(fromDtp, AssocArrayDType);
+                if (unpackDtp && unpackDtp->lo()) {
+                    AstConst* const lop = new AstConst{fl, AstConst::WidthedValue{}, 32,
+                                                       static_cast<uint32_t>(unpackDtp->lo())};
+                    lop->dtypeSetInt();
+                    idxRefp = new AstSub{fl, idxRefp, lop};
+                    idxRefp->dtypeSetInt();
+                }
+                AstNodeExpr* const elemIdxp = marksAll ? new AstVarRef{fl, loopVarp, VAccess::READ}
+                                                       : idxRefp->cloneTree(false);
+                AstNodeExpr* const elemSelp = newSel(fl, nodep->fromp()->unlinkFrBack(), elemIdxp);
                 elemSelp->user1(randArr);
 
                 // Get the result width for the reduction
@@ -3016,32 +3020,54 @@ class ConstraintExprVisitor final : public VNVisitor {
                 AstNode* perElemExprp = withp->exprp()->cloneTreePure(false);
                 if (AstLambdaArgRef* const rootRefp = VN_CAST(perElemExprp, LambdaArgRef)) {
                     if (rootRefp->index()) {
-                        // item.index at root -> replace with loop variable, adjust width
-                        AstVarRef* const loopRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
-                        perElemExprp = adjustWidth(fl, loopRefp, resultWidth, resultSigning);
+                        // item.index at root -> replace with storage index, adjust width
+                        perElemExprp = adjustWidth(fl, idxRefp->cloneTree(false), resultWidth,
+                                                   resultSigning);
                     } else {
                         // item at root -> replace with array element
                         perElemExprp = elemSelp->cloneTreePure(false);
                     }
                     VL_DO_DANGLING(rootRefp->deleteTree(), rootRefp);
                 } else {
-                    perElemExprp->foreach([&](AstLambdaArgRef* refp) {
+                    // Terms on solver variables, and a std::randomize(), substitute the arguments
+                    // of a nested 'with' too, as the variables they read are solved freely
+                    std::vector<AstLambdaArgRef*> refps;
+                    if (m_classp && !marksAll) {
+                        refps = withp->argRefps(perElemExprp);
+                    } else {
+                        // The declarations of a nested 'with' are not reads of an argument
+                        std::unordered_set<const AstNode*> declps;
+                        perElemExprp->foreach([&](const AstWith* nestedp) {
+                            declps.emplace(nestedp->indexArgRefp());
+                            declps.emplace(nestedp->valueArgRefp());
+                        });
+                        perElemExprp->foreach([&](AstLambdaArgRef* refp) {
+                            if (!declps.count(refp)) refps.push_back(refp);
+                        });
+                    }
+                    for (AstLambdaArgRef* refp : refps) {
                         if (refp->index()) {
-                            // item.index -> replace with loop variable, adjust width
-                            AstVarRef* const loopRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
+                            // item.index -> replace with storage index, adjust width; terms kept
+                            // on solver variables keep its truncation to a narrower result
+                            AstNodeExpr* const loopRefp = idxRefp->cloneTree(false);
                             AstNode* const replacementp
-                                = marksAll ? adjustWidth(fl, loopRefp, resultWidth, resultSigning)
-                                           : adjustWidth(fl, loopRefp, refp->width(),
-                                                         refp->dtypep()->numeric());
+                                = !marksAll ? adjustWidth(fl, loopRefp, refp->width(),
+                                                          refp->dtypep()->numeric())
+                                  : keyIndex
+                                      ? adjustWidth(fl, loopRefp, resultWidth, resultSigning)
+                                      : adjustWidth(fl, loopRefp,
+                                                    std::min(resultWidth, refp->width()),
+                                                    refp->dtypep()->numeric());
                             refp->replaceWith(replacementp);
                         } else {
                             // item -> replace with array element
                             refp->replaceWith(elemSelp->cloneTreePure(false));
                         }
                         VL_DO_DANGLING(pushDeletep(refp), refp);
-                    });
+                    }
                 }
                 VL_DO_DANGLING(elemSelp->deleteTree(), elemSelp);
+                VL_DO_DANGLING(idxRefp->deleteTree(), idxRefp);
 
                 // enum-literal folding pass already ran -- re-fold the literals.
                 perElemExprp = V3Const::constifyEdit(perElemExprp);
@@ -3056,7 +3082,6 @@ class ConstraintExprVisitor final : public VNVisitor {
                 } else {
                     SolverWithMarkVisitor{perElemExprp};
                 }
-
                 // Apply the operator to the text so far and the element's term
                 AstNodeExpr* const openp = new AstConcatN{
                     fl, new AstConst{fl, AstConst::String{}, "(" + std::string{smtOp} + " "},

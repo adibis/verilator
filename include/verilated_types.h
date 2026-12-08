@@ -1213,8 +1213,9 @@ public:
     VlQueue unique(T_Func with_func) const {
         VlQueue out;
         std::set<decltype(with_func(0, m_deque[0]))> saw;
+        IData index = 0;
         for (const auto& i : m_deque) {
-            const auto i_mapped = with_func(0, i);
+            const auto i_mapped = with_func(index++, i);
             const auto it = saw.find(i_mapped);
             if (it == saw.end()) {
                 saw.insert(it, i_mapped);
@@ -1332,11 +1333,11 @@ public:
     template <typename T_Func>
     VlQueue min(T_Func with_func) const {
         if (m_deque.empty()) return VlQueue{};
-        const auto it = std::min_element(m_deque.cbegin(), m_deque.cend(),
-                                         [&with_func](const T_Value& a, const T_Value& b) {
-                                             return with_func(0, a) < with_func(0, b);
-                                         });
-        return VlQueue{*it};
+        IData best = 0;
+        for (IData i = 1; i < m_deque.size(); ++i) {
+            if (with_func(i, m_deque[i]) < with_func(best, m_deque[best])) best = i;
+        }
+        return VlQueue{m_deque[best]};
     }
 
     VL_ATTR_NOINLINE VlQueue<T_Value, 0> max() const {
@@ -1347,11 +1348,11 @@ public:
     template <typename T_Func>
     VlQueue max(T_Func with_func) const {
         if (m_deque.empty()) return VlQueue{};
-        const auto it = std::max_element(m_deque.cbegin(), m_deque.cend(),
-                                         [&with_func](const T_Value& a, const T_Value& b) {
-                                             return with_func(0, a) < with_func(0, b);
-                                         });
-        return VlQueue{*it};
+        IData best = 0;
+        for (IData i = 1; i < m_deque.size(); ++i) {
+            if (with_func(best, m_deque[best]) < with_func(i, m_deque[i])) best = i;
+        }
+        return VlQueue{m_deque[best]};
     }
 
     T_Value r_sum() const {
@@ -2108,8 +2109,9 @@ public:
     VlQueue<T_Value> unique(T_Func with_func) const {
         VlQueue<T_Value> out;
         std::set<T_Value> saw;
+        IData index = 0;
         for (const auto& i : m_storage) {
-            const auto i_mapped = with_func(0, i);
+            const auto i_mapped = with_func(index++, i);
             const auto it = saw.find(i_mapped);
             if (it == saw.end()) {
                 saw.insert(it, i_mapped);
@@ -2216,11 +2218,11 @@ public:
     }
     template <typename T_Func>
     VlQueue<T_Value> min(T_Func with_func) const {
-        const auto it = std::min_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
-                                             return with_func(0, a) < with_func(0, b);
-                                         });
-        return VlQueue<T_Value>{*it};
+        IData best = 0;
+        for (IData i = 1; i < N_Depth; ++i) {
+            if (with_func(i, m_storage[i]) < with_func(best, m_storage[best])) best = i;
+        }
+        return VlQueue<T_Value>{m_storage[best]};
     }
     VlQueue<T_Value> max() const {
         const auto it = std::max_element(std::begin(m_storage), std::end(m_storage));
@@ -2228,11 +2230,11 @@ public:
     }
     template <typename T_Func>
     VlQueue<T_Value> max(T_Func with_func) const {
-        const auto it = std::max_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
-                                             return with_func(0, a) < with_func(0, b);
-                                         });
-        return VlQueue<T_Value>{*it};
+        IData best = 0;
+        for (IData i = 1; i < N_Depth; ++i) {
+            if (with_func(best, m_storage[best]) < with_func(i, m_storage[i])) best = i;
+        }
+        return VlQueue<T_Value>{m_storage[best]};
     }
 
     T_Value r_sum() const {
@@ -2244,7 +2246,8 @@ public:
     WithFuncReturnType<T_Func> r_sum(T_Func with_func) const {
         WithFuncReturnType<T_Func> out
             = WithFuncReturnType<T_Func>(0);  // Type must have assignment operator
-        for (const auto& i : m_storage) out += with_func(0, i);
+        IData index = 0;
+        for (const auto& i : m_storage) out += with_func(index++, i);
         return out;
     }
     T_Value r_product() const {
@@ -2255,7 +2258,8 @@ public:
     template <typename T_Func>
     WithFuncReturnType<T_Func> r_product(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(1);
-        for (const auto& i : m_storage) out *= with_func(0, i);
+        IData index = 0;
+        for (const auto& i : m_storage) out *= with_func(index++, i);
         return out;
     }
     T_Value r_and() const {
@@ -2267,7 +2271,8 @@ public:
     template <typename T_Func>
     WithFuncReturnType<T_Func> r_and(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = ~WithFuncReturnType<T_Func>(0);
-        for (const auto& i : m_storage) out &= with_func(0, i);
+        IData index = 0;
+        for (const auto& i : m_storage) out &= with_func(index++, i);
         return out;
     }
     T_Value r_or() const {
@@ -2278,7 +2283,8 @@ public:
     template <typename T_Func>
     WithFuncReturnType<T_Func> r_or(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
-        for (const auto& i : m_storage) out |= with_func(0, i);
+        IData index = 0;
+        for (const auto& i : m_storage) out |= with_func(index++, i);
         return out;
     }
     T_Value r_xor() const {
@@ -2289,7 +2295,8 @@ public:
     template <typename T_Func>
     WithFuncReturnType<T_Func> r_xor(T_Func with_func) const {
         WithFuncReturnType<T_Func> out = WithFuncReturnType<T_Func>(0);
-        for (const auto& i : m_storage) out ^= with_func(0, i);
+        IData index = 0;
+        for (const auto& i : m_storage) out ^= with_func(index++, i);
         return out;
     }
 
