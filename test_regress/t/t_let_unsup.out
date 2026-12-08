@@ -1,8 +1,5 @@
-%Error-UNSUPPORTED: t/t_let_unsup.v:10:9: Unsupported: let typed ports
-   10 |   let G(int a) = 30 + a;
-      |         ^~~
+%Error-UNSUPPORTED: t/t_let_unsup.v:9:14: Unsupported: let typed port with unpacked dimension
+    9 |   let F(int a[2]) = a[0];
+      |              ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
-%Error-UNSUPPORTED: t/t_let_unsup.v:11:9: Unsupported: let typed ports
-   11 |   let H(signed a) = 30 + a;
-      |         ^~~~~~
 %Error: Exiting due to

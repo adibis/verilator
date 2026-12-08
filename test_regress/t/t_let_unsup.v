@@ -6,14 +6,12 @@
 
 module t;
 
-  let F(untyped a) = 30 + a;
-  let G(int a) = 30 + a;
-  let H(signed a) = 30 + a;
+  let F(int a[2]) = a[0];
+
+  int arr[2] = '{1, 2};
 
   initial begin
-    if (F(1) != (30 + 1)) $stop;
-    if (G(1) != (30 + 1)) $stop;
-    if (H(1) != (30 + 1)) $stop;
+    if (F(arr) != 1) $stop;
     $write("*-* All Finished *-*\n");
     $finish;
   end
