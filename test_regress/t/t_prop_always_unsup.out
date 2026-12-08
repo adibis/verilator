@@ -11,4 +11,8 @@
                                                  : ... note: In instance 't'
    14 |   assert property (@(posedge clk) always [0:3] (a ##1 b));
       |                                   ^~~~~~
+%Error-UNSUPPORTED: t/t_prop_always_unsup.v:15:35: Unsupported: property/sequence operator inside bounded always (IEEE 1800-2023 16.12.11)
+                                                 : ... note: In instance 't'
+   15 |   assert property (@(posedge clk) always [0:3] nexttime (a ##1 b));
+      |                                   ^~~~~~
 %Error: Exiting due to

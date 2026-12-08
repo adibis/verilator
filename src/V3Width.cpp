@@ -2093,6 +2093,8 @@ class WidthVisitor final : public VNVisitor {
                     if (VN_IS(np, Implication) || VN_IS(np, Until) || VN_IS(np, PropSpec)) {
                         hasPropertyOp = true;
                     }
+                    const AstNexttime* const nexttimep = VN_CAST(np, Nexttime);
+                    if (nexttimep && nexttimep->propp()->isMultiCycleSva()) hasPropertyOp = true;
                 });
             }
             if (hasPropertyOp) {
@@ -2102,6 +2104,15 @@ class WidthVisitor final : public VNVisitor {
             }
             VL_DO_DANGLING(fixWidthReduce(propp), propp);
             nodep->dtypeSetBit();
+        }
+    }
+    void visit(AstNexttime* nodep) override {
+        // Assertion elaboration lowers it before a final width pass
+        assertAtExpr(nodep);
+        iterateCheckBool(nodep, "property", nodep->propp(), BOTH);
+        if (nodep->countp()) {
+            userIterateAndNext(nodep->countp(), WidthVP{SELF, BOTH}.p());
+            V3Const::constifyParamsNoWarnEdit(nodep->countp());
         }
     }
     void visit(AstEventually* nodep) override {
