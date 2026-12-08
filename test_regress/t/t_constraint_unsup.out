@@ -3,4 +3,7 @@
     9 |   constraint cons { x + 1.0 > 0.0; }
       |                             ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:20:43: Unsupported expression inside constraint
+   20 |   constraint c {a.sum() with ((item.index == "bb") ? int'(item) : 0) == k;}
+      |                                           ^~
 %Error: Exiting due to
