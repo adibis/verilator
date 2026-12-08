@@ -980,6 +980,21 @@ bool VlRandomizer::next_check_only(VlRNGReseeds& rngr) { return nextRandomize(rn
 
 bool VlRandomizer::next(VlRNGReseeds& rngr) { return nextRandomize(rngr, false); }
 
+bool VlRandomizer::retry_sizes(VlRNGReseeds& rngr) {
+    if (m_afterSizes.empty()) return false;
+    const std::vector<std::string> constraints = m_constraints;
+    for (const size_t i : m_afterSizes) m_constraints[i] = "#b1";
+    m_sizesOnly = true;
+    bool ok = nextRandomize(rngr, false);
+    m_sizesOnly = false;
+    m_constraints = constraints;
+    for (const auto& nameLimit : m_sizeVarLimits) {
+        const auto it = m_vars.find(nameLimit.first);
+        ok &= readVarValueU64(it->second->datap(0), it->second->width()) <= nameLimit.second;
+    }
+    return ok;
+}
+
 bool VlRandomizer::nextRandomize(VlRNGReseeds& rngr, bool checkOnly) {
     // No rand variables: randomize() still checks the constraints (IEEE 1800-2023 18.11.1)
     if (!checkOnly && m_vars.empty() && m_uniqueArrays.empty() && m_constraints.empty()) {
@@ -1140,8 +1155,8 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
             }
             // Skip the unsat-core path in check-only: it re-declares vars
             // without pinning, so the solver's free assignment would clobber
-            // user state.
-            if (m_checkOnly) return false;
+            // user state. The first size solve already reported a failed retry.
+            if (m_checkOnly || m_sizesOnly) return false;
             // Genuine unsat: report via unsat-core
             reportUnsatSetup(sess, uniqueExprs);
             return false;
@@ -1634,6 +1649,7 @@ bool VlRandomizer::applyModel(VlSolverSession& sess) VL_REQUIRES(sess.m_mutex) {
     size_t requested = 0;
     std::stringstream getValueStr;
     for (const auto& var : m_vars) {
+        if (m_sizesOnly && !m_sizeVarLimits.count(var.first)) continue;
         if (var.second->dimension() > 0) {
             auto arrVarsp = std::make_shared<const ArrayInfoMap>(m_arr_vars);
             var.second->setArrayInfo(arrVarsp);
@@ -1811,6 +1827,8 @@ void VlRandomizer::clearConstraints() {
     m_solveBefore.clear();
     m_softConstraints.clear();
     m_uniqueArrays.clear();  // Re-registered by constraint setup
+    m_afterSizes.clear();
+    m_sizeVarLimits.clear();
     // Keep m_vars for class member randomization
 }
 
