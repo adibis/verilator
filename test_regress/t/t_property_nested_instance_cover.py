@@ -12,7 +12,7 @@ import vltest_bootstrap
 test.scenarios('simulator')
 test.top_filename = 't/t_property_nested_instance.v'
 
-test.compile(verilator_flags2=['--coverage-user', '-DTEST_COVERAGE'])
+test.compile(verilator_flags2=['--coverage-user', '-DTEST_COVERAGE', '--timing'])
 
 test.execute()
 
