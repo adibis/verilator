@@ -1,0 +1,6 @@
+%Error-UNSUPPORTED: t/t_randsequence_join_unsup.v:12:24: Unsupported: rand join of a production whose first rule reads its arguments
+                                                       : ... note: In instance 't'
+   12 |       main : rand join p(b) q;
+      |                        ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error: Exiting due to
