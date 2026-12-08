@@ -2515,7 +2515,10 @@ class RandomizeVisitor final : public VNVisitor {
 
         FileLine* const fl = nodep->fileline();
         const std::string name = "__Vrandcase" + cvtToStr(m_randCaseNum++);
-        AstVar* const randVarp = new AstVar{fl, VVarType::BLOCKTEMP, name, sumDTypep};
+        // The pick is read only by the item compares
+        FileLine* const flNoWarnp = new FileLine{fl};
+        flNoWarnp->modifyWarnOff(V3ErrorCode::UNUSEDSIGNAL, true);
+        AstVar* const randVarp = new AstVar{flNoWarnp, VVarType::BLOCKTEMP, name, sumDTypep};
         randVarp->noSubst(true);
         randVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
         addTempVarsp(randVarp);
