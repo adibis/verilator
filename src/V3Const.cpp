@@ -4193,10 +4193,13 @@ class ConstVisitor final : public VNVisitor {
                 UINFO(9, "  Display out " << nodep);
             }
         }
-        if (!nodep->exprsp() && nodep->text().find('%') == string::npos && !nodep->hidden()) {
-            // Just a simple constant string - the formatting is pointless
+        const std::string literal = VString::dequotePercent(nodep->text());
+        if (!nodep->exprsp() && VString::quotePercent(literal) == nodep->text()
+            && !nodep->hidden()) {
+            // Just a simple constant string, perhaps with escaped percent signs - the formatting
+            // is pointless
             UINFO(9, "replaceConstStr");
-            VL_DO_DANGLING(replaceConstString(nodep, nodep->text()), nodep);
+            VL_DO_DANGLING(replaceConstString(nodep, literal), nodep);
             return;
         }
         if (!nodep->hidden()) {  // Can't remove under Display etc
