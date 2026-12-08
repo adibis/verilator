@@ -1636,10 +1636,14 @@ class WidthVisitor final : public VNVisitor {
             if (!m_doGenerate) {
                 // Must check bounds before adding a select that truncates the bound
                 // Note we've already subtracted off LSB
-                if (const AstConst* const constp = VN_CAST(nodep->bitp(), Const)) {
+                AstConst* const constp = VN_CAST(nodep->bitp(), Const);
+                bool outOfRange = false;
+                if (constp) {
                     const bool hasAnyXZ = constp->num().isAnyXZ();
-                    if (hasAnyXZ || constp->toSInt() > (frommsb - fromlsb)
-                        || constp->toSInt() < 0) {
+                    outOfRange
+                        = !hasAnyXZ
+                          && (constp->toSInt() > (frommsb - fromlsb) || constp->toSInt() < 0);
+                    if (hasAnyXZ || outOfRange) {
                         // Suppress in dead/parameterized template modules
                         if (!(m_modep && (m_modep->dead() || m_modep->parameterizedTemplate()))) {
                             std::stringstream val;
@@ -1654,8 +1658,16 @@ class WidthVisitor final : public VNVisitor {
                         }
                     }
                 }
-                widthCheckSized(nodep, "Extract Range", nodep->bitp(), selwidthDTypep, EXTEND_EXP,
-                                false /*NOWARN*/);
+                if (outOfRange) {
+                    // Keep the value, so it reads the default as a variable index out of range
+                    // does (IEEE 1800-2023 7.4.6)
+                    constp->replaceWith(
+                        new AstConst{constp->fileline(), AstConst::Signed32{}, constp->toSInt()});
+                    VL_DO_DANGLING(pushDeletep(constp), constp);
+                } else {
+                    widthCheckSized(nodep, "Extract Range", nodep->bitp(), selwidthDTypep,
+                                    EXTEND_EXP, false /*NOWARN*/);
+                }
             }
         }
     }

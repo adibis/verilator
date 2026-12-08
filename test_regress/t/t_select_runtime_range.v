@@ -92,6 +92,30 @@ module t (
     end
   end
 
+  // Constant index out of range of an unpacked array reads its default and writes nothing
+  // (IEEE 1800-2023 7.4.6)
+  localparam int P[3] = '{1, 2, 3};
+  // verilator lint_off SELRANGE
+  localparam int Q = P[4];
+  // verilator lint_on SELRANGE
+  initial begin
+    int t[3];
+    int u[1:4];
+    logic [31:0] l[3];
+    t = '{3, 5, 7};
+    u = '{3, 5, 7, 9};
+    l = '{32'h1234_5678, 32'h9abc_def0, 32'h0f0f_0f0f};
+    // verilator lint_off SELRANGE
+    `checkd(t[4], 0);
+    `checkd(u[0], 0);
+    `checkd(P[4] + Q, 0);
+    t[4] = 9;
+    `checkd(t[0], 3);
+    // An x, which Verilator gives as 0 or a random value, not the first element
+    if (l[4] === l[0]) $stop;
+    // verilator lint_on SELRANGE
+  end
+
   integer cyc;
   initial cyc = 1;
   always @(posedge clk) begin
