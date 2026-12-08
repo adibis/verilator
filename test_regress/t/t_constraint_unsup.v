@@ -14,13 +14,22 @@ class Wildcard;
   constraint c { w[3] == 5; }
 endclass
 
+class StrKey;
+  rand bit [3:0] a[string];
+  int k;
+  constraint c {a.sum() with ((item.index == "bb") ? int'(item) : 0) == k;}
+endclass
+
 module t;
   Packet p;
   Wildcard w;
+  StrKey s;
   initial begin
     p = new;
     w = new;
+    s = new;
     void'(p.randomize());
     void'(w.randomize());
+    void'(s.randomize());
   end
 endmodule
