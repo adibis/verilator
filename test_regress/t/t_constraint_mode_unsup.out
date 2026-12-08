@@ -1,0 +1,10 @@
+%Error-UNSUPPORTED: t/t_constraint_mode_unsup.v:27:8: Unsupported: 'constraint_mode()' on an object whose static constraint 'static_con' is replaced in a derived class
+                                                    : ... note: In instance 't'
+   27 |     sb.constraint_mode(0);
+      |        ^~~~~~~~~~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_mode_unsup.v:28:7: Unsupported: 'constraint_mode()' through an interface class handle
+                                                    : ... note: In instance 't'
+   28 |     i.constraint_mode(0);
+      |       ^~~~~~~~~~~~~~~
+%Error: Exiting due to

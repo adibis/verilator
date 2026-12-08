@@ -4,6 +4,11 @@
 // SPDX-FileCopyrightText: 2023 Wilson Snyder
 // SPDX-License-Identifier: CC0-1.0
 
+// verilog_format: off
+`define stop $stop
+`define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+// verilog_format: on
+
 class Foo;
   rand int x;
 endclass
@@ -61,6 +66,75 @@ class Qux extends Bar;
 endclass
 
 module t;
+  class ModeOther;
+    rand bit [6:0] x;
+    rand bit [6:0] y;
+    constraint c0 {x < 7'd5;}
+    constraint c1 {y > 7'd100;}
+    function bit other_off(ModeOther o);
+      return !o.c0.constraint_mode();
+    endfunction
+    function void set_other(ModeOther o, bit on);
+      o.c1.constraint_mode(on);
+    endfunction
+  endclass
+
+  class ModeBase;
+    rand bit [6:0] x;
+    constraint c {x < 7'd10;}
+  endclass
+  class ModeDerived extends ModeBase;
+    constraint c {x > 7'd100;}
+  endclass
+
+  class ModeHolder;
+    rand ModeOther arr[3];
+    ModeOther q[$];
+    function new();
+      foreach (arr[i]) arr[i] = new;
+      q.push_back(arr[0]);
+    endfunction
+  endclass
+
+  initial begin : query_forms
+    automatic ModeOther a = new;
+    automatic ModeOther b = new;
+    automatic ModeHolder h = new;
+    automatic ModeDerived d = new;
+    automatic ModeBase bh = d;
+    automatic bit on;
+    automatic int randomize_result;
+    on = a.c0.constraint_mode();
+    `checkd(on, 1'b1);
+    `checkd(a.c0.constraint_mode() ? 7 : 3, 7);
+    `checkd((a.c0.constraint_mode() - 2) < 0, 1'b1);
+    b.c0.constraint_mode(0);
+    `checkd(!b.c0.constraint_mode(), 1'b1);
+    `checkd(a.other_off(b), 1'b1);
+    a.set_other(b, 0);
+    `checkd(b.c1.constraint_mode(), 0);
+    `checkd(a.c1.constraint_mode(), 1);
+    repeat (10) begin
+      randomize_result = a.randomize() with {x <= 7'(b.c0.constraint_mode() + a.c0.constraint_mode());};
+      `checkd(randomize_result, 1);
+      if (a.x > 1) `stop;
+    end
+    bh.c.constraint_mode(0);
+    `checkd(d.c.constraint_mode(), 0);
+    `checkd(bh.c.constraint_mode(), 0);
+    d.c.constraint_mode(1);
+    `checkd(bh.c.constraint_mode(), 1);
+    randomize_result = bh.randomize();
+    `checkd(randomize_result, 1);
+    if (d.x <= 7'd100) `stop;
+    h.arr[1].c0.constraint_mode(0);
+    h.q[0].c1.constraint_mode(0);
+    `checkd(h.arr[1].c0.constraint_mode(), 0);
+    `checkd(h.arr[2].c0.constraint_mode(), 1);
+    `checkd(h.q[0].c1.constraint_mode(), 0);
+    `checkd(h.arr[h.arr[2].c0.constraint_mode()].c0.constraint_mode(), 0);
+  end
+
   initial begin
     automatic logic[1:0] ok = 0;
     automatic int res;
