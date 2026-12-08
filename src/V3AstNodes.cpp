@@ -3722,9 +3722,11 @@ void AstParseTypeDType::dumpJson(std::ostream& str) const {
 void AstPast::dump(std::ostream& str) const {
     Super::dump(str);
     if (propertyTiming()) str << " [PROPERTY_TIMING]";
+    if (clockArg()) str << " [CLOCK_ARG]";
 }
 void AstPast::dumpJson(std::ostream& str) const {
     dumpJsonBoolFuncIf(str, propertyTiming);
+    dumpJsonBoolFuncIf(str, clockArg);
     dumpJsonGen(str);
 }
 void AstPatternItem::dump(std::ostream& str) const {

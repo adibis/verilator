@@ -2146,12 +2146,14 @@ class AstPast final : public AstNodeExpr {
     // NFA local-variable capture). Source $past and AstPast nodes lowering IEEE sampled-value
     // functions such as $rose/$fell must remain false so they receive default initialization.
     bool m_propertyTiming : 1;
+    bool m_clockArg : 1;  // Clocked by a clocking event argument
 
 public:
     AstPast(FileLine* fl, AstNodeExpr* exprp, AstNodeExpr* ticksp = nullptr,
             AstSenTree* sentreep = nullptr, bool propertyTiming = false)
         : ASTGEN_SUPER_Past(fl)
-        , m_propertyTiming{propertyTiming} {
+        , m_propertyTiming{propertyTiming}
+        , m_clockArg{false} {
         this->exprp(exprp);
         this->ticksp(ticksp);
         this->sentreep(sentreep);
@@ -2168,6 +2170,8 @@ public:
         return m_propertyTiming == VN_DBG_AS(samep, Past)->m_propertyTiming;
     }
     bool propertyTiming() const { return m_propertyTiming; }
+    bool clockArg() const { return m_clockArg; }
+    void clockArg(bool flag) { m_clockArg = flag; }
     bool isSystemFunc() const override { return true; }
 };
 class AstPattern final : public AstNodeExpr {
