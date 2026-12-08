@@ -61,6 +61,7 @@ class LinkJumpVisitor final : public VNVisitor {
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     AstNode* m_loopp = nullptr;  // Current loop
     AstRandSequence* m_randsequencep = nullptr;  // Current randsequence
+    AstNode* m_randsequenceLoopp = nullptr;  // Loop around the current randsequence
     bool m_loopInc = false;  // In loop increment
     bool m_inFork = false;  // Under fork
     int m_modRepeatNum = 0;  // Repeat counter
@@ -451,7 +452,13 @@ class LinkJumpVisitor final : public VNVisitor {
     }
     void visit(AstRandSequence* nodep) override {
         VL_RESTORER(m_randsequencep);
+        VL_RESTORER(m_randsequenceLoopp);
+        VL_RESTORER(m_loopp);
         m_randsequencep = nodep;
+        // A break in a production ends the randsequence, not a loop around it
+        // (IEEE 1800-2023 18.17.6)
+        m_randsequenceLoopp = m_loopp;
+        m_loopp = nullptr;
         iterateChildren(nodep);
     }
     void visit(AstRepeat* nodep) override {
@@ -563,7 +570,10 @@ class LinkJumpVisitor final : public VNVisitor {
     }
     void visit(AstContinue* nodep) override {
         iterateChildren(nodep);
-        if (!m_loopp) {
+        if (!m_loopp && m_randsequenceLoopp) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: continue in a randsequence production for"
+                                         " a loop outside the randsequence");
+        } else if (!m_loopp) {
             nodep->v3error("continue isn't underneath a loop (IEEE 1800-2023 12.8)");
         } else {
             // Jump to the end of this iteration
