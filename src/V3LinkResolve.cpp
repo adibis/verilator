@@ -188,7 +188,14 @@ class LinkResolveVisitor final : public VNVisitor {
                     AstNodeExpr* const pinp = it->second;
                     UINFO(9, "let pin subst " << refp << " <- " << pinp);
                     // Side effects are copied into pins, to match other simulators
-                    AstNodeExpr* const substp = pinp->cloneTree(false);
+                    AstNodeExpr* substp = pinp->cloneTree(false);
+                    AstNodeDType* const portDTypep = it->first->childDTypep();
+                    const AstBasicDType* const basicp = VN_CAST(portDTypep, BasicDType);
+                    if (!basicp || !basicp->untyped()) {
+                        // Typed argument is cast to the formal's type (IEEE 1800-2023 11.12)
+                        substp = new AstCast{substp->fileline(), substp, VFlagChildDType{},
+                                             portDTypep->cloneTree(false)};
+                    }
                     if (refp == newp) {
                         newp = substp;
                     } else {
@@ -201,7 +208,7 @@ class LinkResolveVisitor final : public VNVisitor {
             nodep->replaceWith(newp);
             VL_DO_DANGLING(pushDeletep(nodep), nodep);
             // Iterate to expand further now, so we can look for recursions
-            visit(newp);
+            iterate(newp);
             letp->user2(false);
             return;
         }

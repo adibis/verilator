@@ -83,6 +83,8 @@ public:
                               bool isPacked) VL_MT_DISABLED;
     AstVar* createVariable(FileLine* fileline, const string& name, AstNodeRange* arrayp,
                            AstAttrOf* attrsp) VL_MT_DISABLED;
+    AstVar* createLetPort(FileLine* fileline, const string& name, AstNodeDType* dtypep,
+                          AstNodeRange* arrayp, AstNodeExpr* valuep) VL_MT_DISABLED;
     void addMember(FileLine* fileline, const string& name, AstNodeRange* arrayp,
                    AstNode* valuep) VL_MT_DISABLED;
     AstAssignW* createSupplyExpr(FileLine* fileline, const string& name, int value) VL_MT_DISABLED;
