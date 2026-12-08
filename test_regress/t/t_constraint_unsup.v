@@ -11,12 +11,14 @@ endclass
 
 class Wildcard;
   rand int w[*];
-  constraint c { w[3] == 5; }
+  rand bit [3:0] r[2][2];
+  constraint c { w[3] == 5; r.sum() with (item.sum() with (int'(item))) == 9; }
 endclass
 
 class StrKey;
-  rand bit [3:0] a[string];
+  rand bit [3:0] a[string], b[int];
   int k;
+  constraint cb {b.sum() with (int'(item) + k) == 3;}
   constraint c {a.sum() with ((item.index == "bb") ? int'(item) : 0) == k;}
 endclass
 

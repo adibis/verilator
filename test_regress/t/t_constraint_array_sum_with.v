@@ -303,6 +303,67 @@ class test_inline;
   constraint c_rng {foreach (a[i]) a[i] <= 9;}
 endclass
 
+// item.index is the declared index, an int
+class test_index;
+  rand byte a[6:4];
+  rand byte n[-2:1];
+  rand byte b[3];
+  rand int x, y, w, v, sk;
+  rand bit [3:0] da[], dd[];
+  rand bit [6:0] ca[3];
+  int cb[] = '{2, 5, 8};
+  bit [127:0] cs = {8{16'h5a5a}};
+  rand int t3;
+  rand bit [32:0] wk;
+  rand bit [3:0] na[-1:1];
+  bit [1:0] bs = 2'b01, bt = 2'b01;
+  rand bit [3:0] ma[0:-2];
+  int msb[2] = '{1, 0};
+  rand int mk;
+
+  static function int nested_f(byte p[6:4], byte q[3]);
+    return p.sum(e) with (q.sum() with (int'(e.index)));
+  endfunction
+
+  constraint c_vals {
+    foreach (a[i]) a[i] == 8'(i);
+    foreach (n[i]) n[i] == 8'(i + 3);
+    foreach (ca[i]) ca[i] <= 9;
+  }
+  constraint c_index {
+    x == a.sum() with (int'(item));
+    y == n.sum() with (item.index < 0 ? int'(item) : 0);
+    w == a.sum(e) with (b.sum() with (int'(e.index)));
+    v == nested_f(a, b);
+    da.sum(e) with (dd.sum(f) with (f.index == e.index ? int'(f) : 0)) == 6;
+    ca.sum() with (cb.sum(y) with (y > int'(item) ? 1 : 0)) == 4;
+    t3 == ca.sum(x) with (b.sum(y) with (da.sum(z) with (int'(z) + int'(y) + int'(x))));
+    wk == ca.sum() with (item.index < 2 ? 33'(item) : 33'(cs[item]));
+    // A bit position past the end reads 0
+    b.sum() with (int'(bs[item.index])) == 1;
+    na.sum() with (int'(bt[item.index])) == 1;
+    // A state reduction read in a term is a value
+    mk == ma.sum(x) with (((x.index * msb.sum()) < 0) ? int'(x) : 0);
+    soft sk == b.sum() with (item.index < 2 ? int'(item) : 0);
+  }
+
+  function new();
+    da = new[2];
+    dd = new[2];
+  endfunction
+
+  function void verify();
+    int randomize_result;
+    randomize_result = randomize();
+    `checkd(randomize_result, 1);
+    `checkd(x == 15 && y == 3 && w == 45 && v == 45 && sk == int'(b[0]) + int'(b[1]), 1);
+    `checkd(ca.sum() with (cb.sum(y) with (y > int'(item) ? 1 : 0)), 4);
+    `checkd(t3, ca.sum(x) with (b.sum(y) with (da.sum(z) with (int'(z) + int'(y) + int'(x)))));
+    `checkd(mk == int'(ma[-1]) + int'(ma[-2]) && msb[0] == 1, 1);
+    `checkd(int'(dd[0]) + int'(dd[1]), 6);
+  endfunction
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -347,6 +408,10 @@ module t;
 
     forms_inst = new();
     repeat (10) forms_inst.verify();
+    begin
+      automatic test_index index_inst = new();
+      repeat (5) index_inst.verify();
+    end
 
     // A random member read through the handle of the object being randomized
     inline_inst = new();
@@ -361,6 +426,12 @@ module t;
     randomize_result = std::randomize(xs) with { xs.sum() with (int'(item)) == 5; };
     `checkd(randomize_result, 1);
     `checkd(xs.sum() with (int'(item)), 5);
+    begin
+      // A std::randomize() reads item.index as the declared index
+      automatic int ln[-3:-1] = '{4, 6, 9};
+      randomize_result = std::randomize(xs) with {ln.sum() with (int'(item.index > 0)) == 0;};
+      `checkd(randomize_result, 1);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;
