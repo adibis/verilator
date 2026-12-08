@@ -184,6 +184,14 @@ class SolverWithTermVisitor final : public VNVisitorConst {
     void visit(AstLambdaArgRef* nodep) override {
         merge({nodep->index() && nodep->name() == m_indexName ? m_itemsHi : -1});
     }
+    // The storage index plus the low index is the declared index; a negative low index reads as a
+    // value past every array, so a position computed from it keeps the existing path
+    void visit(AstAdd* nodep) override {
+        const Facts lhs = factsOf(nodep->lhsp());
+        factsOf(nodep->rhsp());
+        const AstConst* const constp = VN_CAST(nodep->rhsp(), Const);
+        merge({lhs.hi >= 0 && constp ? lhs.hi + constp->toUInt() : -1});
+    }
     void visit(AstNodeVarRef* nodep) override {
         mergeVar(nodep->varp());
         // The solver reads no current value of a whole array
