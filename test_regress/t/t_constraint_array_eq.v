@@ -150,6 +150,28 @@ class EqDerived extends EqBase;
   constraint c {f == g;}
 endclass
 
+class ModeInner;
+  rand bit [4:0] arr[3];
+endclass
+
+// Operands whose rand_mode or an argument list makes them state at run time
+class ModeArrays;
+  rand ModeInner mi = new;
+  rand bit [4:0] f[2:0], h[2:0], e[3];
+  rand bit [4:0] g[1:0][2:0], k[1:0][2:0];
+  constraint c {f == h; g == k; mi.arr == e;}
+endclass
+
+class ModeBase;
+  rand bit [4:0] y;
+endclass
+
+// Arrays of a class whose base has rand_mode, without a rand_mode of their own
+class ModeDerived extends ModeBase;
+  rand bit [4:0] p[2], q[2];
+  constraint c {p == q;}
+endclass
+
 module t;
   initial begin
     int randomize_result;
@@ -275,6 +297,28 @@ module t;
       randomize_result = obj.randomize();
       `checkd(randomize_result, 1);
       `checkd(obj.f[0] == 2'd2 && obj.f[1] == 2'd1, 1);
+    end
+    begin
+      automatic ModeArrays obj = new;
+      obj.h = '{5'd1, 5'd2, 5'd3};
+      obj.k = '{'{5'd4, 5'd5, 5'd6}, '{5'd7, 5'd8, 5'd9}};
+      obj.e = '{5'd1, 5'd2, 5'd3};
+      randomize_result = obj.randomize(f, g, mi);
+      `checkd(randomize_result, 1);
+      `checkd(obj.f == obj.h && obj.g == obj.k && obj.mi.arr == obj.e, 1);
+      obj.h.rand_mode(0);
+      obj.mi.arr.rand_mode(0);
+      obj.h = '{5'd11, 5'd12, 5'd13};
+      randomize_result = obj.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(obj.f == obj.h && obj.h[2] == 5'd11 && obj.g == obj.k && obj.e[0] == 5'd1, 1);
+    end
+    begin
+      automatic ModeDerived obj = new;
+      obj.y.rand_mode(0);
+      randomize_result = obj.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(obj.p == obj.q, 1);
     end
     $write("*-* All Finished *-*\n");
     $finish;
