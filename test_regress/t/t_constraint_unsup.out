@@ -3,4 +3,7 @@
     9 |   constraint cons { x + 1.0 > 0.0; }
       |                             ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_unsup.v:15:38: Unsupported: Whole array compare with opposite directions
+   15 |   constraint c { w[3] == 5; d[0] == q[0]; }
+      |                                      ^
 %Error: Exiting due to
