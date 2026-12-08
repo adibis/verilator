@@ -39,6 +39,9 @@
 //  lowered.
 //  Instances in a restrict property are not inlined either, as V3AssertNfa
 //  removes it.
+//  A single-cycle procedural assertion clocked by the single event of an always
+//  that cannot suspend drops that clock, which is then inferred
+//  (IEEE 1800-2023 16.14.6).
 //  Inlined bodies keep their declaration lines with coverage off, as
 //  V3Coverage does not cover declarations.
 //  The body of a property instance that is itself a property instance is
@@ -126,6 +129,11 @@ public:
 class AssertElabVisitor final : public VNVisitor {
     // STATE
     AstNodeModule* m_modp = nullptr;  // Current module
+    const AstSenItem* m_alwaysEventp = nullptr;  // Single event of the current always
+    bool m_alwaysSuspends = false;  // Current always has a timing control or a task call
+    std::vector<AstPropSpec*> m_sameClockSpecps;  // Its assertions clocked by its event
+    bool m_alwaysUnbounded = false;  // Current property has an always without a range
+    bool m_multiCycle = false;  // Current property has a multi-cycle or eventually operator
     // In the property expression of an assertion, the only place left where a sequence or
     // property instance is legal, as SeqEventLowerVisitor lowered the sequence event controls
     bool m_inPropExpr = false;
@@ -360,8 +368,37 @@ class AssertElabVisitor final : public VNVisitor {
         iterateAndNextNull(nodep->sensesp());
         iterateAndNextNull(nodep->disablep());
         VL_RESTORER(m_inPropExpr);
+        VL_RESTORER(m_alwaysUnbounded);
+        VL_RESTORER(m_multiCycle);
         m_inPropExpr = true;
+        m_alwaysUnbounded = false;
+        m_multiCycle = false;
         iterateAndNextNull(nodep->propp());
+        if (m_alwaysEventp && !m_alwaysUnbounded && !m_multiCycle && nodep->sensesp()
+            && !nodep->sensesp()->nextp() && nodep->sensesp()->sameTree(m_alwaysEventp)) {
+            m_sameClockSpecps.push_back(nodep);
+        }
+    }
+    void visit(AstPropAlwaysUnbounded* nodep) override {
+        m_alwaysUnbounded = true;
+        AstNodeExpr* const propp = nodep->propp()->unlinkFrBack();
+        nodep->replaceWith(propp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(propp);
+    }
+    void visit(AstAlways* nodep) override {
+        VL_RESTORER(m_alwaysEventp);
+        VL_RESTORER(m_alwaysSuspends);
+        VL_RESTORER_CLEAR(m_sameClockSpecps);
+        const AstSenItem* const senItemp
+            = nodep->sentreep() ? nodep->sentreep()->sensesp() : nullptr;
+        m_alwaysEventp = senItemp && !senItemp->nextp() ? senItemp : nullptr;
+        m_alwaysSuspends = false;
+        iterateChildren(nodep);
+        if (m_alwaysSuspends) return;
+        for (const AstPropSpec* const specp : m_sameClockSpecps) {
+            pushDeletep(specp->sensesp()->unlinkFrBack());
+        }
     }
     void visit(AstEventually* nodep) override {
         if (nodep->loBoundp() && !checkSvaEventuallyBounds(nodep)) {
@@ -369,6 +406,7 @@ class AssertElabVisitor final : public VNVisitor {
             VL_DO_DANGLING(pushDeletep(nodep), nodep);
             return;
         }
+        m_multiCycle = true;
         iterateChildren(nodep);
     }
     void visit(AstSenItem* nodep) override {
@@ -400,7 +438,15 @@ class AssertElabVisitor final : public VNVisitor {
     void visit(AstSequence*) override {}
     // A restrict property is not checked in simulation (IEEE 1800-2023 16.14.4)
     void visit(AstRestrict*) override {}
-    void visit(AstNode* nodep) override { iterateChildren(nodep); }
+    void visit(AstNode* nodep) override {
+        const AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef);
+        if (nodep->isTimingControl() || (refp && VN_IS(refp->taskp(), Task))) {
+            m_alwaysSuspends = true;
+        }
+        const AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr);
+        if (exprp && exprp->isMultiCycleSva()) m_multiCycle = true;
+        iterateChildren(nodep);
+    }
 
 public:
     // CONSTRUCTORS
