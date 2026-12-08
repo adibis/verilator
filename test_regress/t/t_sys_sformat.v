@@ -47,6 +47,15 @@ module t (
 
   test_struct_t structs[1];
 
+  // Constant formats whose result holds a percent sign
+  localparam string PERCENT = "q%q";
+  localparam string PERCENT_S = $sformatf("%s", "q%q");
+  localparam string PERCENT_P = $sformatf("%p", PERCENT);
+  initial begin
+    `checks(PERCENT_S, PERCENT);
+    `checks(PERCENT_P, "\"q%q\"");
+  end
+
   initial begin
     n = 4'b1100;
     q = 64'h1234_5678_abcd_0123;
