@@ -13,6 +13,7 @@ module t;
   function automatic int caseInside(int i, int c);
     case (i) inside
       [c +/- 2]: return 1;
+      [100 +%- 10], 200: return 2;
       [-50 +/- 1.5]: return 3;
       default: return 0;
     endcase
@@ -28,6 +29,7 @@ module t;
   localparam bit PIN = 12 inside {[10 +/- 2]};
   localparam bit POUT = 13 inside {[10 +/- 2]};
   localparam int PCASE = caseInside(-49, 0);
+  localparam int PCASE2 = caseInside(91, 0);
 
   initial begin
     // Test: integral center, negative and real tolerances, case inside, dist
@@ -44,6 +46,31 @@ module t;
     `checkh(PIN, 1'b1);
     `checkh(POUT, 1'b0);
     `checkh(PCASE, 3);
+    `checkh(PCASE2, 2);
+    // Test: percent tolerance, computed in real and truncated for an integral center
+    for (int i = -20; i <= 20; ++i) begin
+      `checkh(i inside {[7 +%- 25]}, (i >= 6 && i <= 8));
+      `checkh(i inside {[-7 +%- 25]}, (i >= -8 && i <= -6));
+      `checkh(i inside {[-10 +%- 10]}, (i >= -11 && i <= -9));
+      `checkh(i dist {[20 +%- 10] :/ 1}, (i >= 18));
+      `checkh(caseInside(i + 100, 0), (i >= -10 && i <= 10) ? 2 : 0);
+    end
+    for (int k = 0; k < 256; ++k) begin
+      automatic bit [7:0] u = 8'(k);
+      automatic bit [7:0] a8 = 8'd200;
+      automatic bit [7:0] b8 = 8'd10;
+      automatic int ai = 100000;
+      automatic int v = k * 1000000 - 100000000;
+      automatic real r = k * 0.125;
+      automatic bit [64:0] cw = 65'h1_0000_0000_0000_0000;
+      automatic bit [64:0] w = cw + 65'(k) - 65'd128;
+      automatic logic [4:0] cl = 5'd8;
+      `checkh(u inside {[a8 +%- b8]}, (u >= 8'd180 && u <= 8'd220));
+      `checkh(v inside {[ai +%- ai]}, (v >= -99900000 && v <= 100100000));
+      `checkh(r inside {[7.0 +%- 25]}, (r >= 5.25 && r <= 8.75));
+      `checkh(w inside {[cw +%- 0.0000000000000005]}, (w >= cw - 65'd92 && w <= cw + 65'd92));
+      `checkh(5'(k) inside {[cl +%- 50]}, (5'(k) >= 5'd4 && 5'(k) <= 5'd12));
+    end
     // Test: real center
     for (int k = 0; k < 40; ++k) begin
       automatic real r = 4.0 + k * 0.125;

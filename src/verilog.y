@@ -3982,7 +3982,9 @@ value_rangeNonExpr<nodeExprp>:  // IEEE: value_range/open_value_range excluding 
         //                      // IEEE-2023: '[' expr ':' '$' ']'
         |       '[' expr yP_PLUSSLASHMINUS expr ']'     { $$ = new AstInsideTolerance{$1, $2, $4}; }
         |       '[' expr yP_PLUSPCTMINUS expr ']'
-                        { $$ = nullptr; BBUNSUP($1, "Unsupported: +%- range"); DEL($2, $4); }
+                        { $$ = new AstInsideTolerance{$1, $2,
+                                   new AstDivD{$3, new AstMulD{$3, $2->cloneTree(false), $4},
+                                               new AstConst{$3, AstConst::RealDouble{}, 100.0}}}; }
         ;
 
 covergroup_value_range<nodeExprp>:  // ==IEEE-2012: covergroup_value_range
