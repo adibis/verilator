@@ -736,6 +736,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         return selp;
     }
 
+    // Width of an index selecting from the array, which sets the digits of element names
+    static int selectIndexWidth(const AstUnpackArrayDType* dtypep) {
+        return V3Number::log2b(dtypep->hi() - std::min(dtypep->lo(), 0)) + 1;
+    }
     // Convert expression to target width using extend or truncate as needed
     static AstNodeExpr* adjustWidth(FileLine* fl, AstNodeExpr* exprp, int targetWidth,
                                     VSigning targetSigning) {
@@ -1094,12 +1098,19 @@ class ConstraintExprVisitor final : public VNVisitor {
 
     void createWriteVarForClassFields(AstClass* const elemClassp, const std::string& smtName,
                                       AstVar* const iterVarp, const bool isUnpackedClassRefArray,
-                                      AstNodeModule* const classOrPackagep, AstVar* const varp,
-                                      AstIf* const ifNonNullp) const {
+                                      const bool follows, AstNodeModule* const classOrPackagep,
+                                      AstVar* const varp, AstIf* const ifNonNullp) const {
         FileLine* const fl = varp->fileline();
         AstNodeModule* const varClassp = VN_AS(varp->user2p(), NodeModule);
-        const std::string idxFmt
-            = isUnpackedClassRefArray ? "%0x" : keyHexFormat(iterVarp->dtypep()->skipRefp());
+        // Elements that follow are named as constraints name them, with the index width of a
+        // select from the array
+        const std::string idxFmt = follows ? "%x"
+                                   : isUnpackedClassRefArray
+                                       ? "%0x"
+                                       : keyHexFormat(iterVarp->dtypep()->skipRefp());
+        const int idxWidth
+            = follows ? selectIndexWidth(VN_AS(varp->dtypep()->skipRefp(), UnpackArrayDType))
+                      : iterVarp->width();
 
         for (const AstClass* cp = elemClassp; cp;
              cp = cp->extendsp() ? cp->extendsp()->classp() : nullptr) {
@@ -1127,7 +1138,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                     new AstConst{fl, AstConst::Unsized64{}, static_cast<uint64_t>(memberWidth)});
                 writeVarp->addPinsp(
                     new AstSFormatF{fl, smtName + "." + idxFmt + "." + memberVarp->name(), false,
-                                    new AstVarRef{fl, iterVarp, VAccess::READ}});
+                                    adjustWidth(fl, new AstVarRef{fl, iterVarp, VAccess::READ},
+                                                idxWidth, VSigning::UNSIGNED)});
                 writeVarp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, 0ULL});
                 ifNonNullp->addThensp(writeVarp->makeStmt());
             }
@@ -1190,8 +1202,9 @@ class ConstraintExprVisitor final : public VNVisitor {
             = new AstIf{fl, new AstNeq{fl, atReadp, new AstConst{fl, AstConst::Null{}}}, nullptr};
         loopp->addStmtsp(ifNonNullp);
 
+        const bool follows = followsElements(varp, elemClassp);
         createWriteVarForClassFields(elemClassp, smtName, idxVarp, isUnpackedClassRefArray,
-                                     classOrPackagep, varp, ifNonNullp);
+                                     follows, classOrPackagep, varp, ifNonNullp);
 
         loopp->addStmtsp(new AstAssign{
             fl, new AstVarRef{fl, iterVarp, VAccess::WRITE},
@@ -1200,7 +1213,6 @@ class ConstraintExprVisitor final : public VNVisitor {
         varp->user3(true);
         // Elements may be replaced after construction, so following elements are bound on each
         // call, in the randomize() of the class whose constraint reads them
-        const bool follows = followsElements(varp, elemClassp);
         AstBegin* const initp = getInitp(varp, follows, follows ? m_classp : varClassp);
         if (follows) initp->addStmtsp(newFollowStorageStmtp(fl, true));
         // At the beginning, so declared before referenced

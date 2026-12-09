@@ -58,12 +58,33 @@ class container_c;
   endfunction
 endclass
 
+class container_d;
+  rand item_t items[17];
+  rand item_t ditems[40:20];
+  int k = 1;
+  constraint val_c {
+    items[0].value == 8'd5;
+    items[k].value == 8'd6;
+    items[16].value inside {[100 : 200]};
+    items[3].value < items[12].value;
+    ditems[20].value == 8'd7;
+    ditems[40].value == ditems[33].value + 1;
+  }
+  function new();
+    foreach (items[i]) items[i] = new;
+    foreach (ditems[i]) ditems[i] = new;
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic container_a ca = new;
     automatic container_b cb = new;
     automatic container_c cc = new;
+    automatic container_d cd = new;
     automatic int ok;
+    automatic bit [7:0] prev_d = 0;
+    automatic bit d_changed = 0;
 
     repeat (20) begin
       // Scenario A: foreach range
@@ -94,7 +115,19 @@ module t;
           `stop;
         end
       end
+
+      ok = cd.randomize();
+      `checkd(ok, 1);
+      `checkd(cd.items[0].value, 5);
+      `checkd(cd.items[1].value, 6);
+      `check_range(cd.items[16].value, 100, 200);
+      `checkd(cd.items[3].value < cd.items[12].value, 1);
+      `checkd(cd.ditems[20].value, 7);
+      `checkd(cd.ditems[40].value, cd.ditems[33].value + 8'd1);
+      if (cd.items[16].value != prev_d) d_changed = 1;
+      prev_d = cd.items[16].value;
     end
+    `checkd(d_changed, 1);
 
     $write("*-* All Finished *-*\n");
     $finish;
