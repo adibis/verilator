@@ -84,6 +84,12 @@ AstVar* RandModeVars::staticConstraintModeVarp(AstClass* classp) const {
     return nullptr;
 }
 
+AstClass* RandModeVars::stateBasep(const AstClass* classp) const {
+    const AstClassExtends* const extendsp = classp->extendsp();
+    if (!extendsp || m_implementsRoots.count(classp)) return nullptr;
+    return extendsp->classp();
+}
+
 AstVar* RandModeVars::staticRandModeVarp(AstClass* classp) const {
     const auto it = m_staticRandModeVars.find(classp);
     if (it != m_staticRandModeVars.end()) return it->second;
