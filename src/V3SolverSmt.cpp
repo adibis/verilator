@@ -2558,10 +2558,17 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (!classp || !classp->extendsp()) return true;
         return !RandModeVars::randModeVarp(classp) && !findStaticRandModeVarMember(classp);
     }
+    // Whether each element of 'varp' is solved or a constant as its rand_mode says: rand_mode
+    // cannot make it state, or it has its own instance gate, which clears 'fixed'
+    bool hasElementModes(const AstVar* varp, bool& fixed) const {
+        if (isModeFixed(varp)) return true;
+        fixed = false;
+        return RandomizeMode{.asUQuad = varp->user1()}.usesMode && !varp->lifetime().isStatic();
+    }
     // An array operand, possibly direction-converted, that is read again for each element: a
-    // variable that rand_mode cannot make state, or a row at a constant index inside its array,
-    // struct member or object member of one, so each element is always solved or always a constant
-    bool isElementwiseOperand(const AstNodeExpr* exprp) const {
+    // variable, or a row at a constant index inside its array, struct member or object member of
+    // one. 'fixed' is cleared when rand_mode can make one of them state at run time.
+    bool isElementwiseOperand(const AstNodeExpr* exprp, bool& fixed) const {
         if (const AstCvtUnpackToUnpack* const cvtp = VN_CAST(exprp, CvtUnpackToUnpack)) {
             exprp = cvtp->fromp();
         }
@@ -2572,9 +2579,9 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         while (true) {
             if (const AstVarRef* const refp = VN_CAST(exprp, VarRef)) {
-                return isModeFixed(refp->varp());
+                return hasElementModes(refp->varp(), fixed);
             } else if (const AstMemberRef* const memberRefp = VN_CAST(exprp, MemberRef)) {
-                if (!isModeFixed(memberRefp->varp())) return false;
+                if (!hasElementModes(memberRefp->varp(), fixed)) return false;
                 exprp = memberRefp->fromp();
             } else if (const AstStructSel* const structSelp = VN_CAST(exprp, StructSel)) {
                 exprp = structSelp->fromp();
@@ -2650,13 +2657,15 @@ class ConstraintExprVisitor final : public VNVisitor {
             newTextApplyp(fl, textVarp, isEq ? "bvand" : "bvor", isEq ? "#b1" : "#b0"));
     }
     // IEEE 1800-2023 7.6: unpacked arrays compare only declared elements, as solver arrays do only
-    // for a positive '==' in one direction
+    // for a positive '==' in one direction of two solved arrays; an array rand_mode can make state
+    // has an element value only
     bool isElementwiseCompare(const AstNodeBiop* nodep, bool positive) const {
         const AstNodeExpr* const lhsp = nodep->lhsp();
         const AstNodeExpr* const rhsp = nodep->rhsp();
-        if (!isElementwiseOperand(lhsp) || !isElementwiseOperand(rhsp)) return false;
+        bool fixed = true;
+        if (!isElementwiseOperand(lhsp, fixed) || !isElementwiseOperand(rhsp, fixed)) return false;
         // Only the right operand of a compare is converted to the other's dimension order
-        return !positive || !VN_IS(nodep, Eq) || !lhsp->user1() || !rhsp->user1()
+        return !fixed || !positive || !VN_IS(nodep, Eq) || !lhsp->user1() || !rhsp->user1()
                || VN_IS(rhsp, CvtUnpackToUnpack);
     }
     // Replace a node by the text of the compares of the elements of an array compare
