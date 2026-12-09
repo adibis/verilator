@@ -167,7 +167,11 @@ class RandSequenceVisitor final : public VNVisitor {
 
     // Add to taskp a cleared break variable, and the arguments after it
     AstVar* newBreakVar(AstNodeFTask* taskp, FileLine* fl, bool asOutput) {
-        AstVar* const varp = new AstVar{fl, VVarType::PORT, "__VrsBreak", VFlagBitPacked{}, 1};
+        // The randsequence's own break variable is set but not read
+        FileLine* const flNoWarnp = new FileLine{fl};
+        flNoWarnp->modifyWarnOff(V3ErrorCode::UNUSEDSIGNAL, true);
+        AstVar* const varp
+            = new AstVar{flNoWarnp, VVarType::PORT, "__VrsBreak", VFlagBitPacked{}, 1};
         varp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
         varp->funcLocal(true);
         if (asOutput) varp->direction(VDirection::OUTPUT);
