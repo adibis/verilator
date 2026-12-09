@@ -1,0 +1,5 @@
+%Error-UNSUPPORTED: t/t_class_extern_typeref_unsup.v:20:17: Unsupported: Out-of-block method's type in another class named 'Inner'
+   20 | function Other::Inner::T Outer::Inner::f();   
+      |                 ^~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error: Exiting due to

@@ -23,6 +23,9 @@ class Cls;
     extern task ext_t_np;
     extern task ext_t_p();
     extern task ext_t_i(int in);
+    class SubSubCls;
+      extern static function int get_100();
+    endclass
   endclass
 endclass
 
@@ -83,6 +86,10 @@ task Cls::SubCls::ext_t_i(int in);
   if (in != 20) $stop;
   value = in;
 endtask
+
+function int Cls::SubCls::SubSubCls::get_100();
+  return 100;
+endfunction
 
 // Each class has a foreach in a method defined in the class body and in one
 // defined out-of-block, so their unnamed blocks get the same name
@@ -187,6 +194,7 @@ module t;
     if (subc.ext_f_p() != 20) $stop;
     if (subc.ext_f_i(11) != 21) $stop;
     if (Cls::SubCls::get_10() != 10) $stop;
+    if (Cls::SubCls::SubSubCls::get_100() != 100) $stop;
     subc.ext_t_np();
     subc.ext_t_p();
     c.ext_t_np();

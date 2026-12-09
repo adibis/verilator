@@ -14,6 +14,12 @@
 %Error: t/t_class_extern_bad.v:33:14: Extern declaration's scope is not a defined class
    33 | function int Outer::notClass::g();   
       |              ^~~~~
+%Error: t/t_class_extern_bad.v:37:28: Out-of-block definition's scope 'Other' is not a class declared in 'Inner' (IEEE 1800-2023 8.24)
+   37 | function int Outer::Inner::Other::f();   
+      |                            ^~~~~
+%Error: t/t_class_extern_bad.v:41:21: Out-of-block definition's scope 'Other' is not a class declared in 'Outer' (IEEE 1800-2023 8.24)
+   41 | function int Outer::Other::Inner::f();   
+      |                     ^~~~~
 %Error-PROTOTYPEMIS: t/t_class_extern_bad.v:8:15: Definition not found for extern prototype 'nodef'
     8 |   extern task nodef();
       |               ^~~~~
