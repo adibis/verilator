@@ -3755,6 +3755,24 @@ class SolverSmtLowering final : public V3SolverLowering {
         sizeGtep->user1(true);
         return new AstConstraintExpr{fl, sizeGtep};
     }
+    // Constraint limiting a bounded queue's size (IEEE 1800-2023 7.10.5); nullptr when unbounded
+    AstConstraintExpr* newQueueBoundConstraintp(FileLine* const fl, const AstVar* const arrVarp,
+                                                AstVar* const sizeVarp,
+                                                AstNodeExpr* derefFromp = nullptr) {
+        const AstQueueDType* const queueDtp = VN_CAST(arrVarp->dtypep()->skipRefp(), QueueDType);
+        if (!queueDtp || !queueDtp->boundp()) return nullptr;
+        AstNodeExpr* boundp = V3Const::constifyEdit(queueDtp->boundp()->cloneTree(false));
+        const int bound = VN_AS(boundp, Const)->toSInt();
+        VL_DO_DANGLING(boundp->deleteTree(), boundp);
+        if (bound < 0) return nullptr;
+        AstNodeExpr* const sizep = derefFromp ? buildMemberRefExprp(derefFromp, sizeVarp)
+                                              : new AstVarRef{fl, sizeVarp, VAccess::READ};
+        sizep->user1(true);
+        AstLteS* const sizeLtep
+            = new AstLteS{fl, sizep, new AstConst{fl, static_cast<uint32_t>(bound + 1)}};
+        sizeLtep->user1(true);
+        return new AstConstraintExpr{fl, sizeLtep};
+    }
     // Returns MemberRef chain, with deepest VarRef being reference to deepestVarp
     AstNodeExpr* buildMemberRefExprp(AstNodeExpr* exprp, AstVar* deepestVarp) {
         UASSERT_OBJ(VN_IS(exprp, MemberRef) || VN_IS(exprp, VarRef), exprp,
@@ -4655,6 +4673,10 @@ public:
                 // Since size variable is signed int, we need additional constraint
                 // to make sure it is always >= 0.
                 constrp->addItemsp(createSizeGteZeroConstraint(fl, sizeVarp));
+                if (AstConstraintExpr* const boundp
+                    = newQueueBoundConstraintp(fl, queueVarp, sizeVarp)) {
+                    constrp->addItemsp(boundp);
+                }
             }
             if (isAlwaysActiveSize(constrp, nodep)) m_classSizedArrays.emplace(queueVarp);
             AstVarRef* const sizeVarRefp = new AstVarRef{fl, VN_AS(sizeVarp->user2p(), NodeModule),
@@ -4956,6 +4978,10 @@ public:
                     AstNodeExpr* const sizeExprp = buildMemberRefExprp(rootExprp, sizeVarp);
                     // Append size >= 0 constraint so ConstraintExprVisitor processes it
                     capturedTreep->addNext(createSizeGteZeroConstraint(fl, sizeVarp, rootExprp));
+                    if (AstConstraintExpr* const boundp
+                        = newQueueBoundConstraintp(fl, arrVarp, sizeVarp, rootExprp)) {
+                        capturedTreep->addNext(boundp);
+                    }
                     AstCMethodHard* const resizep
                         = new AstCMethodHard{fl, resizeVarRefp, VCMethod::DYN_RESIZE, sizeExprp};
                     resizep->dtypep(methodp->findVoidDType());
