@@ -75,6 +75,7 @@ public:
 struct RandSequenceProdInfo final {
     bool m_declares = false;  // Rules declare a variable
     bool m_leaves = false;  // Rules contain a break, return or jump
+    bool m_jumps = false;  // Rules contain a jump out of the randsequence
     std::vector<const AstRSProd*> m_usesp;  // Productions the rules use
 };
 using RandSequenceProdInfos = std::unordered_map<const AstRSProd*, RandSequenceProdInfo>;
@@ -83,6 +84,7 @@ class RandSequenceProdVisitor final : public VNVisitorConst {
     // STATE
     RandSequenceProdInfos& m_infos;  // Facts per production
     RandSequenceProdInfo* m_infop = nullptr;  // Facts of the current production
+    std::unordered_set<const AstJumpBlock*> m_blocksp;  // Jump blocks inside the randsequence
 
     // VISITORS
     void visit(AstRSProd* nodep) override {
@@ -92,7 +94,14 @@ class RandSequenceProdVisitor final : public VNVisitorConst {
     }
     void visit(AstRSBreak*) override { m_infop->m_leaves = true; }
     void visit(AstRSReturn*) override { m_infop->m_leaves = true; }
-    void visit(AstJumpGo*) override { m_infop->m_leaves = true; }
+    void visit(AstJumpBlock* nodep) override {
+        m_blocksp.emplace(nodep);
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstJumpGo* nodep) override {
+        m_infop->m_leaves = true;
+        if (!m_blocksp.count(nodep->blockp())) m_infop->m_jumps = true;
+    }
     void visit(AstVar*) override { m_infop->m_declares = true; }
     void visit(AstRSProdItem* nodep) override {
         m_infop->m_usesp.push_back(nodep->prodp());
@@ -121,6 +130,9 @@ class RandSequenceVisitor final : public VNVisitor {
     AstRandSequence* m_rsp = nullptr;  // Current randsequence
     AstRSProd* m_startProdp = nullptr;  // Starting production
     RandSequenceProdInfos m_prodInfos;  // Facts about the current productions
+    std::unordered_set<const AstRSProd*> m_joinAsRuleProds;  // Productions lowering joins as rules
+    // Copies of their rules, which lowering moves, for the rand joins that join them
+    std::unordered_map<const AstRSProd*, AstRSRule*> m_joinedRulesps;
     AstNodeFTask* m_prodFuncp = nullptr;  // Production function being built
     AstJumpBlock* m_jumpBlockp = nullptr;  // Building jumpblock for return/break
     AstVar* m_breakVarp = nullptr;  // Break variable
@@ -243,6 +255,39 @@ class RandSequenceVisitor final : public VNVisitor {
                || std::any_of(info.m_usesp.begin(), info.m_usesp.end(),
                               [&](const AstRSProd* usep) { return prodMayLeave(usep, visited); });
     }
+    // Whether the production, directly or in one it uses, can jump out of the randsequence
+    bool prodMayJump(const AstRSProd* prodp, std::unordered_set<const AstRSProd*>& visited) const {
+        if (!visited.emplace(prodp).second) return false;
+        const RandSequenceProdInfo& info = m_prodInfos.at(prodp);
+        return info.m_jumps
+               || std::any_of(info.m_usesp.begin(), info.m_usesp.end(),
+                              [&](const AstRSProd* usep) { return prodMayJump(usep, visited); });
+    }
+
+    // Whether rand join rules are chosen like other rules. Not when a production they join can
+    // break or return, which a rand join does not support, nor when the production can jump out
+    // of the randsequence, as a loop break does, which its rules do not support.
+    bool joinsAsRules(const AstRSProd* prodp) const {
+        bool hasJoin = false;
+        for (const AstRSRule* const rulep : prodp->rulespList()) {
+            if (!rulep->prodlistsp()->randJoin()) continue;
+            hasJoin = true;
+            for (const AstNode* const itemp : rulep->prodlistsp()->prodspList()) {
+                std::unordered_set<const AstRSProd*> visited;
+                if (prodMayLeave(VN_AS(itemp, RSProdItem)->prodp(), visited)) return false;
+            }
+        }
+        std::unordered_set<const AstRSProd*> visited;
+        return hasJoin && !prodMayJump(prodp, visited);
+    }
+
+    // Statements of a rule, its code block followed by its productions or rand join
+    AstNodeStmt* ruleOrJoinStmtsp(const AstRSRule* rulep, bool joinAsRule) {
+        if (!joinAsRule || !rulep->prodlistsp()->randJoin()) return ruleStmtsp(rulep);
+        AstNodeStmt* const stmtsp
+            = rulep->weightStmtsp() ? rulep->weightStmtsp()->unlinkFrBackWithNext() : nullptr;
+        return AstNode::addNext(stmtsp, newProdRandJoin(rulep->prodlistsp()));
+    }
 
     static std::deque<AstNodeStmt*> ruleProds(const AstRSRule* rulep) {
         std::deque<AstNodeStmt*> stmts;
@@ -250,13 +295,19 @@ class RandSequenceVisitor final : public VNVisitor {
         return stmts;
     }
 
-    static AstNodeStmt* newJoinAltPick(FileLine* fl, const AstRSProd* prodp, AstVar* altVarp,
-                                       AstVar* nleftVarp) {
+    // Rules of a production as a rand join copies them
+    AstRSRule* joinedRulesp(const AstRSProd* prodp) const {
+        const auto it = m_joinedRulesps.find(prodp);
+        return it == m_joinedRulesps.end() ? prodp->rulesp() : it->second;
+    }
+
+    AstNodeStmt* newJoinAltPick(FileLine* fl, const AstRSProd* prodp, AstVar* altVarp,
+                                AstVar* nleftVarp) {
         AstNodeStmt* const newp = new AstAssign{fl, new AstVarRef{fl, nleftVarp, VAccess::WRITE},
                                                 new AstConst{fl, AstConst::WidthedValue{}, 32, 0}};
         AstRandCase* const randcasep = new AstRandCase{fl, nullptr};
         uint32_t alt = 0;
-        for (const AstRSRule* const rulep : prodp->rulespList()) {
+        for (const AstRSRule* const rulep : VNList<AstRSRule>{joinedRulesp(prodp)}) {
             const uint32_t n = static_cast<uint32_t>(ruleProds(rulep).size());
             AstNodeStmt* const stmtsp
                 = new AstAssign{fl, new AstVarRef{fl, altVarp, VAccess::WRITE},
@@ -287,7 +338,7 @@ class RandSequenceVisitor final : public VNVisitor {
         }
     }
 
-    AstNodeStmt* newProdRandJoin(AstRSProd* /*prodp*/, AstRSProdList* prodlistp) {
+    AstNodeStmt* newProdRandJoin(AstRSProdList* prodlistp) {
         // For weight == 1.0 longer sequence (favor stay in a)
         // For weight == 0.0 shorter squence (favor change a/b)
         UASSERT_OBJ(prodlistp->weightp(), prodlistp, "Weight should have default CONST(0.5)");
@@ -303,8 +354,8 @@ class RandSequenceVisitor final : public VNVisitor {
             const AstRSProd* const subProdp = proditemp->prodp();
             if (!subProdp) continue;
             if (!subProdp->rulesp()) continue;
-            if (!subProdp->rulesp()->prodlistsp()) continue;
-            for (AstNodeStmt* const subStmtp : subProdp->rulesp()->prodlistsp()->prodspList()) {
+            for (AstNodeStmt* const subStmtp :
+                 joinedRulesp(subProdp)->prodlistsp()->prodspList()) {
                 listStmts[proditemp].push_back(subStmtp);
             }
         }
@@ -349,7 +400,7 @@ class RandSequenceVisitor final : public VNVisitor {
             // arguments, break, return or declarations
             const AstRSProd* const subProdp = proditemp->prodp();
             std::unordered_set<const AstRSProd*> visited;
-            if (subProdp->rulesp()->nextp() && !subProdp->portsp()
+            if (joinedRulesp(subProdp)->nextp() && !subProdp->portsp()
                 && !m_prodInfos.at(subProdp).m_declares && !prodMayLeave(subProdp, visited)) {
                 AstVar* const altVarp
                     = new AstVar{fl, VVarType::VAR, "_Vjoin_alt_" + std::to_string(i - 1),
@@ -482,7 +533,8 @@ class RandSequenceVisitor final : public VNVisitor {
                             addJoinItems(fl, jIfp, nleftVarps[i], listStmts[proditemp]);
                         } else {
                             uint32_t alt = 0;
-                            for (const AstRSRule* const rulep : proditemp->prodp()->rulespList()) {
+                            for (const AstRSRule* const rulep :
+                                 VNList<AstRSRule>{joinedRulesp(proditemp->prodp())}) {
                                 AstIf* const altIfp = new AstIf{
                                     fl,
                                     new AstEq{
@@ -548,6 +600,16 @@ class RandSequenceVisitor final : public VNVisitor {
         VL_RESTORER_COPY(m_prodInfos);
         m_prodInfos.clear();
         { const RandSequenceProdVisitor prodVisitor{nodep, m_prodInfos}; }
+        // Decide before any production is lowered, as lowering moves their rules
+        VL_RESTORER_COPY(m_joinAsRuleProds);
+        m_joinAsRuleProds.clear();
+        VL_RESTORER_COPY(m_joinedRulesps);
+        m_joinedRulesps.clear();
+        for (const AstRSProd* const prodp : nodep->prodspList()) {
+            if (!joinsAsRules(prodp)) continue;
+            m_joinAsRuleProds.emplace(prodp);
+            m_joinedRulesps.emplace(prodp, prodp->rulesp()->cloneTree(true));
+        }
 
         // Find first production
         m_startProdp = nodep->prodsp();
@@ -592,6 +654,7 @@ class RandSequenceVisitor final : public VNVisitor {
         nodep->replaceWith(new AstStmtExpr{nodep->fileline(), callStartp});
 
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        for (const auto& pair : m_joinedRulesps) pushDeletep(pair.second);
     }
     void visit(AstRSProd* nodep) override {
         // Production, immediately under a randsequence
@@ -632,16 +695,17 @@ class RandSequenceVisitor final : public VNVisitor {
                                    "Unsupported: randsequence production function variable");
 
         // Move children into m_prodFuncp, and iterate there
+        const bool joinAsRule = m_joinAsRuleProds.count(nodep);
         if (!nodep->rulesp()) {  // Nothing to do
-        } else if (nodep->rulesp()->prodlistsp() && nodep->rulesp()->prodlistsp()->randJoin()) {
+        } else if (nodep->rulesp()->prodlistsp()->randJoin() && !joinAsRule) {
             AstRSProdList* const prodlistp = nodep->rulesp()->prodlistsp();
-            AstNodeStmt* const itemsp = newProdRandJoin(nodep, prodlistp);
+            AstNodeStmt* const itemsp = newProdRandJoin(prodlistp);
             m_jumpBlockp->addStmtsp(itemsp);
             iterateAndNextNull(itemsp);
         } else if (!nodep->rulesp()->nextp()) {  // Single rule/list, can just do it
             // RSPROD(RSRULE(weight, stmt)) -> IF(weight != 0, stmt)
             const AstRSRule* const rulep = nodep->rulesp();
-            AstNodeStmt* itemsp = ruleStmtsp(rulep);
+            AstNodeStmt* itemsp = ruleOrJoinStmtsp(rulep, joinAsRule);
             // Can ignore rulep->weightp() unless is zero, in which case noop, add if
             if (rulep->weightp())
                 itemsp = new AstIf{rulep->weightp()->fileline(),
@@ -662,7 +726,14 @@ class RandSequenceVisitor final : public VNVisitor {
             //   -> RANDCASE(CASEITEM(weight1, stmt1), CASEITEM(weight2, stmt2))
             AstRandCase* const randcasep = new AstRandCase{nodep->fileline(), nullptr};
             for (AstRSRule* const rulep : nodep->rulespList()) {
-                if (AstNodeStmt* const itemsp = ruleStmtsp(rulep)) {
+                if (!joinAsRule && rulep->prodlistsp()->randJoin()) {
+                    rulep->prodlistsp()->v3warn(E_UNSUPPORTED,
+                                                "Unsupported: rand join in a rule after the first,"
+                                                " with a break or return in a joined production,"
+                                                " or a jump out of the randsequence");
+                    continue;
+                }
+                if (AstNodeStmt* const itemsp = ruleOrJoinStmtsp(rulep, joinAsRule)) {
                     AstNodeExpr* const weightp = rulep->weightp()
                                                      ? rulep->weightp()->unlinkFrBack()
                                                      : new AstConst{rulep->fileline(), 1};
