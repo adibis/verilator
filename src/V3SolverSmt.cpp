@@ -2987,6 +2987,29 @@ class ConstraintExprVisitor final : public VNVisitor {
         // constraint expression, which needs an element count known at verilation time
         std::vector<std::string> smtExprs;
         AstNodeExpr* smtArgsp = nullptr;  // Values of state arrays, in text order
+        const auto addUniqueCall = [&](const AstVar* const varp) {
+            AstCMethodHard* const randUniqueCallp = new AstCMethodHard{
+                fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_UNIQUE,
+                new AstConst{fl, AstConst::String{}, SmtUtil::varName(varp->name())}};
+            randUniqueCallp->dtypep(nodep->findVoidDType());
+            randUniqueCallp->addPinsp(new AstConst{fl, *m_uniqueConstraintIdp});
+            setupStmtsp = AstNode::addNext(setupStmtsp, new AstStmtExpr{fl, randUniqueCallp});
+        };
+        // Scalars join only members of equivalent types (IEEE 1800-2023 18.5.4) that are all
+        // random variables, as the solver holds no other member
+        const AstNodeDType* leafDtp = nullptr;
+        bool scalarsJoin = true;
+        for (const AstNodeExpr* const itemp : nodep->rangespList()) {
+            const AstVarRef* const varRefp = VN_CAST(itemp, VarRef);
+            if (!varRefp || !varRefp->user1()) {
+                scalarsJoin = false;
+                continue;
+            }
+            const AstNodeDType* dtp = varRefp->varp()->dtypep()->skipRefToEnump();
+            if (dtp->isNonPackedArray()) dtp = dtp->subDTypep();
+            if (!leafDtp) leafDtp = dtp;
+            scalarsJoin &= AstNode::computeCastable(leafDtp, dtp, nullptr).isSameish();
+        }
         for (AstNodeExpr* const itemp : nodep->rangespList()) {
             if (AstVarRef* const varRefp = VN_CAST(itemp, VarRef)) {
                 AstVar* const varp = varRefp->varp();
@@ -3013,6 +3036,23 @@ class ConstraintExprVisitor final : public VNVisitor {
                     elemWidth = static_cast<uint64_t>(varp->dtypep()->width());
                 } else if (dynDTypeSupported(dtypep)) {
                     elemWidth = static_cast<uint64_t>(dtypep->subDTypep()->width());
+                } else if (scalarsJoin && dtypep->isIntegralOrPacked() && !varp->isRandC()) {
+                    if (m_wantSingle) {
+                        nodep->v3warn(CONSTRAINTIGN,
+                                      "Unsupported: Unique constraint on scalar and array "
+                                      "members inside conditional constraint");
+                        continue;
+                    }
+                    // Registered as a solver variable whose name joins no constraint's list
+                    AstNot* const holderp = new AstNot{fl, varRefp->cloneTree(false)};
+                    std::set<std::string> names;
+                    VL_RESTORER(m_constraintVarsp);
+                    // cppcheck-suppress danglingLifetime
+                    m_constraintVarsp = &names;
+                    iterate(holderp->lhsp());
+                    VL_DO_DANGLING(pushDeletep(holderp), holderp);
+                    addUniqueCall(varp);
+                    continue;
                 } else {
                     nodep->v3warn(CONSTRAINTIGN, "Unsupported: Unique constraint on "
                                                      << dtypep->prettyDTypeName(false));
@@ -3116,12 +3156,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                     continue;
                 }
 
-                AstNodeExpr* const namep = new AstConst{fl, AstConst::String{}, smtName};
-                AstCMethodHard* const randUniqueCallp = new AstCMethodHard{
-                    fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_UNIQUE, namep};
-                randUniqueCallp->dtypep(nodep->findVoidDType());
-                randUniqueCallp->addPinsp(new AstConst{fl, *m_uniqueConstraintIdp});
-                setupStmtsp = AstNode::addNext(setupStmtsp, new AstStmtExpr{fl, randUniqueCallp});
+                addUniqueCall(varp);
             }
         }
         ++(*m_uniqueConstraintIdp);
