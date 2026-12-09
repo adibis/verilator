@@ -13,6 +13,10 @@
 
 module t;
 
+  function automatic int inc(int v);
+    return v + 1;
+  endfunction
+
   initial begin
 
     int o;
@@ -27,6 +31,17 @@ module t;
     endsequence
 
     `checkd(o, 4);
+
+    // Productions that use each other
+    o = 0;
+    i = 0;
+    randsequence(main)
+      main : ping;
+      ping : { i = inc(i); } pong;
+      pong : { o++; if (i >= 3) break; } ping;
+    endsequence
+    `checkd(i, 3);
+    `checkd(o, 3);
 
     $write("*-* All Finished *-*\n");
     $finish;
