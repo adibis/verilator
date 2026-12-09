@@ -11,6 +11,12 @@
 `define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
+package Pkg;
+  localparam int J = 0;
+  localparam int N = 2;
+  int v = 5;
+endpackage
+
 module t;
 
   localparam int COUNT = 1000;
@@ -22,6 +28,30 @@ module t;
   task prep();
     for (int i = 0; i < COUNT; ++i) counts[i] = 0;
   endtask
+
+  class Holder;
+    localparam int LP = 0;
+    int k = 4;
+    static int s = 6;
+    function int f();
+      int got;
+      randsequence(main)
+        main : { got = k + s + Holder::s; };
+      endsequence
+      return got;
+    endfunction
+    function int joined();
+      string order;
+      randsequence(main)
+        main : join_lp join_scoped;
+        join_lp : rand join (LP) first second;
+        join_scoped : rand join (Holder::LP) first second;
+        first : { order = {order, "a"}; } { order = {order, "b"}; };
+        second : { order = {order, "x"}; } { order = {order, "y"}; };
+      endsequence
+      return order.len();
+    endfunction
+  endclass
 
   initial begin
     // Single-port and no-port productions
@@ -74,6 +104,26 @@ module t;
     end
     `checkd(sum, COUNT * (7 + 50 + 100));
     `checkd(hits, COUNT * 3);
+
+    begin
+      // Members, static members and parameters of the class in productions
+      automatic Holder h = new;
+      `checkd(h.f(), 16);
+      `checkd(h.joined(), 8);
+    end
+
+    begin
+      // Parameters and variables of a package in productions
+      automatic int got = 0;
+      randsequence(main)
+        main : repeat (Pkg::N) add(Pkg::v) both;
+        void add(int a) : { got = got + a; };
+        both : rand join (Pkg::J) inc1 inc2;
+        inc1 : { got = got + 1; };
+        inc2 : { got = got + 100; };
+      endsequence
+      `checkd(got, 111);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;
