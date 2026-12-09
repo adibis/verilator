@@ -1,6 +1,18 @@
-%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:24:12: Unsupported: enum next/prev with non-constant argument
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:20:36: Unsupported: enum next/prev with non-constant argument in constraint or 'with' clause
                                                      : ... note: In instance 't'
-   24 |     e.next(increment);
-      |            ^~~~~~~~~
+   20 |     constraint c_step {x == y.next(r);}   
+      |                                    ^
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:28:32: Unsupported: enum next/prev with non-constant argument in constraint or 'with' clause
+                                                     : ... note: In instance 't'
+   28 |     m = q.find(e) with (e.prev(k) == E01);   
+      |                                ^
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:36:16: Unsupported: enum next/prev with non-constant argument
+                                                     : ... note: In instance 't'
+   36 |     z = z.next(b);   
+      |                ^
+%Error-UNSUPPORTED: t/t_enum_type_methods_bad.v:37:18: Unsupported: enum next/prev with non-constant argument
+                                                     : ... note: In instance 't'
+   37 |     z = z.prev(u + u);   
+      |                  ^
 %Error: Exiting due to
