@@ -1,0 +1,30 @@
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:18:50: Unsupported: Indexed part-select in a constraint at a position read from a 'with' item
+                                                  : ... note: In instance 't'
+   18 |   constraint c_plus {s == idx.sum() with (int'(p[item + item +: 3]));}
+      |                                                  ^~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:19:56: Unsupported: Indexed part-select in a constraint at a position read from a 'with' item
+                                                  : ... note: In instance 't'
+   19 |   constraint c_minus {s == idx.sum() with (int'(p[item.index * 3 + 2 -: 3]));}
+      |                                                        ^~~~~
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:35:59: Unsupported: Indexed part-select in a constraint at a position read from a 'with' item
+                                                  : ... note: In instance 't'
+   35 |     ok = obj.randomize() with { s == q.sum() with (int'(v[item +: 2])); };
+      |                                                           ^~~~
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:36:66: Unsupported: Indexed part-select in a constraint at a position read from a 'with' item
+                                                  : ... note: In instance 't'
+   36 |     ok = std::randomize(s) with { s == q.sum() with (int'(v[item.index -: 1])); };
+      |                                                                  ^~~~~
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:38:36: Unsupported: Indexed part-select at a position read from the index of a fixed-size array's 'with' item
+                                                  : ... note: In instance 't'
+   38 |     s = fx.sum() with (int'(v[item.index * 3 +: 3]));
+      |                                    ^~~~~
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:39:50: Unsupported: Indexed part-select at a position read from the index of a fixed-size array's 'with' item
+                                                  : ... note: In instance 't'
+   39 |     s = q.sum() with (fx.sum() with (int'(v[item.index + item.index +: 2])));
+      |                                                  ^~~~~
+%Error-UNSUPPORTED: t/t_with_partsel_unsup.v:40:51: Unsupported: Indexed part-select at a position read from the index of a fixed-size array's 'with' item
+                                                  : ... note: In instance 't'
+   40 |     s = fx.sum() with (q.sum(y) with (int'(v[item.index * 2 +: 2])));
+      |                                                   ^~~~~
+%Error: Exiting due to

@@ -409,12 +409,18 @@ class WidthVisitor final : public VNVisitor {
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
+    const AstWith* const m_unsupItemWithp;  // 'with' whose items a select position may not read
+    bool m_unsupReported = false;  // Reported a select position reading an item
+    bool m_fixedArrayWith = false;  // The next 'with' is that of a fixed-size array's reduction
+    std::unordered_set<std::string> m_fixedIndexNames;  // Index names of such 'with's items
+    std::unordered_set<std::string> m_posIndexNames;  // Those a select position may not read
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
     bool m_randomizeWith
         = false;  // Under a randomize() call, its arguments and 'with' constraints
     bool m_insideContextBounds = false;  // Inside range whose compare the context chooses
+    bool m_inlineConstraint = false;  // Under the 'with' clause of a randomize() call
     const bool m_paramsOnly;  // Computing parameter value; limit operation
     const bool m_doGenerate;  // Do errors later inside generate statement
     bool m_streamConcat = false;  // True if visiting arguments of stream concatenation
@@ -1871,9 +1877,15 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstSelPlus* nodep) override {
         userIterateAndNext(nodep->fromp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
-        userIterateAndNext(nodep->bitp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        {
+            VL_RESTORER_COPY(m_posIndexNames);
+            m_posIndexNames = m_fixedIndexNames;
+            userIterateAndNext(nodep->bitp(),
+                               WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        }
         userIterateAndNext(nodep->widthp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
-        AstNode* const selp = V3Width::widthSelNoIterEdit(nodep);
+        AstNode* const selp
+            = V3Width::widthSelNoIterEdit(nodep, m_withp, m_constraintp || m_inlineConstraint);
         if (selp != nodep) {
             nodep = nullptr;
             userIterate(selp, m_vup);
@@ -1883,9 +1895,15 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstSelMinus* nodep) override {
         userIterateAndNext(nodep->fromp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
-        userIterateAndNext(nodep->bitp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        {
+            VL_RESTORER_COPY(m_posIndexNames);
+            m_posIndexNames = m_fixedIndexNames;
+            userIterateAndNext(nodep->bitp(),
+                               WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        }
         userIterateAndNext(nodep->widthp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
-        AstNode* const selp = V3Width::widthSelNoIterEdit(nodep);
+        AstNode* const selp
+            = V3Width::widthSelNoIterEdit(nodep, m_withp, m_constraintp || m_inlineConstraint);
         if (selp != nodep) {
             nodep = nullptr;
             userIterate(selp, m_vup);
@@ -5830,6 +5848,13 @@ class WidthVisitor final : public VNVisitor {
         }
         nodep->addPinsp(new AstConst{fl, static_cast<uint32_t>(itemDtp->width())});
     }
+    // The 'with' clause of a randomize() call, whose expressions are constraints
+    AstWith* randomizeWithClause(AstNodeFTaskRef* nodep, AstNodeDType* valueDtp) {
+        VL_RESTORER(m_inlineConstraint);
+        m_inlineConstraint = true;
+        return methodWithClause(nodep, false, false, nodep->findVoidDType(), nodep->findBitDType(),
+                                valueDtp);
+    }
     void methodOkArguments(AstNodeFTaskRef* nodep, int minArg, int maxArg) {
         if (AstWith* const withp = nodep->withp()) {
             withp->v3error("'with' not legal on this method");
@@ -6592,8 +6617,7 @@ class WidthVisitor final : public VNVisitor {
             m_randomizeFromp = nodep->fromp();
             VL_RESTORER(m_randomizeWith);
             m_randomizeWith = true;
-            withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                     adtypep->findBitDType(), adtypep);
+            withp = randomizeWithClause(nodep, adtypep);
             for (AstArg* const argp : nodep->argspList()) {
                 if (argp->exprp()) userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
             }
@@ -6764,6 +6788,8 @@ class WidthVisitor final : public VNVisitor {
         }
 
         if (methodId) {
+            VL_RESTORER(m_fixedArrayWith);
+            m_fixedArrayWith = true;
             AstWith* const withp
                 = methodWithClause(nodep, false, false, adtypep->subDTypep(),
                                    nodep->findUInt32DType(), adtypep->subDTypep());
@@ -9815,9 +9841,7 @@ class WidthVisitor final : public VNVisitor {
                 VL_RESTORER(m_randomizeWith);
                 m_randomizeWith = true;
                 v3Global.useRandomizeMethods(true);
-                AstNodeDType* const adtypep = nodep->findBitDType();
-                withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                         adtypep->findBitDType(), adtypep);
+                withp = randomizeWithClause(nodep, nodep->findBitDType());
                 for (const AstArg* const argp : nodep->argspList()) {
                     userIterateAndNext(argp->exprp(), WidthVP{SELF, BOTH}.p());
                 }
@@ -9834,8 +9858,7 @@ class WidthVisitor final : public VNVisitor {
                 AstClassRefDType* const adtypep
                     = new AstClassRefDType{nodep->fileline(), classp, nullptr};
                 v3Global.rootp()->typeTablep()->addTypesp(adtypep);
-                withp = methodWithClause(nodep, false, false, adtypep->findVoidDType(),
-                                         adtypep->findBitDType(), adtypep);
+                withp = randomizeWithClause(nodep, adtypep);
                 for (const AstArg* const argp : nodep->argspList()) {
                     userIterateAndNext(argp->exprp(), WidthVP{SELF, BOTH}.p());
                 }
@@ -10018,6 +10041,18 @@ class WidthVisitor final : public VNVisitor {
         AstNodeDType* const vdtypep = m_vup->dtypeNullSkipRefp();
         VL_RESTORER(m_withp);
         m_withp = nodep;
+        // A select position reports only the reads directly in it, not under a 'with' in it
+        VL_RESTORER_CLEAR(m_posIndexNames);
+        // An item hides the items of the same name of outer 'with's
+        VL_RESTORER_COPY(m_fixedIndexNames);
+        const std::string& indexName = nodep->indexArgRefp()->name();
+        if (m_fixedArrayWith) {
+            m_fixedIndexNames.emplace(indexName);
+        } else {
+            m_fixedIndexNames.erase(indexName);
+        }
+        VL_RESTORER(m_fixedArrayWith);
+        m_fixedArrayWith = false;
         userIterateChildren(nodep->indexArgRefp(), nullptr);
         userIterateChildren(nodep->valueArgRefp(), nullptr);
         if (!nodep->exprp()) {
@@ -10044,6 +10079,17 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstLambdaArgRef* nodep) override {
         UASSERT_OBJ(m_withp, nodep, "LambdaArgRef not underneath 'with' lambda");
+        // Constraints solve selects at such positions wrongly, and a fixed-size array's
+        // reduction reads the index wrongly (separate bugs)
+        if (!m_unsupReported && m_withp == m_unsupItemWithp) {
+            m_unsupReported = true;
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: Indexed part-select in a constraint at a"
+                                         " position read from a 'with' item");
+        } else if (!m_constraintp && !m_inlineConstraint && m_posIndexNames.count(nodep->name())) {
+            m_posIndexNames.clear();
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: Indexed part-select at a position read"
+                                         " from the index of a fixed-size array's 'with' item");
+        }
         if (nodep->index()) {
             nodep->dtypeFrom(m_withp->indexArgRefp());
         } else {
@@ -13093,11 +13139,14 @@ class WidthVisitor final : public VNVisitor {
 public:
     // CONSTRUCTORS
     WidthVisitor(bool paramsOnly,  // [in] TRUE if we are considering parameters only.
-                 bool doGenerate)  // [in] TRUE if we are inside a generate statement and
-        //                           // don't wish to trigger errors
+                 bool doGenerate,  // [in] TRUE if inside a generate statement, deferring errors
+                 const AstWith* withp = nullptr,  // [in] The 'with' whose items are read
+                 bool unsupItem = false)  // [in] TRUE if reading such an item is unsupported
         : m_enumTempNames{"__Venum"}
         , m_insideTempNames{"__VInside"}
         , m_bitstreamTempNames{"__Vbitstream"}
+        , m_withp{withp}
+        , m_unsupItemWithp{unsupItem ? withp : nullptr}
         , m_paramsOnly{paramsOnly}
         , m_doGenerate{doGenerate} {}
     AstNode* mainAcceptEdit(AstNode* nodep) {
@@ -13223,10 +13272,10 @@ void V3Width::width(AstNetlist* nodep) {
 }
 //! Single node parameter propagation
 //! Smaller step... Only do a single node for parameter propagation
-AstNode* V3Width::widthParamsEdit(AstNode* nodep) {
+AstNode* V3Width::widthParamsEdit(AstNode* nodep, const AstWith* withp, bool unsupItem) {
     UINFO(4, __FUNCTION__ << ": " << nodep);
     // We should do it in bottom-up module order, but it works in any order.
-    WidthVisitor visitor{true, false};
+    WidthVisitor visitor{true, false, withp, unsupItem};
     nodep = visitor.mainAcceptEdit(nodep);
     // No WidthRemoveVisitor, as don't want to drop $signed etc inside gen blocks
     return nodep;

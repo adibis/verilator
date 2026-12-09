@@ -155,6 +155,56 @@ module t;
       ri = s.unique_index(x) with (x.len());
       `checkh(ri.size(), 2);
     end
+    // Indexed part-select based on the 'with' item
+    begin
+      bit [2:0] q[$];
+      bit [14:0] p;
+      // verilator lint_off ASCRANGE
+      bit [1:15] pa;
+      // verilator lint_on ASCRANGE
+      int r[$];
+      q = '{3, 1, 6, 0};
+      p = 15'h1b39;
+      pa = 15'h1b39;
+      i = q.sum() with (int'(p[item * 2 +: 3]));
+      `checkh(i, 32'd12);
+      i = q.sum() with (int'(p[item * 2 + 2 -: 3]));
+      `checkh(i, 32'd12);
+      i = q.sum() with (int'(p[item.index * 3 +: 3]));
+      `checkh(i, 32'd17);
+      i = q.sum() with (int'(pa[item + 1 +: 3]));
+      `checkh(i, 32'd13);
+      r = q.find_index() with (p[item * 2 +: 2] == 2'd2);
+      `checkp(r, "'{'h1}");
+    end
+    begin
+      bit [2:0] d[];
+      bit [2:0] f[4];
+      bit [2:0] a[int];
+      bit [14:0] p;
+      d = '{3, 1, 6, 0};
+      f = '{3, 1, 6, 0};
+      a = '{-2: 3, 5: 1, 9: 6};
+      p = 15'h1b39;
+      i = d.sum() with (int'(p[item * 2 +: 3]));
+      `checkh(i, 32'd12);
+      i = f.sum() with (int'(p[item * 2 +: 3]));
+      `checkh(i, 32'd12);
+      i = a.sum() with (int'(p[item * 2 +: 3]));
+      `checkh(i, 32'd11);
+      i = f.sum() with (d.sum() with (int'(p[item.index * 2 +: 2])));
+      `checkh(i, 32'd24);
+      i = d.sum(x) with (f.sum(y) with (int'(p[x.index * 3 +: 2])));
+      `checkh(i, 32'd20);
+      i = d.sum(item) with (f.sum(x) with (int'(p[item.index * 2 +: 2])));
+      `checkh(i, 32'd24);
+      i = d.sum() with (int'(p[f.sum() with (item.index * 0) + 3 +: 2]));
+      `checkh(i, 32'd12);
+      i = int'(p[f.sum() with (item.index * 0) + 3 -: 2]);
+      `checkh(i, 32'd2);
+      i = f.sum() with (int'(p[d.sum(y) with (item.index * 0) + 3 +: 2]));
+      `checkh(i, 32'd12);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;
