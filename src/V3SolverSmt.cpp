@@ -2506,9 +2506,9 @@ class ConstraintExprVisitor final : public VNVisitor {
     }
     // Whether the elements of a fixed-size array can be constrained distinct, warning if not
     static bool isUniqueSizeSupported(AstConstraintUnique* nodep, uint32_t elements) {
-        if (elements <= 100) return true;
-        nodep->v3warn(CONSTRAINTIGN,
-                      "Unsupported: Unique constraint on static arrays of size > 100");
+        if (elements <= v3Global.opt.constraintUniqueLimit()) return true;
+        nodep->v3warn(CONSTRAINTIGN, "Unsupported: Unique constraint on static arrays of size > "
+                                         << v3Global.opt.constraintUniqueLimit());
         return false;
     }
     // Constrain the elements of an array row to be distinct

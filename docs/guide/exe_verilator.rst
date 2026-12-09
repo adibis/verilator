@@ -296,6 +296,18 @@ Summary:
    Defaults to 64. Setting to 0 disables all array reduction constraint
    expansion.
 
+.. option:: --constraint-unique-limit <size>
+
+   Specifies the maximum number of elements of a fixed-size unpacked array
+   for which a ``unique`` constraint is solved. A larger array is left out
+   of its ``unique`` constraint with a `CONSTRAINTIGN` warning, while the
+   other members of that constraint still apply. This prevents excessive
+   constraint solving time for very large arrays.
+
+   Defaults to 100. Setting to 0 leaves every fixed-size unpacked array out
+   of ``unique`` constraints; dynamic arrays, queues, and associative
+   arrays are not limited.
+
 .. option:: --converge-limit <loops>
 
    Rarely needed. Specifies the maximum number of runtime iterations before
