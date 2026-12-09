@@ -2900,6 +2900,22 @@ class ConstraintExprVisitor final : public VNVisitor {
                                              "array inside array or struct");
                 return;
             }
+            if (VN_IS(nodep->fromp()->dtypep()->skipRefp(), WildcardArrayDType)) {
+                // Reported when randomize() runs, as a call in code that never runs is legal
+                AstDisplay* const dispp = new AstDisplay{
+                    fl, VDisplayType::DT_WRITE,
+                    "%%Error: Unsupported: Array reduction constraint on wildcard associative "
+                    "array\n",
+                    nullptr, nullptr};
+                AstBegin* const blockp = new AstBegin{fl, "", dispp, true};
+                blockp->addStmtsp(new AstStop{fl, true});
+                const std::string zero = "#b" + std::string(nodep->width(), '0');
+                nodep->replaceWith(new AstSFormatF{
+                    fl, "%s", false,
+                    new AstExprStmt{fl, blockp, new AstConst{fl, AstConst::String{}, zero}}});
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                return;
+            }
 
             // Create loop variable and header
             AstVar* const loopVarp
