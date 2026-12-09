@@ -227,6 +227,10 @@ module t;
                     while ((i < 32'sh3)) begin
                         begin
                             other = f(i);
+                            other = $_EXPRSTMT(
+                                other = (other + 32'sh1);
+                                , other);
+                            ;
                             $display("stmt %d %d", 
                                      i, other);
                             t();
@@ -395,7 +399,7 @@ module t;
                 if ((SUB_B !== 2'h1)) begin
                     begin
                         $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", "t/t_debug_emitv.v", 
-                               32'sh1a2, SUB_B, 2'h1);
+                               32'sh1a3, SUB_B, 2'h1);
                         $stop;
                     end
                 end

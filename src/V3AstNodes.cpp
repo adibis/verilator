@@ -1955,6 +1955,14 @@ const char* AstExecGraph::broken() const {
     return nullptr;
 }
 AstExecGraph::~AstExecGraph() { VL_DO_DANGLING(delete m_depGraphp, m_depGraphp); }
+void AstExprStmt::dump(std::ostream& str) const {
+    Super::dump(str);
+    if (assignExpr()) str << " [ASSIGNEXPR]";
+}
+void AstExprStmt::dumpJson(std::ostream& str) const {
+    dumpJsonBoolFuncIf(str, assignExpr);
+    dumpJsonGen(str);
+}
 bool AstExprStmt::isPure() {
     if (AstNode::afterCommentp(stmtsp())) return false;
     return resultp()->isPure();
@@ -4208,6 +4216,7 @@ void AstSel::dump(std::ostream& str) const {
         str << " decl" << declRange() << "]";
         if (declElWidth() != 1) str << "/" << declElWidth();
     }
+    if (indexChecked()) str << " [INDEXCHECKED]";
 }
 void AstSel::dumpJson(std::ostream& str) const {
     dumpJsonNumFunc(str, widthConst);
@@ -4215,6 +4224,7 @@ void AstSel::dumpJson(std::ostream& str) const {
         dumpJsonStr(str, "declRange", cvtToStr(declRange()));
         dumpJsonNumFunc(str, declElWidth);
     }
+    dumpJsonBoolFuncIf(str, indexChecked);
     dumpJsonGen(str);
 }
 void AstSelBit::dump(std::ostream& str) const {

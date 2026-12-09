@@ -42,6 +42,7 @@
 #include "V3Unknown.h"
 
 #include "V3Const.h"
+#include "V3Simulate.h"
 #include "V3Stats.h"
 #include "V3UniqueNames.h"
 
@@ -173,6 +174,33 @@ class UnknownVisitor final : public VNVisitor {
         return false;
     }
 
+    // The value read through the element 'nodep': the outermost select of which it is the base
+    static AstNodeExpr* readThroughp(AstNodeExpr* nodep) {
+        // A class handle element reads null, through which a member access fails as for any null
+        while (true) {
+            AstNode* const abovep = nodep->firstAbovep();
+            const AstNodeSel* const selp = VN_CAST(abovep, NodeSel);
+            if (!VN_IS(abovep, StructSel) && !(selp && selp->fromp() == nodep)) return nodep;
+            nodep = VN_AS(abovep, NodeExpr);
+        }
+    }
+    // The default value of the type of 'nodep' (IEEE 1800-2023 Table 7-1), or nullptr
+    AstNodeExpr* newDefaultp(AstNodeExpr* nodep) {
+        const AstNodeDType* const dtypep = nodep->dtypep()->skipRefp();
+        FileLine* const fl = nodep->fileline();
+        // A null handle of the element's class, so a member access through it compiles
+        if (VN_IS(dtypep, ClassRefDType)) {
+            return new AstVarRef{fl, createAddTemp(nodep), VAccess::READ};
+        }
+        if (!dtypep->isIntegralOrPacked()) return SimulateVisitor::defaultOf(fl, nodep->dtypep());
+        V3Number num{nodep, nodep->width()};
+        if (dtypep->isFourstate()) {
+            num.setAllBitsX();
+        } else {
+            num.setAllBits0();
+        }
+        return new AstConst{fl, num};
+    }
     AstNodeExpr* newExprStmtOrClone(AstNodeExpr*& exprp) {
         if (!exprp->isPure()) {
             AstVar* const varp = createAddTemp(exprp);
@@ -501,18 +529,30 @@ class UnknownVisitor final : public VNVisitor {
                 }
             }
 
+            // The value of an index V3Width truncated for the select is what is checked
+            AstSel* const truncp = VN_CAST(nodep->bitp(), Sel);
+            const bool fullIndex = truncp && truncp->indexChecked();
+            if (fullIndex) truncp->indexChecked(false);
+            AstNodeExpr* const indexp = fullIndex ? truncp->fromp() : nodep->bitp();
+            VNRelinker indexHandle;
             // See if the condition is constant true
             AstConst* const declElementsp
-                = new AstConst{nodep->fileline(), AstConst::WidthedValue{}, nodep->bitp()->width(),
+                = new AstConst{nodep->fileline(), AstConst::WidthedValue{}, indexp->width(),
                                static_cast<uint32_t>(declElements - 1)};
-            AstNodeExpr* bitp = V3Const::constifyEdit(nodep->bitp()->unlinkFrBack());
+            AstNodeExpr* bitp = V3Const::constifyEdit(indexp->unlinkFrBack(&indexHandle));
             if (isStaticlyGte(declElementsp, bitp)) {
                 // We don't need to add a conditional; we know the existing expression is ok
                 VL_DO_DANGLING(declElementsp->deleteTree(), declElementsp);
-                nodep->bitp(bitp);
+                indexHandle.relink(bitp);
                 return;
             }
-            nodep->bitp(newExprStmtOrClone(bitp));
+            indexHandle.relink(newExprStmtOrClone(bitp));
+            // A generated write may reference the element as a read
+            AstNodeExpr* const readp = readThroughp(nodep);
+            const AstNodeAssign* const assignp = VN_CAST(readp->backp(), NodeAssign);
+            if (fullIndex && assignp && assignp->lhsp() == readp) lvalue = true;
+            // A member write through a class handle element reads the handle
+            if (fullIndex && VN_IS(readp->firstAbovep(), MemberRef)) lvalue = false;
             AstNodeExpr* condp = new AstGte{nodep->fileline(), declElementsp, bitp};
             // Note below has null backp(); the Edit function knows how to deal with that.
             const AstNodeDType* const nodeDtp = nodep->dtypep()->skipRefp();
@@ -542,6 +582,15 @@ class UnknownVisitor final : public VNVisitor {
                 replaceHandle.relink(newp);
                 // Added X's, tristate them too
                 iterate(newp);
+            } else if (AstNodeExpr* const defaultp
+                       = lvalue || !fullIndex ? nullptr : newDefaultp(readp)) {
+                // A value read through the element reads its default (IEEE 1800-2023 7.4.6)
+                defaultp->dtypeFrom(readp);
+                VNRelinker replaceHandle;
+                readp->unlinkFrBack(&replaceHandle);
+                AstCond* const newp = new AstCond{readp->fileline(), condp, readp, defaultp};
+                replaceHandle.relink(newp);
+                iterate(newp->elsep());
             } else if (!lvalue) {  // Mid-multidimension read, just use zero
                 // ARRAYSEL(...) -> ARRAYSEL(COND(LT(bit<maxbit), bit, 0))
                 VNRelinker replaceHandle;

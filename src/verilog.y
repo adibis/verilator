@@ -5075,41 +5075,41 @@ expr<nodeExprp>:                // IEEE: part of expression/constant_expression/
         //                      // Need exprScope of variable_lvalue to prevent conflict
         |       '(' ~p~exprScope '='          expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, $4},
-                                               $2->cloneTreePure(true)};
+                                               $2->cloneTreePure(true), true};
                           ASSIGNEQEXPR($<fl>3); }
         |       '(' ~p~exprScope yP_PLUSEQ    expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstAdd{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_MINUSEQ   expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstSub{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_TIMESEQ   expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstMul{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_DIVEQ     expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstDiv{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_MODEQ     expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstModDiv{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_ANDEQ     expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstAnd{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_OREQ      expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstOr{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_XOREQ     expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstXor{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_SLEFTEQ   expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstShiftL{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_SRIGHTEQ  expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstShiftR{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         |       '(' ~p~exprScope yP_SSRIGHTEQ expr ')'
                         { $$ = new AstExprStmt{$1, new AstAssign{$3, $2, new AstShiftRS{$3, $2->cloneTreePure(true), $4}},
-                                               $2->cloneTreePure(true)}; }
+                                               $2->cloneTreePure(true), true}; }
         //
         //                      // IEEE: expression binary_operator expression
         |       ~l~expr '+' ~r~expr                     { $$ = new AstAdd{$2, $1, $3}; }
