@@ -236,6 +236,90 @@ bool VlWide<N_Words>::operator<(const VlWide<N_Words>& rhs) const VL_PURE {
     return _vl_cmp_w(N_Words, *this, rhs) < 0;
 }
 
+// Order of signed values of a given width, as array methods order signed items: with its sign
+// bit flipped, a value orders unsigned as it does signed
+class VlSignedOrder final {
+    const int m_lbits;  // Width of the ordered values
+public:
+    explicit VlSignedOrder(int lbits)
+        : m_lbits{lbits} {}
+    template <typename T_Value>
+    T_Value key(const T_Value& value) const {
+        return static_cast<T_Value>(value ^ static_cast<T_Value>(T_Value{1} << (m_lbits - 1)));
+    }
+    template <std::size_t N_Words>
+    VlWide<N_Words> key(const VlWide<N_Words>& value) const {
+        VlWide<N_Words> result = value;
+        result[(m_lbits - 1) / VL_EDATASIZE] ^= EData{1} << ((m_lbits - 1) % VL_EDATASIZE);
+        return result;
+    }
+    // A value shifted so its sign bit is the type's, which then orders as the signed type
+    template <typename T_Value,
+              typename = typename std::enable_if<std::is_integral<T_Value>::value>::type>
+    typename std::make_signed<T_Value>::type orderKey(const T_Value& value) const {
+        return static_cast<typename std::make_signed<T_Value>::type>(
+            static_cast<T_Value>(value << (sizeof(T_Value) * 8 - m_lbits)));
+    }
+    template <std::size_t N_Words>
+    VlWide<N_Words> orderKey(const VlWide<N_Words>& value) const {
+        return key(value);
+    }
+    // First element with the least value, or the greatest
+    template <bool M_Greatest, typename T_Iter, typename T_Func>
+    T_Iter extreme(T_Iter first, T_Iter last, T_Func valueOf) const {
+        T_Iter bestIt = first;
+        auto bestKey = orderKey(valueOf(*first));
+        while (++first != last) {
+            const auto itKey = orderKey(valueOf(*first));
+            if (M_Greatest ? bestKey < itKey : itKey < bestKey) {
+                bestKey = itKey;
+                bestIt = first;
+            }
+        }
+        return bestIt;
+    }
+    template <typename T_Iter>
+    void sort(T_Iter first, T_Iter last, bool reverse) const {
+        sortAs(first, last, reverse,
+               static_cast<typename std::iterator_traits<T_Iter>::value_type*>(nullptr));
+    }
+
+private:
+    // Values of their type's whole width order as its signed type
+    template <typename T_Iter, typename T_Value>
+    void sortAs(T_Iter first, T_Iter last, bool reverse, T_Value*) const {
+        if (m_lbits != static_cast<int>(sizeof(T_Value) * 8)) {
+            sortKeys(first, last, reverse);
+            return;
+        }
+        using T_Signed = typename std::make_signed<T_Value>::type;
+        if (reverse) {
+            std::sort(first, last, [](const T_Value& a, const T_Value& b) {
+                return static_cast<T_Signed>(b) < static_cast<T_Signed>(a);
+            });
+        } else {
+            std::sort(first, last, [](const T_Value& a, const T_Value& b) {
+                return static_cast<T_Signed>(a) < static_cast<T_Signed>(b);
+            });
+        }
+    }
+    template <typename T_Iter, std::size_t N_Words>
+    void sortAs(T_Iter first, T_Iter last, bool reverse, VlWide<N_Words>*) const {
+        sortKeys(first, last, reverse);
+    }
+    template <typename T_Iter>
+    void sortKeys(T_Iter first, T_Iter last, bool reverse) const {
+        using T_Value = typename std::iterator_traits<T_Iter>::value_type;
+        for (T_Iter it = first; it != last; ++it) *it = key(*it);
+        if (reverse) {
+            std::sort(first, last, [](const T_Value& a, const T_Value& b) { return b < a; });
+        } else {
+            std::sort(first, last);
+        }
+        for (T_Iter it = first; it != last; ++it) *it = key(*it);
+    }
+};
+
 //===================================================================
 // String formatters (required by below containers)
 
@@ -1191,6 +1275,17 @@ public:
         std::sort(m_deque.begin(), m_deque.end(),
                   [](const T_Value& a, const T_Value& b) { return b < a; });
     }
+    // Sorted in a contiguous copy, which iterates faster than the queue
+    VL_ATTR_NOINLINE void sortSigned(int lbits) {
+        std::vector<T_Value> values(m_deque.begin(), m_deque.end());
+        VlSignedOrder{lbits}.sort(values.begin(), values.end(), false);
+        std::copy(values.begin(), values.end(), m_deque.begin());
+    }
+    VL_ATTR_NOINLINE void rsortSigned(int lbits) {
+        std::vector<T_Value> values(m_deque.begin(), m_deque.end());
+        VlSignedOrder{lbits}.sort(values.begin(), values.end(), true);
+        std::copy(values.begin(), values.end(), m_deque.begin());
+    }
 
     template <typename T_Func>
     void rsort(T_Func with_func) {
@@ -1349,6 +1444,16 @@ public:
         if (m_deque.empty()) return VlQueue{};
         const auto it = std::max_element(m_deque.cbegin(), m_deque.cend());
         return VlQueue{*it};
+    }
+    VL_ATTR_NOINLINE VlQueue<T_Value, 0> minSigned(int lbits) const {
+        if (m_deque.empty()) return VlQueue{};
+        return VlQueue{*VlSignedOrder{lbits}.extreme<false>(m_deque.cbegin(), m_deque.cend(),
+                                                            [](const T_Value& v) { return v; })};
+    }
+    VL_ATTR_NOINLINE VlQueue<T_Value, 0> maxSigned(int lbits) const {
+        if (m_deque.empty()) return VlQueue{};
+        return VlQueue{*VlSignedOrder{lbits}.extreme<true>(m_deque.cbegin(), m_deque.cend(),
+                                                           [](const T_Value& v) { return v; })};
     }
     template <typename T_Func>
     VlQueue max(T_Func with_func) const {
@@ -1794,6 +1899,22 @@ public:
             });
         return VlQueue<T_Value>{it->second};
     }
+    VlQueue<T_Value> minSigned(int lbits) const {
+        if (m_map.empty()) return VlQueue<T_Value>();
+        return VlQueue<T_Value>{
+            VlSignedOrder{lbits}
+                .extreme<false>(m_map.cbegin(), m_map.cend(),
+                                [](const std::pair<const T_Key, T_Value>& a) { return a.second; })
+                ->second};
+    }
+    VlQueue<T_Value> maxSigned(int lbits) const {
+        if (m_map.empty()) return VlQueue<T_Value>();
+        return VlQueue<T_Value>{
+            VlSignedOrder{lbits}
+                .extreme<true>(m_map.cbegin(), m_map.cend(),
+                               [](const std::pair<const T_Key, T_Value>& a) { return a.second; })
+                ->second};
+    }
     template <typename T_Func>
     VlQueue<T_Value> max(T_Func with_func) const {
         if (m_map.empty()) return VlQueue<T_Value>();
@@ -2086,6 +2207,12 @@ public:
     void rsort() {
         std::sort(std::begin(m_storage), std::end(m_storage), std::greater<T_Value>());
     }
+    void sortSigned(int lbits) {
+        VlSignedOrder{lbits}.sort(std::begin(m_storage), std::end(m_storage), false);
+    }
+    void rsortSigned(int lbits) {
+        VlSignedOrder{lbits}.sort(std::begin(m_storage), std::end(m_storage), true);
+    }
     template <typename T_Func>
     void rsort(T_Func with_func) {
         // with_func returns arbitrary type to use for the sort comparison
@@ -2223,7 +2350,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> min(T_Func with_func) const {
         const auto it = std::min_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
@@ -2232,10 +2359,18 @@ public:
         const auto it = std::max_element(std::begin(m_storage), std::end(m_storage));
         return VlQueue<T_Value>{*it};
     }
+    VlQueue<T_Value> minSigned(int lbits) const {
+        return VlQueue<T_Value>{*VlSignedOrder{lbits}.extreme<false>(
+            std::begin(m_storage), std::end(m_storage), [](const T_Value& v) { return v; })};
+    }
+    VlQueue<T_Value> maxSigned(int lbits) const {
+        return VlQueue<T_Value>{*VlSignedOrder{lbits}.extreme<true>(
+            std::begin(m_storage), std::end(m_storage), [](const T_Value& v) { return v; })};
+    }
     template <typename T_Func>
     VlQueue<T_Value> max(T_Func with_func) const {
         const auto it = std::max_element(std::begin(m_storage), std::end(m_storage),
-                                         [&with_func](const IData& a, const IData& b) {
+                                         [&with_func](const T_Value& a, const T_Value& b) {
                                              return with_func(0, a) < with_func(0, b);
                                          });
         return VlQueue<T_Value>{*it};
