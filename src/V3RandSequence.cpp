@@ -70,6 +70,46 @@ public:
 };
 
 //######################################################################
+// Facts about each production of a randsequence, collected before any is lowered
+
+struct RandSequenceProdInfo final {
+    bool m_declares = false;  // Rules declare a variable
+    bool m_leaves = false;  // Rules contain a break, return or jump
+    std::vector<const AstRSProd*> m_usesp;  // Productions the rules use
+};
+using RandSequenceProdInfos = std::unordered_map<const AstRSProd*, RandSequenceProdInfo>;
+
+class RandSequenceProdVisitor final : public VNVisitorConst {
+    // STATE
+    RandSequenceProdInfos& m_infos;  // Facts per production
+    RandSequenceProdInfo* m_infop = nullptr;  // Facts of the current production
+
+    // VISITORS
+    void visit(AstRSProd* nodep) override {
+        VL_RESTORER(m_infop);
+        m_infop = &m_infos[nodep];
+        iterateAndNextConstNull(nodep->rulesp());
+    }
+    void visit(AstRSBreak*) override { m_infop->m_leaves = true; }
+    void visit(AstRSReturn*) override { m_infop->m_leaves = true; }
+    void visit(AstJumpGo*) override { m_infop->m_leaves = true; }
+    void visit(AstVar*) override { m_infop->m_declares = true; }
+    void visit(AstRSProdItem* nodep) override {
+        m_infop->m_usesp.push_back(nodep->prodp());
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    RandSequenceProdVisitor(const AstRandSequence* nodep, RandSequenceProdInfos& infos)
+        : m_infos{infos} {
+        iterateAndNextConstNull(nodep->prodsp());
+    }
+    ~RandSequenceProdVisitor() override = default;
+};
+
+//######################################################################
 // Visitor that marks classes needing a randomize() method
 
 class RandSequenceVisitor final : public VNVisitor {
@@ -80,6 +120,7 @@ class RandSequenceVisitor final : public VNVisitor {
     AstNodeModule* m_modp = nullptr;  // Current module
     AstRandSequence* m_rsp = nullptr;  // Current randsequence
     AstRSProd* m_startProdp = nullptr;  // Starting production
+    RandSequenceProdInfos m_prodInfos;  // Facts about the current productions
     AstNodeFTask* m_prodFuncp = nullptr;  // Production function being built
     AstJumpBlock* m_jumpBlockp = nullptr;  // Building jumpblock for return/break
     AstVar* m_breakVarp = nullptr;  // Break variable
@@ -193,6 +234,59 @@ class RandSequenceVisitor final : public VNVisitor {
         return stmtsp;
     }
 
+    // Whether a break or return can leave the production, directly or in one it uses
+    bool prodMayLeave(const AstRSProd* prodp,
+                      std::unordered_set<const AstRSProd*>& visited) const {
+        if (!visited.emplace(prodp).second) return false;
+        const RandSequenceProdInfo& info = m_prodInfos.at(prodp);
+        return info.m_leaves
+               || std::any_of(info.m_usesp.begin(), info.m_usesp.end(),
+                              [&](const AstRSProd* usep) { return prodMayLeave(usep, visited); });
+    }
+
+    static std::deque<AstNodeStmt*> ruleProds(const AstRSRule* rulep) {
+        std::deque<AstNodeStmt*> stmts;
+        for (AstNodeStmt* const stmtp : rulep->prodlistsp()->prodspList()) stmts.push_back(stmtp);
+        return stmts;
+    }
+
+    static AstNodeStmt* newJoinAltPick(FileLine* fl, const AstRSProd* prodp, AstVar* altVarp,
+                                       AstVar* nleftVarp) {
+        AstNodeStmt* const newp = new AstAssign{fl, new AstVarRef{fl, nleftVarp, VAccess::WRITE},
+                                                new AstConst{fl, AstConst::WidthedValue{}, 32, 0}};
+        AstRandCase* const randcasep = new AstRandCase{fl, nullptr};
+        uint32_t alt = 0;
+        for (const AstRSRule* const rulep : prodp->rulespList()) {
+            const uint32_t n = static_cast<uint32_t>(ruleProds(rulep).size());
+            AstNodeStmt* const stmtsp
+                = new AstAssign{fl, new AstVarRef{fl, altVarp, VAccess::WRITE},
+                                new AstConst{fl, AstConst::WidthedValue{}, 32, alt++}};
+            stmtsp->addNext(new AstAssign{fl, new AstVarRef{fl, nleftVarp, VAccess::WRITE},
+                                          new AstConst{fl, AstConst::WidthedValue{}, 32, n}});
+            if (rulep->weightStmtsp()) stmtsp->addNext(rulep->weightStmtsp()->cloneTree(true));
+            AstNodeExpr* const weightp = rulep->weightp() ? rulep->weightp()->cloneTree(false)
+                                                          : new AstConst{rulep->fileline(), 1};
+            randcasep->addItemsp(new AstCaseItem{rulep->fileline(), weightp, stmtsp});
+        }
+        newp->addNext(randcasep);
+        return newp;
+    }
+
+    static void addJoinItems(FileLine* fl, AstIf* ifp, AstVar* nleftVarp,
+                             const std::deque<AstNodeStmt*>& stmts) {
+        // "switch (number left in the list) {"
+        //     "case 2 / * N(a)  * /: {statement}; break;"
+        //     "case 1 / * N(a) - 1 * /: {statement}; break;"
+        const uint32_t n = static_cast<uint32_t>(stmts.size());
+        for (uint32_t i = 0; i < n; ++i) {
+            ifp->addThensp(
+                new AstIf{fl,
+                          new AstEq{fl, new AstConst{fl, AstConst::WidthedValue{}, 32, n - i},
+                                    new AstVarRef{fl, nleftVarp, VAccess::READ}},
+                          stmts[i]->cloneTree(false)});
+        }
+    }
+
     AstNodeStmt* newProdRandJoin(AstRSProd* /*prodp*/, AstRSProdList* prodlistp) {
         // For weight == 1.0 longer sequence (favor stay in a)
         // For weight == 0.0 shorter squence (favor change a/b)
@@ -239,6 +333,7 @@ class RandSequenceVisitor final : public VNVisitor {
         // "int _Vjoin_nleft_0 = N(items);"  // N(a) Number left to generate in list 0, starts at
         // N(list0)
         std::deque<AstVar*> nleftVarps;
+        std::unordered_map<AstRSProdItem*, AstVar*> altVarps;
         int i = 0;
         for (AstRSProdItem* proditemp : lists) {
             // 'rand join arule arule arule' is legal, so need numbered, not non-unique named
@@ -250,6 +345,22 @@ class RandSequenceVisitor final : public VNVisitor {
             m_breakVarp->addNextHere(varp);  // Add to function top, not newp
             nleftVarps.push_back(varp);
 
+            // Pick one alternative (IEEE 1800-2023 18.17.5); its rules are copied, so not with
+            // arguments, break, return or declarations
+            const AstRSProd* const subProdp = proditemp->prodp();
+            std::unordered_set<const AstRSProd*> visited;
+            if (subProdp->rulesp()->nextp() && !subProdp->portsp()
+                && !m_prodInfos.at(subProdp).m_declares && !prodMayLeave(subProdp, visited)) {
+                AstVar* const altVarp
+                    = new AstVar{fl, VVarType::VAR, "_Vjoin_alt_" + std::to_string(i - 1),
+                                 VFlagBitPacked{}, 32};
+                altVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+                altVarp->funcLocal(true);
+                m_breakVarp->addNextHere(altVarp);
+                altVarps.emplace(proditemp, altVarp);
+                newp = AstNode::addNext(newp, newJoinAltPick(fl, subProdp, altVarp, varp));
+                continue;
+            }
             newp = AstNode::addNext(
                 newp,
                 new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE},
@@ -366,17 +477,20 @@ class RandSequenceVisitor final : public VNVisitor {
                         nullptr, nullptr};
                     ifp->addThensp(jIfp);
                     {
-                        // "switch (_Vjoin_nleft_0) {"
-                        //     "case 2 / * N(a)  * /: {statement}; break;"
-                        //     "case 1 / * N(a) - 1 * /: {statement}; break;"
-                        uint32_t j = static_cast<uint32_t>(listStmts[proditemp].size());
-                        for (AstNodeStmt* iprodp : listStmts[proditemp]) {
-                            jIfp->addThensp(new AstIf{
-                                fl,
-                                new AstEq{fl, new AstConst{fl, AstConst::WidthedValue{}, 32, j},
-                                          new AstVarRef{fl, nleftVarps[i], VAccess::READ}},
-                                iprodp->cloneTree(false)});
-                            --j;
+                        const auto altIt = altVarps.find(proditemp);
+                        if (altIt == altVarps.end()) {
+                            addJoinItems(fl, jIfp, nleftVarps[i], listStmts[proditemp]);
+                        } else {
+                            uint32_t alt = 0;
+                            for (const AstRSRule* const rulep : proditemp->prodp()->rulespList()) {
+                                AstIf* const altIfp = new AstIf{
+                                    fl,
+                                    new AstEq{
+                                        fl, new AstConst{fl, AstConst::WidthedValue{}, 32, alt++},
+                                        new AstVarRef{fl, altIt->second, VAccess::READ}}};
+                                addJoinItems(fl, altIfp, nleftVarps[i], ruleProds(rulep));
+                                jIfp->addThensp(altIfp);
+                            }
                         }
 
                         // "--_Vjoin_nleft_0;"
@@ -431,6 +545,9 @@ class RandSequenceVisitor final : public VNVisitor {
         VL_RESTORER_COPY(m_localizeNames);
         VL_RESTORER_COPY(m_localizeRemaps);
         findLocalizes(nodep);
+        VL_RESTORER_COPY(m_prodInfos);
+        m_prodInfos.clear();
+        { const RandSequenceProdVisitor prodVisitor{nodep, m_prodInfos}; }
 
         // Find first production
         m_startProdp = nodep->prodsp();
