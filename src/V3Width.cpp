@@ -3623,6 +3623,8 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstCast* nodep) override {
         if (nodep->didWidth()) return;
         UINFO(9, "CAST " << nodep);
+        // Only casts in the source clear X and Z; internal casts keep them for later checks
+        const bool sourceCast = nodep->childDTypep();
         nodep->dtypep(iterateEditMoveDTypep(nodep, nodep->subDTypep()));
         if (m_vup->prelim()) {
             UINFOTREE(9, nodep, "", "CastPre");
@@ -3735,6 +3737,9 @@ class WidthVisitor final : public VNVisitor {
                     if (!VN_IS(fromDtp, StreamDType) && !fromDtp->isString()) {
                         const int width = toDtp->width();
                         castSized(nodep, nodep->fromp(), width);
+                        // X and Z become 0 in a 2-state type (IEEE 1800-2023 6.11.2)
+                        AstConst* const constp = VN_CAST(nodep->fromp(), Const);
+                        if (sourceCast && constp) constp->num().opCleanTwoStateNumber(toDtp);
                     } else if (AstNodeStream* const streamp
                                = isDynamicArrayStream(nodep->fromp())) {
                         castDynamicStream(streamp, toDtp);
