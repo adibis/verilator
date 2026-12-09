@@ -2838,7 +2838,8 @@ class ConstraintExprVisitor final : public VNVisitor {
             UASSERT_OBJ(adtypep->subDTypep()->skipRefp()->isIntegralOrPacked(), selp,
                         "Select position of non-integral type");
             if (const AstConst* const constp = VN_CAST(selp->bitp(), Const)) {
-                return constp->toUQuad() < static_cast<uint64_t>(adtypep->elementsConst());
+                return !constp->num().isAnyXZ()
+                       && constp->toUQuad() < static_cast<uint64_t>(adtypep->elementsConst());
             }
             const AstNodeVarRef* const idxRefp = VN_CAST(selp->bitp(), NodeVarRef);
             return m_classp && idxRefp && idxRefp->varp() == m_reduceIdxp
@@ -3199,7 +3200,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // A two-state element at a constant index past the end reads zero (IEEE 1800-2023 7.4.6)
         const AstConst* const constp = VN_CAST(nodep->bitp(), Const);
         const AstBasicDType* const basicp = VN_CAST(nodep->dtypep()->skipRefp(), BasicDType);
-        if (constp && basicp && !basicp->isFourstate()
+        if (constp && !constp->num().isAnyXZ() && basicp && !basicp->isFourstate()
             && constp->toUQuad() >= static_cast<uint64_t>(
                    VN_AS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType)
                        ->elementsConst())) {
@@ -3845,6 +3846,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                         AstCMethodHard* const disablep = new AstCMethodHard{
                             fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_SET_VAR_DISABLED,
                             varnamep->cloneTree(false)};
+                        disablep->addPinsp(varRefp->cloneTree(false));
                         disablep->dtypeSetVoid();
                         initp->addStmtsp(new AstStmtExpr{fl, disablep});
                     }

@@ -6468,17 +6468,6 @@ class WidthVisitor final : public VNVisitor {
                 = methodWithClause(nodep, false, true, nullptr, indexDtp, adtypep->subDTypep());
             methodOkArguments(nodep, 0, 0);
             methodCallLValueRecurse(nodep, nodep->fromp(), VAccess::READ);
-            // The runtime orders keys unsigned, so a signed key gets its sign bit flipped
-            if (withp && withp->exprp()->isSigned() && !withp->exprp()->isDouble()
-                && (nodep->name() == "min" || nodep->name() == "max")) {
-                AstNodeExpr* const keyp = VN_AS(withp->exprp(), NodeExpr)->unlinkFrBack();
-                V3Number signBit{keyp, keyp->width(), 0};
-                signBit.setBit(keyp->width() - 1, 1);
-                AstXor* const flipp
-                    = new AstXor{keyp->fileline(), keyp, new AstConst{keyp->fileline(), signBit}};
-                flipp->dtypeFrom(keyp);
-                withp->addExprp(flipp);
-            }
             newp = new AstCMethodHard{nodep->fileline(), nodep->fromp()->unlinkFrBack(),
                                       VCMethod::arrayMethod(nodep->name())};
             newp->withp(withp);

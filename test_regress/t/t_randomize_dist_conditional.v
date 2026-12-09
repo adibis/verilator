@@ -59,7 +59,9 @@ class DistGuardedState;
   rand bit [7:0] x;
   bit [7:0] s = 8'd3;
   bit en = 1;
+  // verilator lint_off NONSTD
   constraint d {if (en) s dist {[8'd0 : 8'd7] :/ 1};}
+  // verilator lint_on NONSTD
 endclass
 
 module t;
