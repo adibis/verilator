@@ -371,6 +371,127 @@ class test_struct_large;
   constraint c {foreach (big[i]) big[i].flags == 7'(i);}
 endclass
 
+class test_state_sub;
+  rand bit [2:0] r;
+  bit [2:0] nv = 3'd4;
+endclass
+
+class test_state;
+  rand bit [4:0] array[3];
+  rand test_state_sub sub;
+  bit [4:0] table_m[int];
+  bit [6:0] scale;
+  int offs[3];
+  int q[$] = '{1, 2, 3};
+
+  // Non-random variables read in 'with' keep their values
+  constraint c {
+    array.sum() with (int'(item) + int'(table_m[item.index]) + offs[item.index] * scale) == 40;
+    array.sum() with (int'(table_m[item.index + 10])) == 0;
+    array.sum() with ((int'(item) + int'(sub.r)) * sub.nv) == 100;
+    array.sum() with (int'(item) * offs[1]) == 0;
+  }
+  constraint c_off { array.sum() with (q[item] + int'(q[0][item])) == 1; }
+
+  function new();
+    table_m[0] = 5'd1;
+    table_m[1] = 5'd2;
+    table_m[2] = 5'd3;
+    offs = '{1, 0, 2};
+    scale = 7'd3;
+    sub = new;
+    c_off.constraint_mode(0);
+  endfunction
+
+  function void verify();
+    int i;
+    int found[$];
+
+    // A procedural 'with' reading scale leaves the constraint reading it as a value
+    found = offs.find_index with (item.index > scale);
+    `checkd(found.size(), 0);
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(table_m.num(), 3);
+    `checkd(table_m[2], 5'd3);
+    `checkd(offs[2], 2);
+    `checkd(scale, 7'd3);
+    `checkd(sub.nv, 3'd4);
+    `checkd(array[0] + array[1] + array[2], 25);
+  endfunction
+endclass
+
+class test_state_forms;
+  rand bit [6:0] b[4];
+  rand bit [3:0] d[4];
+  rand bit [3:0] e[3], f[3], g[3];
+  rand bit [64:0] wide[3];
+  rand bit [2:0] m[3][2];
+  int lim = -1;
+  int s = 3;
+  int key[int];
+  bit [2:0] t[2] = '{3'd1, 3'd2};
+  int lims[3] = '{3, 5, 7};
+  bit [1:0] two = 2'b01;
+
+  // Non-random variables keep their values whatever the result width
+  constraint c {
+    b.xor() with (item ^ 7'(key[item.index])) == 7'h55;
+    wide.sum() with (item + 65'(s)) == 65'd99;
+    b.sum() with (int'(longint'((item.index + {item[0], 1'b1} - {item[0], 1'b1} + 1)
+                                * {item[0], 1'b1} / {item[0], 1'b1} % 3 >> 1))
+                  + int'(longint'(int'(item.index))) + int'(item.index[1])) == 9;
+  }
+
+  // Non-random variables combined with the index as signed values, read past their end, read as
+  // a whole unpacked array, or read with one of those
+  constraint c_kept {
+    foreach (e[i]) e[i] <= 9;
+    e.sum() with ((item.index > lim) ? int'(item) : 0) == 15;
+    d.sum() with (lims[item.index] + int'(two[item.index])) == 16;
+    m.sum() with (int'(item == t) + int'(t[two[0]]) + lims.sum(y) with (y - y)) == 8;
+    f.sum() with (int'(item) + lim) == 3;
+    g.sum() with (int'(item) + int'(item[0]) + int'(s[item.index]) + inc(key.sum())) == 41;
+  }
+
+  function int inc(int v);
+    return v + 1;
+  endfunction
+
+  constraint c_off { b.sum() with (int'(t[0][item.index])) == 0; }
+
+  function new();
+    foreach (b[i]) key[i] = i + 1;
+    c_off.constraint_mode(0);
+  endfunction
+
+  function void verify();
+    int i;
+    bit [6:0] x;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(s, 3);
+    `checkd(key.num(), 4);
+    `checkd(key[3], 4);
+    x = 0;
+    foreach (b[j]) x ^= b[j] ^ 7'(key[j]);
+    `checkd(x, 7'h55);
+    `checkd(wide.sum(), 65'd90);
+    i = 0;
+    foreach (e[j]) i += (j > lim) ? int'(e[j]) : 0;
+    `checkd(i, 15);
+    `checkd(f.sum() with (int'(item)) + 3 * lim, 3);
+    `checkd(g.sum() with (int'(item) + int'(item[0])), 6);
+  endfunction
+endclass
+
+class test_inline;
+  rand bit [3:0] a[3];
+  rand bit [3:0] rl;
+  constraint c_rng {foreach (a[i]) a[i] <= 9;}
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -378,6 +499,11 @@ module t;
   test_or or_inst;
   test_xor xor_inst;
   test_low_bound low_bound_inst;
+  test_state state_inst;
+  test_state_forms forms_inst;
+  test_inline inline_inst;
+  int randomize_result;
+  bit [2:0] xs[2];
 
   initial begin
     // Test sum
@@ -442,6 +568,26 @@ module t;
       foreach (large_inst.big[i]) `checkd(large_inst.big[i].flags, 7'(i));
     end
     $display("struct test PASSED");
+    // Test non-random variables
+    state_inst = new();
+    repeat (20) state_inst.verify();
+
+    forms_inst = new();
+    repeat (10) forms_inst.verify();
+
+    // A random member read through the handle of the object being randomized
+    inline_inst = new();
+    repeat (10) begin
+      randomize_result = inline_inst.randomize() with {
+        a.sum(x) with (int'(x) + int'(inline_inst.rl)) == 20;
+      };
+      `checkd(randomize_result, 1);
+      `checkd(int'(inline_inst.a[0]) + int'(inline_inst.a[1]) + int'(inline_inst.a[2])
+              + 3 * int'(inline_inst.rl), 20);
+    end
+    randomize_result = std::randomize(xs) with { xs.sum() with (int'(item)) == 5; };
+    `checkd(randomize_result, 1);
+    `checkd(xs.sum() with (int'(item)), 5);
 
     $write("*-* All Finished *-*\n");
     $finish;

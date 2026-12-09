@@ -392,6 +392,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::unordered_map<std::string, const AstClass*> m_randNameClasses;
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
+    // Item names of the enclosing array methods' 'with's, true if the array is random
+    std::unordered_map<std::string, bool> m_withItemRand;
+    const AstNodeExpr* m_exprp = nullptr;  // Expression whose operands are visited
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
     bool m_inDisableSoft = false;  // Inside a disable soft constraint
     // Variables each class's constraints read at a rand index or name in a disable soft
@@ -886,8 +889,10 @@ class RandomizeMarkVisitor final : public VNVisitor {
         if (nodep->classOrPackagep() && nodep->classOrPackagep()->name() == "std")
             m_stdRandCallp = nodep;
         VL_RESTORER(m_randCallp);
+        VL_RESTORER(m_exprp);
         const std::string name = nodep->name();
         if (name == "randomize" && nodep != m_stdRandCallp) m_randCallp = nodep;
+        m_exprp = nodep;
         iterateChildrenConst(nodep);
         if (name == "rand_mode") {
             AstMethodCall* const methodCallp = VN_CAST(nodep, MethodCall);
@@ -1208,8 +1213,12 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstWith* nodep) override {
         VL_RESTORER(m_withp);
         VL_RESTORER(m_withReadsp);
+        VL_RESTORER_COPY(m_withItemRand);
         m_withp = nodep;
         if (m_randCallp && nodep == m_randCallp->withp()) m_withReadsp = &m_withReads[nodep];
+        // The item of an array method's 'with' is an element of the array, random as it is
+        const AstCMethodHard* const methodp = VN_CAST(m_exprp, CMethodHard);
+        if (methodp) { m_withItemRand[nodep->valueArgRefp()->name()] = methodp->fromp()->user1(); }
         if (m_stdRandCallp && nodep == m_stdRandCallp->withp()) m_inStdWith = true;
         iterateChildrenConst(nodep);
         m_inStdWith = false;
@@ -1231,7 +1240,11 @@ class RandomizeMarkVisitor final : public VNVisitor {
         markRandDependent(nodep);
     }
     void visit(AstNodeExpr* nodep) override {
-        iterateChildrenConst(nodep);
+        {
+            VL_RESTORER(m_exprp);
+            m_exprp = nodep;
+            iterateChildrenConst(nodep);
+        }
         markRandDependent(nodep);
     }
     void visit(AstDist* nodep) override {
@@ -1243,6 +1256,12 @@ class RandomizeMarkVisitor final : public VNVisitor {
             const bool topLevel = exprp->exprp() == nodep && !m_inConstraintIf;
             m_defaultDists.push_back({nodep, itemp, topLevel});
         }
+    }
+    // An item is random if the array of its 'with' is; an index never is
+    void visit(AstLambdaArgRef* nodep) override {
+        if (!m_constraintExprGenp && !m_inStdWith) return;
+        const auto it = m_withItemRand.find(nodep->name());
+        nodep->user1(!nodep->index() && it != m_withItemRand.end() && it->second);
     }
     void visit(AstArg* nodep) override {
         iterateChildrenConst(nodep);

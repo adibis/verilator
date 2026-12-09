@@ -34,16 +34,25 @@ class ReversedRows;
   constraint c_foreach { foreach (d[i]) d[i] != q[i]; }
 endclass
 
+class StrKey;
+  rand bit [3:0] a[string];
+  int k;
+  constraint c {a.sum() with ((item.index == "bb") ? int'(item) : 0) == k;}
+endclass
+
 module t;
   Packet p;
   Wildcard w;
   ReversedRows r;
+  StrKey s;
   initial begin
     p = new;
     w = new;
     r = new;
+    s = new;
     void'(p.randomize());
     void'(w.randomize());
     void'(r.randomize());
+    void'(s.randomize());
   end
 endmodule
