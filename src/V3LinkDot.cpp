@@ -1863,8 +1863,19 @@ class LinkDotFindVisitor final : public VNVisitor {
                     m_curSymp = m_statep->getNodeSym(lhsclassp);
                     upSymp = m_curSymp;
                     AstClassOrPackageRef* const rhsp = VN_AS(dotp->rhsp(), ClassOrPackageRef);
-                    m_statep->resolveClassOrPackage(m_curSymp, rhsp, true, false,
-                                                    "External definition :: reference");
+                    m_statep->resolveClassOrPackage(m_curSymp, rhsp, false, false,
+                                                    "External definition :: reference", true);
+                    if (!rhsp->classOrPackageSkipp()) {
+                        m_statep->resolveClassOrPackage(m_curSymp, rhsp, true, false,
+                                                        "External definition :: reference");
+                        if (VN_IS(rhsp->classOrPackageSkipp(), Class)) {
+                            rhsp->v3error("Out-of-block definition's scope "
+                                          << rhsp->prettyNameQ() << " is not a class declared in "
+                                          << lhsclassp->prettyNameQ() << " (IEEE 1800-2023 8.24)");
+                            VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                            return;
+                        }
+                    }
                     AstClass* const rhsclassp = VN_CAST(rhsp->classOrPackageSkipp(), Class);
                     if (!rhsclassp) {
                         nodep->v3error("Extern declaration's scope is not a defined class");
