@@ -1826,12 +1826,6 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
 
 void VlRandomizer::hard(std::string constraint, std::initializer_list<const char*> varNames,
                         const char* filename, uint32_t linenum, const char* source) {
-    if (m_skipSolvedDependent) {
-        for (const char* const name : varNames) {
-            const auto it = m_dependentVars.find(name);
-            if (it != m_dependentVars.end() && it->second) return;
-        }
-    }
     m_constraints.emplace_back(std::move(constraint));
     // Stored for every constraint: a randomize() with clause registers its constraints
     // before markRandc() marks its randc variables, so whether the names are needed isn't
@@ -1889,7 +1883,6 @@ void VlRandomizer::clearConstraints() {
     m_uniqueArrays.clear();  // Re-registered by constraint setup
     m_afterSizes.clear();
     m_sizeVarLimits.clear();
-    m_skipSolvedDependent = false;
     // Keep m_vars for class member randomization
     ++m_epoch;
 }

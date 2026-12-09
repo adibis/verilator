@@ -1099,10 +1099,9 @@ static constexpr bool validateArgsDescriptor(const char* descrp) {
     macro(RANDOMIZER_UPDATE_VAR,              "update_var",             false,  CLEAN,  false,      "TODO") \
     macro(RANDOMIZER_WRITE_VAR,               "write_var",              false,  CLEAN,  false,      "TODO") \
     macro(RANDOMIZER_SET_VAR_DISABLED,        "set_var_disabled",       false,  CLEAN,  false,      "rr") \
-    macro(RANDOMIZER_SKIP_SOLVED_DEPENDENT,   "skip_solved_dependent",  false,  CLEAN,  false,      "") \
     macro(RANDOMIZER_CLEAR_VAR_DISABLED,      "clear_var_disabled",     false,  CLEAN,  false,      "rr") \
     macro(RANDOMIZER_FOLLOW_STORAGE,          "follow_storage",         false,  CLEAN,  false,      "r") \
-    macro(RANDOMIZER_MARK_VAR_DEPENDENT,      "mark_var_dependent",     false,  CLEAN,  false,      "rr") \
+    macro(RANDOMIZER_MARK_VAR_DEPENDENT,      "mark_var_dependent",     false,  CLEAN,  false,      "r") \
     macro(RANDOMIZER_MARK_VAR_STATIC,         "mark_var_static",        false,  CLEAN,  false,      "rr") \
     macro(RANDOMIZER_SET_STATIC_RANDMODE,     "set_static_randmode",    false,  CLEAN,  false,      "r") \
     macro(RANDOMIZER_SIZE_VAR,                "size_var",               false,  CLEAN,  false,      "rr") \
