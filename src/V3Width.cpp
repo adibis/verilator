@@ -394,6 +394,12 @@ class WidthVisitor final : public VNVisitor {
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     const AstPast* m_clockArgPastp = nullptr;  // $past with a clocking event argument
     AstProperty* m_propertyp = nullptr;  // Current property
+    bool m_propNeedsActualTypes = false;  // Current property body needs its actual types
+    bool m_untypedFormalRefd = false;  // An untyped property formal is referenced
+    std::unordered_map<const AstProperty*, AstProperty*>
+        m_propTemplates;  // Copies before widthing of properties typed by each instance
+    std::unordered_set<const AstProperty*>
+        m_propCopyHolders;  // Properties instancing a property typed by each instance
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
@@ -4463,6 +4469,9 @@ class WidthVisitor final : public VNVisitor {
         // UINFOTREE(9, nodep->varp(), "", "forvar");
         // Note genvar's are also entered as integers
         nodep->dtypeFrom(nodep->varp());
+        if (m_propertyp && nodep->dtypep()->basicp() && nodep->dtypep()->basicp()->untyped()) {
+            m_untypedFormalRefd = true;
+        }
         if (VN_IS(nodep->backp(), NodeAssign) && nodep->access().isWriteOrRW()) {  // On LHS
             UASSERT_OBJ(nodep->dtypep(), nodep, "LHS var should be dtype completed");
         }
@@ -9093,14 +9102,36 @@ class WidthVisitor final : public VNVisitor {
             nodep->didWidth(true);
             return;
         }
+        AstProperty* const templatep = hasUntypedFormal(nodep) ? nodep->cloneTree(false) : nullptr;
         nodep->doingWidth(true);
         // Temporaries made for the body are property-local variables, promoted per instance
         VL_RESTORER(m_propertyp);
+        VL_RESTORER(m_propNeedsActualTypes);
         m_propertyp = nodep;
+        m_propNeedsActualTypes = false;
         userIterateAndNext(nodep->declsp(), nullptr);
         iterateCheckSelf(nodep, "PropSpec", nodep->specp(), SELF, BOTH);
+        if (m_propNeedsActualTypes) {
+            m_propTemplates.emplace(nodep, templatep);
+        } else if (templatep) {
+            VL_DO_DANGLING(templatep->deleteTree(), templatep);
+        }
         nodep->didWidth(true);
         nodep->doingWidth(false);
+    }
+    // The declared type of an untyped formal, with any unpacked dimensions
+    static AstNodeDType* untypedFormalDTypep(const AstVar* varp) {
+        if (!varp->isIO()) return nullptr;
+        const AstNodeDType* elemp = varp->childDTypep();
+        while (elemp && elemp->subDTypep()) elemp = elemp->subDTypep();
+        const AstBasicDType* const basicp = VN_CAST(elemp, BasicDType);
+        return basicp && basicp->untyped() ? varp->childDTypep() : nullptr;
+    }
+    static bool hasUntypedFormal(const AstProperty* propp) {
+        for (const AstNode* const declp : propp->declspList()) {
+            if (untypedFormalDTypep(VN_AS(declp, Var))) return true;
+        }
+        return false;
     }
     void visit(AstReturn* nodep) override { nodep->v3fatalSrc("'return' missed in LinkJump"); }
     void visit(AstSequence* nodep) override {
@@ -9124,9 +9155,15 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstSchemaRef* nodep) override {
         if (nodep->didWidth()) return;
         userIterate(nodep->schemap(), nullptr);
+        AstProperty* const propp = VN_CAST(nodep->schemap(), Property);
+        const auto templateIt = propp ? m_propTemplates.find(propp) : m_propTemplates.end();
+        const bool calleeHoldsCopies = m_propCopyHolders.count(propp);
+        bool typePerInstance = templateIt != m_propTemplates.end() && !propp->doingWidth();
         for (const auto& tconnect : V3Task::taskConnects(nodep)) {
             const AstVar* const portp = tconnect.first;
             const AstArg* const argp = tconnect.second;
+            VL_RESTORER(m_untypedFormalRefd);
+            m_untypedFormalRefd = false;
             // An untyped formal preserves the actual argument's self-determined type, a typed
             // one casts it to its type (IEEE 1800-2023 16.8.1)
             if (portp->basicp() && portp->basicp()->untyped()) {
@@ -9136,6 +9173,35 @@ class WidthVisitor final : public VNVisitor {
                 iterateCheckAssign(nodep, "Function Argument", argp->exprp(), FINAL,
                                    portp->dtypep());
             }
+            if (m_untypedFormalRefd
+                && (templateIt != m_propTemplates.end() || calleeHoldsCopies)) {
+                // The actual uses an untyped formal of the property containing this instance
+                typePerInstance = false;
+                m_propNeedsActualTypes = true;
+            }
+        }
+        if (m_propertyp && (typePerInstance || calleeHoldsCopies)) {
+            m_propCopyHolders.insert(m_propertyp);
+        }
+        if (typePerInstance) {
+            // Each instance widths its own copy, with untyped formals of its actual types
+            AstProperty* const copyp = templateIt->second->cloneTree(false);
+            propp->addNextHere(copyp);
+            nodep->schemap(copyp);
+            for (const auto& tconnect : V3Task::taskConnects(nodep)) {
+                AstVar* const portp = tconnect.first;
+                if (AstNodeDType* const untypedp = untypedFormalDTypep(portp)) {
+                    portp->dtypep(tconnect.second->exprp()->dtypep());
+                    VL_DO_DANGLING(pushDeletep(untypedp->unlinkFrBack()), untypedp);
+                    // Unused-signal warnings belong to the declared formal
+                    portp->fileline(new FileLine{portp->fileline()});
+                    portp->fileline()->modifyWarnOff(V3ErrorCode::UNUSEDSIGNAL, true);
+                }
+            }
+            // Instances of the property in its copy are recursive
+            propp->doingWidth(true);
+            userIterate(copyp, nullptr);
+            propp->doingWidth(false);
         }
         nodep->dtypeSetBit();
         nodep->didWidth(true);
@@ -10672,6 +10738,11 @@ class WidthVisitor final : public VNVisitor {
                     "Under node " << nodep->prettyTypeNameQ()
                                   << " has no dtype?? Missing Visitor func?");
         if (expDTypep->basicp()->untyped() || nodep->dtypep()->basicp()->untyped()) return false;
+        if (m_propertyp && nodep->width() == 0) {
+            // Width taken from an untyped formal, known per instance (IEEE 1800-2023 16.8.1)
+            m_propNeedsActualTypes = true;
+            return false;
+        }
         // During DepGraph execution, expected width may be 0 if the type hasn't been
         UASSERT_OBJ(nodep->width() != 0, nodep,
                     "Under node " << nodep->prettyTypeNameQ()
@@ -12777,7 +12848,9 @@ public:
             }
         }
     }
-    ~WidthVisitor() override = default;
+    ~WidthVisitor() override {
+        for (const auto& it : m_propTemplates) it.second->deleteTree();
+    }
 };
 
 //######################################################################

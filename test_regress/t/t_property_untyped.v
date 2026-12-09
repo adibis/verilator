@@ -78,6 +78,76 @@ module t (
     $stop;
   end
 
+  // Concatenation of an untyped port takes the width of each instance's actual argument
+  int concat_passes[8];
+  int inline_passes[8];
+  logic [1:0] rows[2];
+  assign rows[0] = cyc[1:0];
+  assign rows[1] = cyc[2:1];
+
+  property concat_ones(v);
+    @(posedge clk) {v} == '1;
+  endproperty
+
+  property concat_pair(v);
+    @(posedge clk) {v, v} == 6'b101101;
+  endproperty
+
+  property concat_twice(v);
+    @(posedge clk) {2{v}} == 4'b1111;
+  endproperty
+
+  property concat_chain(w);
+    concat_ones(2'(w));
+  endproperty
+
+  property concat_typed(bit [1:0] t);
+    concat_ones(t);
+  endproperty
+
+  property concat_forward(w);
+    concat_typed(2'(w));
+  endproperty
+
+  property concat_mixed(v, bit [1:0] t);
+    @(posedge clk) {v} == t;
+  endproperty
+
+  property concat_row(v[2]);
+    @(posedge clk) {v[1]} == '1;
+  endproperty
+
+  property concat_unused(v);
+    @(posedge clk) {v} == '1;
+  endproperty
+
+  assert property (concat_ones(cyc[2:0])) concat_passes[0]++;
+  assert property (@(posedge clk) {cyc[2:0]} == '1) inline_passes[0]++;
+  assert property (concat_ones(val)) concat_passes[1]++;
+  assert property (@(posedge clk) {val} == '1) inline_passes[1]++;
+  assert property (concat_pair(cyc[2:0])) concat_passes[2]++;
+  assert property (@(posedge clk) {cyc[2:0], cyc[2:0]} == 6'b101101) inline_passes[2]++;
+  assert property (concat_twice(cyc[1:0])) concat_passes[3]++;
+  assert property (@(posedge clk) {2{cyc[1:0]}} == 4'b1111) inline_passes[3]++;
+  assert property (concat_chain(cyc[2:0])) concat_passes[4]++;
+  assert property (@(posedge clk) {2'(cyc[2:0])} == '1) inline_passes[4]++;
+  assert property (concat_forward(cyc[2:0])) concat_passes[5]++;
+  assert property (@(posedge clk) {2'(cyc[2:0])} == '1) inline_passes[5]++;
+  assert property (concat_row(rows)) concat_passes[6]++;
+  assert property (@(posedge clk) {rows[1]} == '1) inline_passes[6]++;
+  assert property (concat_mixed(cyc[1:0], cyc[2:1])) concat_passes[7]++;
+  assert property (@(posedge clk) {cyc[1:0]} == cyc[2:1]) inline_passes[7]++;
+
+  always @(negedge clk)
+    if (cyc == 9) begin
+      foreach (concat_passes[i]) `checkd(concat_passes[i], inline_passes[i]);
+      `checkd(inline_passes[0], 1);
+      `checkd(inline_passes[2], 1);
+      `checkd(inline_passes[4], 2);
+      `checkd(inline_passes[6], 2);
+      `checkd(inline_passes[7], 3);
+    end
+
   // Untyped port of a property declared after a sequence with a typed port
   bit toggle = 0;
   int seq_passes = 0;
