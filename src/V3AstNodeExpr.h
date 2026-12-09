@@ -6097,6 +6097,8 @@ public:
     bool cleanOut() const override { return true; }
     bool cleanLhs() const override { return true; }
     bool sizeMattersLhs() const override { return false; }
+    // The conversion width is the minimum width
+    bool sameNode(const AstNode* samep) const override { return widthMin() == samep->widthMin(); }
 };
 class AstNegate final : public AstNodeUniop {
     // @astgen makeDfgVertex
