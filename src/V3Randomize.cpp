@@ -373,6 +373,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::vector<std::pair<AstVar*, const AstClass*>> m_ifaceHandles;
     // Classes implementing an interface class that hold their own randomization state
     std::unordered_set<const AstClass*> m_implementsRoots;
+    std::unordered_set<const AstClass*> m_modeDerivedClasses;  // Derived classes already marked
     AstClass* m_classp = nullptr;  // Current class
     AstNode* m_constraintExprGenp = nullptr;  // Current constraint or constraint if expression
     AstNodeModule* m_modp;  // Current module
@@ -549,6 +550,21 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 }
             }
         }
+    }
+    // Mark the rand members an object-level rand_mode() sets, and the integral or packed ones of
+    // the derived classes (IEEE 1800-2023 18.8)
+    void markObjectRandMode(AstClass* classp, bool derived = false) {
+        if (derived && !m_modeDerivedClasses.emplace(classp).second) return;
+        classp->foreachMember([&](AstClass*, AstVar* varp) {
+            if (!varp->isRand()) return;
+            if (derived && !varp->dtypep()->skipRefp()->isIntegralOrPacked()) return;
+            RandomizeMode randMode = {};
+            randMode.usesMode = true;
+            varp->user1(randMode.asUQuad);
+        });
+        const auto it = m_allDerivedMap.find(classp);
+        if (it == m_allDerivedMap.end()) return;
+        for (AstClass* const derivedp : it->second) markObjectRandMode(derivedp, true);
     }
     void markAllDerived() {
         for (const auto& p : m_baseToDerivedMap) {
@@ -836,14 +852,13 @@ class RandomizeMarkVisitor final : public VNVisitor {
                     RandomizeMode randMode = {};
                     randMode.usesMode = true;
                     randModeTarget.receiverp->user1(randMode.asUQuad);
+                } else if (randModeTarget.classp->isInterfaceClass()) {
+                    nodep->v3warn(E_UNSUPPORTED,
+                                  "Unsupported: 'rand_mode()' through an interface class handle");
+                    valid = false;
                 } else {
                     // Called on 'this' or a non-rand class instance
-                    randModeTarget.classp->foreachMember([&](AstClass*, AstVar* varp) {
-                        if (!varp->isRand()) return;
-                        RandomizeMode randMode = {};
-                        randMode.usesMode = true;
-                        varp->user1(randMode.asUQuad);
-                    });
+                    markObjectRandMode(randModeTarget.classp);
                 }
             }
             if (!valid) {

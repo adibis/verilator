@@ -11,12 +11,22 @@ class Packet;
   rand struct {int y;} m_struct;
 endclass
 
+interface class Iface;
+endclass
+
+class Impl implements Iface;
+  rand int m_x;
+endclass
+
 module t;
   initial begin
     automatic Packet p = new;
+    automatic Impl o = new;
+    automatic Iface i = o;
     p.m_dyn_arr[0].rand_mode(0);
     p.m_queue[$].rand_mode(0);
     p.m_unp_arr[0].rand_mode(0);
     p.m_struct.y.rand_mode(0);
+    i.rand_mode(0);
   end
 endmodule
