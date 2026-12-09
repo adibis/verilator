@@ -3,23 +3,19 @@
       |       ^~~~~~
                         ... For warning description see https://verilator.org/warn/CONSTRAINTIGN?v=latest
                         ... Use "/* verilator lint_off CONSTRAINTIGN */" and lint_on around source to disable this message.
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:29:7: Unsupported: Unique constraint on scalar and array members inside conditional constraint
-   29 |       unique {x, arr};
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:27:7: Unsupported: Unique constraint on scalar and array members inside conditional constraint
+   27 |       unique {x, arr};
       |       ^~~~~~
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:32:28: Unsupported: Unique constraint on bit[3:0]
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:30:28: Unsupported: Unique constraint on bit[3:0]
                                                            : ... note: In instance 't'
-   32 |   constraint state_scalar {unique {state, arr};}
+   30 |   constraint state_scalar {unique {state, arr};}
       |                            ^~~~~~
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:33:27: Unsupported: Unique constraint on bit[3:0]
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:31:27: Unsupported: Unique constraint on bit[3:0]
                                                            : ... note: In instance 't'
-   33 |   constraint state_array {unique {x, state_arr};}
+   31 |   constraint state_array {unique {x, state_arr};}
       |                           ^~~~~~
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:34:28: Unsupported: Unique constraint on bit[3:0]
+%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:32:26: Unsupported: Unique constraint on bit[1:0][1:0]
                                                            : ... note: In instance 't'
-   34 |   constraint randc_scalar {unique {rc, arr};}
-      |                            ^~~~~~
-%Warning-CONSTRAINTIGN: t/t_constraint_unique_unsup.v:35:26: Unsupported: Unique constraint on bit[1:0][1:0]
-                                                           : ... note: In instance 't'
-   35 |   constraint row_scalar {unique {pk[0], peer};}
+   32 |   constraint row_scalar {unique {pk[0], peer};}
       |                          ^~~~~~
 %Error: Exiting due to

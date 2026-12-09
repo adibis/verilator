@@ -1585,7 +1585,6 @@ class CaptureVisitor final : public VNVisitor {
             exprp->user1(anyOpRandDependent(exprp));
         }
     }
-    void visit(AstCond* nodep) override { iterateConditional(nodep); }
     void visit(AstLogAnd* nodep) override { iterateConditional(nodep); }
     void visit(AstWith* nodep) override { iterateConditional(nodep); }
     void visit(AstConstraintForeach* const nodep) override {
@@ -1690,6 +1689,8 @@ class CaptureVisitor final : public VNVisitor {
         m_ignore.emplace(taskRefp);
     }
     void visit(AstCond* nodep) override {
+        VL_RESTORER(m_conditional);
+        m_conditional = true;
         {
             VL_RESTORER(m_inTernaryCond);
             m_inTernaryCond = true;

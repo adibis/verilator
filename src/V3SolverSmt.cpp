@@ -452,7 +452,6 @@ class ConstraintExprVisitor final : public VNVisitor {
                                // (used to format "%s.%s" for struct arrays and nested structs)
     bool m_inSoft = false;  // Inside a soft constraint
     bool m_deferRandModeHoist = false;  // Wait for the complete struct member path
-    bool m_inSoft = false;  // In a soft constraint, which a disable soft matches by its text
     bool m_inRandSel = false;  // Under a bit or part select at a position the solver decides
     std::set<std::string>& m_writtenVars;  // Track which variable paths have write_var generated
                                            // (shared across all constraints)
@@ -505,7 +504,6 @@ class ConstraintExprVisitor final : public VNVisitor {
     const AstVar* m_reduceItemVarp = nullptr;  // Loop var of a reduction reading only its items
     const AstVar* m_reduceArrayp = nullptr;  // Array of the reduction whose items are lowered
     const AstVar* m_reduceIdxp = nullptr;  // Loop variable of that reduction
-    bool m_inSoft = false;  // In a soft constraint, which a disable soft matches by its text
     // Solver variables named by constraints folded into a single expression (m_wantSingle)
     // by a top-level if; empty except between that fold and m_foldTakerp taking them over
     std::set<std::string> m_constraintVars;

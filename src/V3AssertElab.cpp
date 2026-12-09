@@ -391,6 +391,15 @@ class AssertElabVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
 
+    // Facts the same-clock inference needs: a suspending always, a multi-cycle property
+    void noteSameClockFacts(const AstNode* nodep) {
+        const AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef);
+        if (nodep->isTimingControl() || (refp && VN_IS(refp->taskp(), Task))) {
+            m_alwaysSuspends = true;
+        }
+        const AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr);
+        if (exprp && exprp->isMultiCycleSva()) m_multiCycle = true;
+    }
     void visitNexttimeUnsup(AstNode* nodep) {
         VL_RESTORER(m_nexttimeUnsup);
         m_nexttimeUnsup = true;
@@ -449,6 +458,7 @@ class AssertElabVisitor final : public VNVisitor {
         m_nexttimes.emplace_back(nodep, m_nexttimeUnsup);
     }
     void visit(AstImplication* nodep) override {
+        noteSameClockFacts(nodep);
         VL_RESTORER(m_nexttimeUnsup);
         const bool unsup = m_nexttimeUnsup;
         m_nexttimeUnsup = true;
@@ -459,6 +469,7 @@ class AssertElabVisitor final : public VNVisitor {
         iterateAndNextNull(nodep->sentreep());
     }
     void visit(AstNodeExpr* nodep) override {
+        noteSameClockFacts(nodep);
         // Operators whose operands keep a property position; a parser-made 'and' joins the
         // branches of a property if/else or case
         const AstSAnd* const andp = VN_CAST(nodep, SAnd);
@@ -531,12 +542,7 @@ class AssertElabVisitor final : public VNVisitor {
     // A restrict property is not checked in simulation (IEEE 1800-2023 16.14.4)
     void visit(AstRestrict*) override {}
     void visit(AstNode* nodep) override {
-        const AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef);
-        if (nodep->isTimingControl() || (refp && VN_IS(refp->taskp(), Task))) {
-            m_alwaysSuspends = true;
-        }
-        const AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr);
-        if (exprp && exprp->isMultiCycleSva()) m_multiCycle = true;
+        noteSameClockFacts(nodep);
         iterateChildren(nodep);
     }
 
