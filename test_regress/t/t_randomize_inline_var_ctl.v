@@ -91,6 +91,41 @@ class Boo extends Bar;
   rand int five;
 endclass
 
+class Hooked;
+  rand bit [14:0] a;
+  rand bit [6:0] b;
+  int pre_count;
+  int post_count;
+  function void pre_randomize;
+    pre_count++;
+  endfunction
+  function void post_randomize;
+    post_count++;
+  endfunction
+endclass
+
+class HookedOwner;
+  rand bit [6:0] c;
+  Hooked h;
+  function new;
+    h = new;
+  endfunction
+  function void post_randomize;
+    void'(h.randomize(a));
+  endfunction
+endclass
+
+class HookedOwnerIdle;
+  rand bit [6:0] c;
+  Hooked h;
+  function new;
+    h = new;
+  endfunction
+  function void idle;
+    void'(h.randomize(a));
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Boo boo = new;
@@ -217,6 +252,34 @@ module t;
       automatic int n;
       n = b1.randomize(one);
       `checkd(n, 0);
+    end
+
+    // A non-rand handle is not randomized by its owner; its callbacks run once per its own call
+    begin
+      automatic HookedOwner owner = new;
+      automatic int res;
+      owner.h.b = 7'd7;
+      for (int i = 0; i < 5; i++) begin
+        res = owner.randomize();
+        `checkd(res, 1);
+      end
+      `checkd(owner.h.pre_count, 5);
+      `checkd(owner.h.post_count, 5);
+      `checkd(owner.h.b, 7'd7);
+    end
+
+    // An argument-list call that never runs does not make the handle random
+    begin
+      automatic HookedOwnerIdle owner = new;
+      automatic int res;
+      owner.h.a = 15'd3;
+      owner.h.b = 7'd7;
+      res = owner.randomize();
+      `checkd(res, 1);
+      `checkd(owner.h.pre_count, 0);
+      `checkd(owner.h.post_count, 0);
+      `checkd(owner.h.a, 15'd3);
+      `checkd(owner.h.b, 7'd7);
     end
 
     $write("*-* All Finished *-*\n");

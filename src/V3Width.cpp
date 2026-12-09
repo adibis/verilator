@@ -6287,6 +6287,8 @@ class WidthVisitor final : public VNVisitor {
                 } else {
                     if (AstVarRef* const varrefp = VN_CAST(exprp, VarRef)) {
                         randVarp = varrefp->varp();
+                        // The method call target is the randomized object, not a member of it
+                        if (randVarp == fromVarp) break;
                     } else {
                         argp->v3warn(
                             E_UNSUPPORTED,
