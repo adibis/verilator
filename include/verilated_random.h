@@ -287,6 +287,9 @@ class VlRandomizer VL_NOT_FINAL {
     int m_index = 0;  // Internal counter for key generation
     std::set<std::string> m_randcVarNames;  // Names of randc variables for cyclic tracking
     bool m_sizePhase = false;  // Array sizes are solved before the other variables
+    std::vector<size_t> m_afterSizes;  // Hard constraints the size retry leaves out
+    std::map<std::string, uint64_t> m_sizeVarLimits;  // Sizes the retry sets, and their limits
+    bool m_sizesOnly = false;  // Within the size retry
     std::map<std::string, std::set<uint64_t>>
         m_randcUsedValues;  // Previously used values per randc var (exclusion-based cycling)
     size_t m_randcConstraintHash = 0;  // Hash of constraints when history was valid
@@ -437,6 +440,13 @@ public:
     bool next_check_only(VlRNGReseeds& rngr);
     // Solve for array sizes without consuming randc draws
     bool next_sizes(VlRNGReseeds& rngr);
+    // Solve for the array sizes again without the constraints iterating over the arrays,
+    // which are solved after the sizes (IEEE 1800-2023 18.5.8.1)
+    bool retry_sizes(VlRNGReseeds& rngr);
+    // The last hard constraint iterates over a sized array
+    void after_sizes() { m_afterSizes.push_back(m_constraints.size() - 1); }
+    // The variable holds an array size, which the retry may not set past the limit
+    void size_var(const char* name, uint64_t limit) { m_sizeVarLimits[name] = limit; }
 
     // ---  Process the key for associative array  ---
 
