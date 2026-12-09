@@ -2639,6 +2639,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Under a condition the distinctness must instead become part of the guarded
         // constraint expression, which needs an element count known at verilation time
         std::vector<std::string> smtExprs;
+        AstNodeExpr* smtArgsp = nullptr;  // Values of state arrays, in text order
         for (AstNodeExpr* const itemp : nodep->rangespList()) {
             if (AstVarRef* const varRefp = VN_CAST(itemp, VarRef)) {
                 AstVar* const varp = varRefp->varp();
@@ -2688,6 +2689,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                     continue;
                 }
 
+                // A fixed size state array keeps its values, as with rand_mode(0). Its solver
+                // name is its own only in a class without base or derived classes
+                const bool keepValues = !varRefp->user1() && staticSize && varModp == m_classp
+                                        && !m_classp->isExtended();
+
                 // A with{}-block's own registration must use the per-instance
                 // m_inlineWrittenVars (fresh for each ConstraintExprVisitor pass), not
                 // the permanent, compile-time-once AstVar::user3() -- otherwise a
@@ -2722,6 +2728,13 @@ class ConstraintExprVisitor final : public VNVisitor {
                     }
                     writeVarCallp->dtypeSetVoid();
                     initp->addStmtsp(new AstStmtExpr{fl, writeVarCallp});
+                    if (keepValues) {
+                        AstCMethodHard* const disablep = new AstCMethodHard{
+                            fl, genVarRefp(VAccess::READ), VCMethod::RANDOMIZER_SET_VAR_DISABLED,
+                            varnamep->cloneTree(false)};
+                        disablep->dtypeSetVoid();
+                        initp->addStmtsp(new AstStmtExpr{fl, disablep});
+                    }
                 }
 
                 // A solver-sized container is resized between solve passes; joining the
@@ -2736,14 +2749,21 @@ class ConstraintExprVisitor final : public VNVisitor {
                     // Named in the text below, so the folded constraint must record it too.
                     // Visited from the if's fold, outside any constraint expression, so
                     // m_constraintVarsp is not set: add to the fold's names directly
-                    m_constraintVars.insert(varp->name());
+                    if (!keepValues) m_constraintVars.insert(varp->name());
                     std::string exprStr = "(__Vbv (distinct";
                     for (uint32_t i = 0; i < staticSize; ++i) {
-                        exprStr += " (select " + varp->name() + " #x";
-                        for (int shift = 28; shift >= 0; shift -= 4) {
-                            exprStr += "0123456789abcdef"[(i >> shift) & 0xf];
+                        if (keepValues) {
+                            AstNodeExpr* const elemp = new AstArraySel{
+                                fl, varRefp->cloneTree(false), static_cast<int>(i)};
+                            exprStr += (elemp->width() & 3) ? " #b%b" : " #x%x";
+                            smtArgsp = AstNode::addNext(smtArgsp, elemp);
+                        } else {
+                            exprStr += " (select " + varp->name() + " #x";
+                            for (int shift = 28; shift >= 0; shift -= 4) {
+                                exprStr += "0123456789abcdef"[(i >> shift) & 0xf];
+                            }
+                            exprStr += ')';
                         }
-                        exprStr += ')';
                     }
                     smtExprs.emplace_back(exprStr + "))");
                     continue;
@@ -2765,7 +2785,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 for (const std::string& oneExprp : smtExprs) exprStr += " " + oneExprp;
                 exprStr += ')';
             }
-            AstSFormatF* const newp = new AstSFormatF{fl, exprStr, false, nullptr};
+            AstSFormatF* const newp = new AstSFormatF{fl, exprStr, false, smtArgsp};
             nodep->replaceWith(newp);
             VL_DO_DANGLING(pushDeletep(nodep), nodep);
             return;
