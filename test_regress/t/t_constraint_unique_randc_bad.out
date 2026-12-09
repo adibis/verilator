@@ -1,0 +1,30 @@
+%Error: t/t_constraint_unique_randc_bad.v:13:29: Randc variables not allowed in 'constraint unique' (IEEE 1800-2023 18.5.4)
+                                               : ... note: In instance 't'
+   13 |   constraint c_arr {unique {arr};}   
+      |                             ^~~
+        t/t_constraint_unique_randc_bad.v:13:21: ... Location of restricting expression
+   13 |   constraint c_arr {unique {arr};}   
+      |                     ^~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_constraint_unique_randc_bad.v:14:47: Randc variables not allowed in 'constraint unique' (IEEE 1800-2023 18.5.4)
+                                               : ... note: In instance 't'
+   14 |   constraint c_row {foreach (grid[i]) unique {grid[i]};}   
+      |                                               ^~~~
+        t/t_constraint_unique_randc_bad.v:14:39: ... Location of restricting expression
+   14 |   constraint c_row {foreach (grid[i]) unique {grid[i]};}   
+      |                                       ^~~~~~
+%Error: t/t_constraint_unique_randc_bad.v:15:35: Randc variables not allowed in 'constraint unique' (IEEE 1800-2023 18.5.4)
+                                               : ... note: In instance 't'
+   15 |   constraint c_scalar {unique {r, rc};}   
+      |                                   ^~
+        t/t_constraint_unique_randc_bad.v:15:24: ... Location of restricting expression
+   15 |   constraint c_scalar {unique {r, rc};}   
+      |                        ^~~~~~
+%Error: t/t_constraint_unique_randc_bad.v:16:30: Randc variables not allowed in 'constraint unique' (IEEE 1800-2023 18.5.4)
+                                               : ... note: In instance 't'
+   16 |   constraint c_elem {unique {arr[1], r};}   
+      |                              ^~~
+        t/t_constraint_unique_randc_bad.v:16:22: ... Location of restricting expression
+   16 |   constraint c_elem {unique {arr[1], r};}   
+      |                      ^~~~~~
+%Error: Exiting due to
