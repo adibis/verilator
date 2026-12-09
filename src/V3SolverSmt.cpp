@@ -4115,8 +4115,27 @@ class SolverSmtLowering final : public V3SolverLowering {
     AstNodeStmt* wrapIfConstraintMode(AstClass* classp, AstConstraint* const constrp,
                                       AstNodeStmt* stmtp) {
         const RandomizeMode rmode = {.asUQuad = constrp->user1()};
-        AstVar* const modeVarp = constrp->isStatic() ? getStaticConstraintModeVar(classp)
-                                                     : getConstraintModeVar(classp);
+        if (!rmode.usesMode) return stmtp;
+        if (const ConstraintCopyPath* const pathp = m_modeVars.constraintCopyPathp(constrp)) {
+            // A copy of a member object's constraint has the mode of that object
+            FileLine* const fl = stmtp->fileline();
+            const std::vector<AstVar*>& members = pathp->second;
+            AstNodeExpr* objp = new AstVarRef{fl, pathp->first, members.front(), VAccess::READ};
+            for (size_t i = 1; i < members.size(); ++i) {
+                objp = new AstMemberRef{fl, objp, members[i]};
+            }
+            AstClass* const objClassp
+                = VN_AS(members.back()->dtypep()->skipRefp(), ClassRefDType)->classp();
+            AstDynArraySel* const atp = new AstDynArraySel{
+                fl, new AstMemberRef{fl, objp, getConstraintModeVar(objClassp)},
+                new AstConst{fl, rmode.index}};
+            atp->dtypeSetUInt32();
+            return new AstIf{fl, atp, stmtp};
+        }
+        // A static constraint has the mode of its class, also in a holder solving a copy of it
+        AstVar* const modeVarp = constrp->isStatic()
+                                     ? getStaticConstraintModeVar(VN_AS(constrp->user4p(), Class))
+                                     : getConstraintModeVar(classp);
         return RandModeVars::wrapIfMode(rmode, modeVarp, stmtp);
     }
     AstNodeExpr* newConstraintModeRead(AstClass* classp, const AstConstraint* const constrp) {

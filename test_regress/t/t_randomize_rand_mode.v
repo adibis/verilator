@@ -47,6 +47,11 @@ endclass
 class Packet extends Base;
   rand int m_two;
 
+  task freeze_other(Packet o);
+    o.m_two.rand_mode(0);
+    o.rand_mode(0);
+  endtask
+
   task test2;
     rand_mode(0);
     `checkh(m_one.rand_mode(), 0);
@@ -100,6 +105,16 @@ class ParamDerived #(
 endclass
 
 module t;
+
+  initial begin : other_object
+    automatic Packet a = new;
+    automatic Packet b = new;
+    a.freeze_other(b);
+    `checkh(b.m_one.rand_mode(), 0);
+    `checkh(b.m_two.rand_mode(), 0);
+    `checkh(a.m_one.rand_mode(), 1);
+    `checkh(a.m_two.rand_mode(), 1);
+  end
 
   Packet p;
 

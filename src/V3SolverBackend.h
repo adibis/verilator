@@ -55,6 +55,9 @@ union RandomizeMode final {
 };
 
 // The rand_mode/constraint_mode state arrays created by the front end
+// Class declaring the first member, and the members leading to an object
+using ConstraintCopyPath = std::pair<AstNodeModule*, std::vector<AstVar*>>;
+
 class RandModeVars final {
     // MEMBERS
     // Static constraint_mode array per root class
@@ -69,11 +72,21 @@ class RandModeVars final {
     bool m_objectModeCalls = false;  // The design calls constraint_mode() or object rand_mode()
     std::unordered_set<std::string> m_sharedRandNames;  // Rand names declared in several classes
 
+    // Copy of a member object's non-static constraint -> the path to the object whose mode applies
+    std::unordered_map<const AstConstraint*, ConstraintCopyPath> m_constraintCopyPaths;
+
 public:
     // METHODS
     void addImplementsRoot(const AstClass* classp) { m_implementsRoots.emplace(classp); }
     // The base class that holds a class's randomization state, or nullptr if the class does
     AstClass* stateBasep(const AstClass* classp) const VL_MT_DISABLED;
+    void addConstraintCopyPath(const AstConstraint* copyp, const ConstraintCopyPath& path) {
+        m_constraintCopyPaths.emplace(copyp, path);
+    }
+    const ConstraintCopyPath* constraintCopyPathp(const AstConstraint* constrp) const {
+        const auto it = m_constraintCopyPaths.find(constrp);
+        return it == m_constraintCopyPaths.end() ? nullptr : &it->second;
+    }
     void addStaticConstraintModeVar(AstClass* classp, AstVar* varp) {
         m_staticConstraintModeVars.emplace(classp, varp);
     }
