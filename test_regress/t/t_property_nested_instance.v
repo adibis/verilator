@@ -37,6 +37,19 @@ module t (
   int count_fail13 = 0;
   int count_fail14 = 0;
   int count_fail15 = 0;
+  int count_fail16 = 0;
+  int count_fail17 = 0;
+  int count_fail18 = 0;
+  int count_fail19 = 0;
+  int count_fail20 = 0;
+  int count_fail21 = 0;
+  int count_fail22 = 0;
+  int count_fail23 = 0;
+  int count_fail24 = 0;
+  int count_fail25 = 0;
+  int count_fail26 = 0;
+  int goto_pending = 0;
+  int goto_fail = 0;
   int count_cover_nested = 0;
   int count_cover_inline = 0;
 
@@ -54,6 +67,47 @@ module t (
 
   property p_top;
     c |-> p_outer;
+  endproperty
+
+  property p_and(logic x);
+    p_arg(x) and b;
+  endproperty
+
+  property p_and_chain(logic x);
+    p_and(x);
+  endproperty
+
+  property p_or_delay(logic x);
+    (x or c) |-> ##1 b;
+  endproperty
+
+  property p_or_chain;
+    p_or_delay(a);
+  endproperty
+
+  property p_goto(logic x);
+    x [->1] |-> b;
+  endproperty
+  property p_goto_chain;
+    p_goto(a);
+  endproperty
+  property p_noncons(logic x);
+    x [=1] |-> b;
+  endproperty
+  property p_noncons_chain;
+    p_noncons(a);
+  endproperty
+  property p_rep(logic x);
+    x [*2] |-> b;
+  endproperty
+  property p_rep_chain;
+    p_rep(a);
+  endproperty
+  property p_until(logic x);
+    x until b;
+  endproperty
+  property p_until_chain;
+    p_until(a);
   endproperty
 
   property p_loc;
@@ -114,6 +168,55 @@ module t (
   assert property (@(posedge clk) disable iff (cyc < 2) (a ##1 c) |-> b)
   else count_fail15 <= count_fail15 + 1;
 
+  // Test: chain of instances to an 'and' with a nested instance vs inline body
+  assert property (@(posedge clk) disable iff (cyc < 2) p_and_chain(a))
+  else count_fail16 <= count_fail16 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) a and b)
+  else count_fail17 <= count_fail17 + 1;
+
+  // Test: chain of instances to an 'or' and a cycle delay vs inline body
+  assert property (@(posedge clk) disable iff (cyc < 2) p_or_chain)
+  else count_fail18 <= count_fail18 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) (a or c) |-> ##1 b)
+  else count_fail19 <= count_fail19 + 1;
+
+  // Test: chains of instances to a goto, non-consecutive repetition and until; each goto
+  // attempt fails on its own (IEEE 1800-2023 16.9.2)
+  assert property (@(posedge clk) disable iff (cyc < 2) p_goto_chain)
+  else ++count_fail20;
+
+  always @(posedge clk) begin
+    if (cyc < 2) begin
+      goto_pending = 0;
+    end else begin
+      ++goto_pending;
+      if (a) begin
+        if (!b) goto_fail <= goto_fail + goto_pending;
+        goto_pending = 0;
+      end
+    end
+  end
+
+  assert property (@(posedge clk) disable iff (cyc < 2) p_noncons_chain)
+  else count_fail21 <= count_fail21 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) a [=1] |-> b)
+  else count_fail22 <= count_fail22 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) p_rep_chain)
+  else count_fail25 <= count_fail25 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) a [*2] |-> b)
+  else count_fail26 <= count_fail26 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) p_until_chain)
+  else count_fail23 <= count_fail23 + 1;
+
+  assert property (@(posedge clk) disable iff (cyc < 2) a until b)
+  else count_fail24 <= count_fail24 + 1;
+
   // Cover: nested instance vs inline body, counted only with --coverage
   cover property (@(posedge clk) disable iff (cyc < 2) a |-> p_b)
     count_cover_nested <= count_cover_nested + 1;
@@ -148,6 +251,14 @@ module t (
       `checkd(count_fail13, 8);
       `checkd(count_fail14, 10);
       `checkd(count_fail15, 10);
+      `checkd(count_fail16, 70);
+      `checkd(count_fail17, 70);
+      `checkd(count_fail18, 35);
+      `checkd(count_fail19, 35);
+      `checkd(count_fail20, goto_fail);
+      `checkd(count_fail21, count_fail22);
+      `checkd(count_fail23, count_fail24);
+      `checkd(count_fail25, count_fail26);
 `ifdef TEST_COVERAGE
       `checkd(count_cover_nested, 28);
       `checkd(count_cover_inline, 28);
