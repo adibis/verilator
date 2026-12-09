@@ -404,6 +404,7 @@ class WidthVisitor final : public VNVisitor {
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
     bool m_randomizeWith
         = false;  // Under a randomize() call, its arguments and 'with' constraints
+    bool m_insideContextBounds = false;  // Inside range whose compare the context chooses
     const bool m_paramsOnly;  // Computing parameter value; limit operation
     const bool m_doGenerate;  // Do errors later inside generate statement
     bool m_streamConcat = false;  // True if visiting arguments of stream concatenation
@@ -4688,6 +4689,10 @@ class WidthVisitor final : public VNVisitor {
                 width, mwidth, nodep->exprp()->dtypep()->numeric(), isFourstate);
         }
 
+        std::vector<bool> realBounds;
+        for (const AstDistItem* const ditemp : nodep->itemspList()) {
+            realBounds.push_back(isRealBoundRange(ditemp->rangep()));
+        }
         iterateCheck(nodep, "Dist expression", nodep->exprp(), CONTEXT_DET, FINAL, subDTypep,
                      EXTEND_EXP);
         for (AstDistItem* const ditemp : nodep->itemspList()) {
@@ -4722,9 +4727,10 @@ class WidthVisitor final : public VNVisitor {
 
         // Outside constraint: lower to inside (ignores weights)
         AstNodeExpr* newp = nullptr;
+        auto realBoundIt = realBounds.cbegin();
         for (AstDistItem* const itemp : nodep->itemspList()) {
-            AstNodeExpr* inewp
-                = insideItem(nodep, nodep->exprp()->cloneTreePure(false), itemp->rangep());
+            AstNodeExpr* inewp = insideItem(nodep, nodep->exprp()->cloneTreePure(false),
+                                            itemp->rangep(), *realBoundIt++);
             if (!inewp) continue;
             AstNodeExpr* const cmpp
                 = new AstGt{itemp->fileline(), itemp->weightp()->unlinkFrBack(),
@@ -4771,10 +4777,24 @@ class WidthVisitor final : public VNVisitor {
             expDTypep = nodep->findBitOrLogicDType(width, mwidth, numeric, isFourstate);
         }
 
+        // A typedef'd real value takes the integer path above; like a real bound, it keeps the
+        // compare chosen by the context
+        const bool realValue = !nodep->exprp()->dtypep()->skipRefp()->isIntegralOrPacked();
+        std::vector<bool> realBounds;
+        for (const AstNode* const itemp : nodep->itemspList()) {
+            realBounds.push_back(realValue || isRealBoundRange(itemp));
+        }
+        const int selfWidth = nodep->exprp()->width();
         iterateCheck(nodep, "Inside expression", nodep->exprp(), CONTEXT_DET, FINAL, expDTypep,
                      EXTEND_EXP);
+        const int valueWidth = extendedValueWidth(nodep->exprp(), selfWidth);
+        auto realBoundIt = realBounds.cbegin();
         for (AstNode* const itemp : nodep->itemspList()) {
-            if (VN_IS(itemp, InsideRange)) {
+            const bool realBound = *realBoundIt++;
+            if (AstInsideRange* const rangep = VN_CAST(itemp, InsideRange)) {
+                rangep->noteValueWidth(valueWidth);
+                VL_RESTORER(m_insideContextBounds);
+                m_insideContextBounds = realBound;
                 userIterate(itemp, WidthVP{expDTypep, FINAL}.p());
             } else if (!itemp->dtypep()->skipRefp()->isNonPackedArray()) {
                 iterateCheck(nodep, "Inside Item", itemp, CONTEXT_DET, FINAL, expDTypep,
@@ -4809,13 +4829,15 @@ class WidthVisitor final : public VNVisitor {
         UINFOTREE(9, nodep, "", "inside-in");
         // Now rip out the inside and replace with simple math
         AstNodeExpr* newp = nullptr;
+        realBoundIt = realBounds.cbegin();
         for (AstNodeExpr* const itemp : nodep->itemspList()) {
             AstNodeExpr* inewp;
+            const bool realBound = *realBoundIt++;
             if (exprStmtp) {
-                inewp = insideItem(nodep, exprStmtp, itemp);
+                inewp = insideItem(nodep, exprStmtp, itemp, realBound);
                 exprStmtp = nullptr;
             } else {
-                inewp = insideItem(nodep, exprp->cloneTreePure(false), itemp);
+                inewp = insideItem(nodep, exprp->cloneTreePure(false), itemp, realBound);
             }
             if (!inewp) continue;
             newp = newp ? new AstLogOr{nodep->fileline(), newp, inewp} : inewp;
@@ -4826,12 +4848,24 @@ class WidthVisitor final : public VNVisitor {
         nodep->replaceWith(newp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
-    AstNodeExpr* insideItem(AstNode* nodep, AstNodeExpr* exprp, AstNodeExpr* itemp) {
+    // Width of a value that the compare sign-extended from its own width, 0 if the compare
+    // widened it in place or did not change its width
+    static int extendedValueWidth(const AstNodeExpr* exprp, int selfWidth) {
+        const AstExtendS* const extendp = VN_CAST(exprp, ExtendS);
+        return extendp && extendp->lhsp()->width() == selfWidth ? selfWidth : 0;
+    }
+    // Whether a range has a real bound
+    static bool isRealBoundRange(const AstNode* itemp) {
+        const AstInsideRange* const rangep = VN_CAST(itemp, InsideRange);
+        return rangep && (rangep->lhsp()->isDouble() || rangep->rhsp()->isDouble());
+    }
+    AstNodeExpr* insideItem(AstNode* nodep, AstNodeExpr* exprp, AstNodeExpr* itemp,
+                            bool realBound) {
         const AstNodeDType* const itemDtp = itemp->dtypep()->skipRefp();
         if (AstInsideRange* const irangep = VN_CAST(itemp, InsideRange)) {
             // Similar logic in V3Case
             return irangep->newAndFromInside(exprp, irangep->lhsp()->unlinkFrBack(),
-                                             irangep->rhsp()->unlinkFrBack());
+                                             irangep->rhsp()->unlinkFrBack(), realBound);
         } else if (itemDtp->isNonPackedArray()) {
             const AstNodeDType* const memberTypep = itemDtp->subDTypep()->skipRefp();
             if (memberTypep->isNonPackedArray()) {
@@ -4868,6 +4902,20 @@ class WidthVisitor final : public VNVisitor {
             }
             if (m_vup->final()) {
                 AstNodeDType* const expDTypep = m_vup->dtypeOverridep(nodep->dtypep());
+                const bool integral
+                    = !m_insideContextBounds && expDTypep->skipRefp()->isIntegralOrPacked();
+                // An unsigned bound makes its compare unsigned (IEEE 1800-2023 11.8.1)
+                AstNodeDType* const unsignedDTypep
+                    = integral && expDTypep->isSigned()
+                          ? nodep->findBitOrLogicDType(expDTypep->width(), expDTypep->widthMin(),
+                                                       VSigning::UNSIGNED,
+                                                       expDTypep->isFourstate())
+                          : expDTypep;
+                const auto boundDTypep = [&](const AstNodeExpr* boundp) {
+                    const bool unsignedBound = boundp->dtypep()->skipRefp()->isIntegralOrPacked()
+                                               && !boundp->isSigned();
+                    return unsignedBound ? unsignedDTypep : expDTypep;
+                };
                 // Warning waivers match visit_cmp_eq_gt on the lowered Gte/Lte
                 const int expWidth = expDTypep->width();
                 const bool waiveLhs = expWidth == 32
@@ -4876,10 +4924,10 @@ class WidthVisitor final : public VNVisitor {
                 const bool waiveRhs = expWidth == 32
                                       && !(expDTypep->isSigned() && nodep->rhsp()->isSigned())
                                       && expWidth >= nodep->rhsp()->widthMin();
-                iterateCheck(nodep, "Range LHS", nodep->lhsp(), CONTEXT_DET, FINAL, expDTypep,
-                             EXTEND_EXP, !waiveLhs);
-                iterateCheck(nodep, "Range RHS", nodep->rhsp(), CONTEXT_DET, FINAL, expDTypep,
-                             EXTEND_EXP, !waiveRhs);
+                iterateCheck(nodep, "Range LHS", nodep->lhsp(), CONTEXT_DET, FINAL,
+                             boundDTypep(nodep->lhsp()), EXTEND_EXP, !waiveLhs);
+                iterateCheck(nodep, "Range RHS", nodep->rhsp(), CONTEXT_DET, FINAL,
+                             boundDTypep(nodep->rhsp()), EXTEND_EXP, !waiveRhs);
             }
         }
         nodep->dtypeFrom(nodep->lhsp());
@@ -7871,6 +7919,8 @@ class WidthVisitor final : public VNVisitor {
         //    Signed: Only if expr, and all items signed
         // Take width as maximum across all items, if any is real whole thing is real
         AstNodeDType* subDTypep = exprp->dtypep();
+        const AstCase* const caseNodep = VN_CAST(casep, Case);
+        const bool caseInside = caseNodep && caseNodep->caseInside();
         for (CaseItem* const itemp : VNList<CaseItem>{itemsp}) {
             for (AstNode* const condp : itemp->condspList()) {
                 if (condp->dtypep() == subDTypep) continue;
@@ -7882,7 +7932,10 @@ class WidthVisitor final : public VNVisitor {
                 } else {
                     const int width = std::max(subDTypep->width(), condp->width());
                     const int mwidth = std::max(subDTypep->widthMin(), condp->widthMin());
-                    const bool issigned = subDTypep->isSigned() && condp->isSigned();
+                    // In case inside each item is its own compare, so a range bound's or
+                    // item's signedness does not change the others' (IEEE 1800-2023 12.5.4)
+                    const bool issigned
+                        = subDTypep->isSigned() && (condp->isSigned() || caseInside);
                     subDTypep = casep->findBitOrLogicDType(
                         width, mwidth, VSigning::fromBool(issigned),
                         subDTypep->isFourstate() || condp->dtypep()->isFourstate());
@@ -7891,9 +7944,19 @@ class WidthVisitor final : public VNVisitor {
         }
 
         // Apply width
+        const int selfWidth = exprp->width();
         iterateCheck(casep, "Case expression", exprp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
+        const int valueWidth = caseInside ? extendedValueWidth(caseNodep->exprp(), selfWidth) : 0;
         for (CaseItem* const itemp : VNList<CaseItem>{itemsp}) {
             for (AstNode* const condp : itemp->condspList()) {
+                if (AstInsideRange* const rangep = VN_CAST(condp, InsideRange)) {
+                    rangep->noteValueWidth(valueWidth);
+                    // A real compare converts each bound, not the range
+                    if (subDTypep->isDouble()) {
+                        userIterate(rangep, WidthVP{subDTypep, FINAL}.p());
+                        continue;
+                    }
+                }
                 iterateCheck(casep, "Case Item", condp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
             }
         }
