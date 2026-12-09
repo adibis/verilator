@@ -198,6 +198,26 @@ AstNodeDType* V3ParseGrammar::createArray(AstNodeDType* basep, AstNodeRange* nra
     return arrayp;
 }
 
+AstVar* V3ParseGrammar::createLetPort(FileLine* fileline, const string& name, AstNodeDType* dtypep,
+                                      AstNodeRange* arrayp, AstNodeExpr* valuep) {
+    // A port without a type has the type of the previous port, else is untyped
+    if (dtypep) setDType(dtypep);
+    if (arrayp) {
+        if (m_varDTypep) {
+            arrayp->v3warn(E_UNSUPPORTED, "Unsupported: let typed port with unpacked dimension");
+        }
+        VL_DO_DANGLING(arrayp->deleteTree(), arrayp);
+    }
+    AstNodeDType* const portDTypep = m_varDTypep
+                                         ? m_varDTypep->cloneTree(false)
+                                         : new AstBasicDType{fileline, VBasicDTypeKwd::UNTYPED};
+    AstVar* const varp = new AstVar{fileline, VVarType::VAR, name, VFlagChildDType{}, portDTypep};
+    varp->direction(VDirection::INOUT);
+    if (valuep) varp->valuep(valuep);
+    ++m_pinNum;
+    return varp;
+}
+
 AstVar* V3ParseGrammar::createVariable(FileLine* fileline, const string& name,
                                        AstNodeRange* arrayp, AstAttrOf* attrsp) {
     UINFO(5, "  creVar " << name << "  decl=" << GRAMMARP->m_varDecl << "  io="

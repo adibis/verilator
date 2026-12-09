@@ -2,4 +2,10 @@
     9 |   let RECURSE(a) = (a == 1) ? 1 : RECURSE(a - 1);   
       |                                   ^~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_let_recurse_bad.v:10:17: Recursive let substitution 'SELF'
+   10 |   let SELF(a) = SELF(a);   
+      |                 ^~~~
+%Error: t/t_let_recurse_bad.v:11:27: Recursive let substitution 'SELF_TYPED'
+   11 |   let SELF_TYPED(int a) = SELF_TYPED(a);   
+      |                           ^~~~~~~~~~
 %Error: Exiting due to
