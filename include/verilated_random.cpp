@@ -1154,7 +1154,7 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
             // user state.
             if (m_checkOnly) return false;
             // Genuine unsat: report via unsat-core
-            reportUnsatSetup(sess, uniqueExprs);
+            if (!m_quietUnsat) reportUnsatSetup(sess, uniqueExprs);
             return false;
         }
         if (!applyModel(sess)) return false;

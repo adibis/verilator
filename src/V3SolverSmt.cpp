@@ -3341,6 +3341,136 @@ public:
 };
 
 //######################################################################
+// Whether every element read in a std::randomize() with-clause stays in bounds once argument
+// sizes are fixed; the solver does not read out-of-bounds elements as 0 (IEEE 1800-2023 7.4.6).
+// Also whether the clause has no side effects, as resizing evaluates it more than once.
+
+class StdRandomizeIndexBoundsVisitor final : public VNVisitorConst {
+    // STATE
+    // Foreach variable -> the array it iterates and the dimension it indexes
+    std::unordered_map<const AstVar*, std::pair<const AstVar*, int>> m_loopDims;
+    bool m_inBounds = true;  // No read found that may be out of bounds
+    bool m_pure = true;  // No expression with side effects
+    // Arrays read at a constant index of their outer dynamic dimension, with that index
+    std::vector<std::pair<AstVar*, uint32_t>> m_sizeChecks;
+
+    // METHODS
+    // The array variable an expression selects from, and the number of selects applied
+    static const AstVar* selectedVarp(const AstNodeExpr* exprp, int& depth) {
+        depth = 0;
+        while (const AstNodeSel* const selp = VN_CAST(exprp, NodeSel)) {
+            exprp = selp->fromp();
+            ++depth;
+        }
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        return refp ? refp->varp() : nullptr;
+    }
+    // Whether the index is a foreach variable over the same array dimension
+    bool isLoopIndex(const AstNodeSel* nodep) const {
+        int depth = 0;
+        const AstVar* const arrVarp = selectedVarp(nodep->fromp(), depth);
+        const AstNodeExpr* indexp = nodep->bitp();
+        // A bit select of an index, as in its narrowing to a fixed dimension's width, is at most
+        // the index, so it keeps an in-bounds value, also when zero extended to that width
+        if (const AstExtend* const extendp = VN_CAST(indexp, Extend)) indexp = extendp->lhsp();
+        const AstSel* const narrowp = VN_CAST(indexp, Sel);
+        if (narrowp && VN_IS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType)) {
+            indexp = narrowp->fromp();
+        }
+        const AstNodeVarRef* const refp = VN_CAST(indexp, NodeVarRef);
+        if (!refp || !arrVarp) return false;
+        const auto it = m_loopDims.find(refp->varp());
+        return it != m_loopDims.end() && it->second.first == arrVarp && it->second.second == depth;
+    }
+
+    // VISITORS
+    void visit(AstConstraintForeach* nodep) override {
+        int depth = 0;
+        const AstVar* const arrVarp = selectedVarp(nodep->headerp()->fromp(), depth);
+        for (const AstNode* const elemp : nodep->headerp()->elementspList()) {
+            if (const AstVar* const varp = VN_CAST(elemp, Var)) {
+                m_loopDims.emplace(varp, std::make_pair(arrVarp, depth));
+            }
+            ++depth;
+        }
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNodeSel* nodep) override {
+        iterateChildrenConst(nodep);
+        if (!nodep->fromp()->user1() && !nodep->bitp()->user1()) return;
+        if (isLoopIndex(nodep)) return;
+        // A constant into a fixed dimension is already narrowed, so only a dynamic outer
+        // dimension keeps it, and it is checked against the size at run time
+        const AstConst* const constp = VN_CAST(nodep->bitp(), Const);
+        AstNodeVarRef* const arrRefp = VN_CAST(nodep->fromp(), NodeVarRef);
+        const AstNodeDType* const dtypep = nodep->fromp()->dtypep()->skipRefp();
+        if (constp && constp->num().fitsInUInt() && arrRefp
+            && (VN_IS(dtypep, DynArrayDType) || VN_IS(dtypep, QueueDType))) {
+            m_sizeChecks.emplace_back(arrRefp->varp(), constp->toUInt());
+            return;
+        }
+        m_inBounds = false;
+    }
+    void visit(AstSel* nodep) override {
+        iterateChildrenConst(nodep);
+        if (nodep->lsbp()->user1()) m_inBounds = false;
+    }
+    // A call is never admitted: the purity check does not follow virtual dispatch
+    void visit(AstNodeFTaskRef*) override { m_pure = false; }
+    void visit(AstNodeExpr* nodep) override {
+        if (!nodep->isPure()) m_pure = false;
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit StdRandomizeIndexBoundsVisitor(AstNode* itemsp) { iterateAndNextConstNull(itemsp); }
+
+    // METHODS
+    bool inBounds() const { return m_inBounds; }
+    bool pure() const { return m_pure; }
+    // Run-time check, after the resize, that every constant read is in bounds
+    AstNodeExpr* newInBoundsp(FileLine* fl) const {
+        AstNodeExpr* condp = new AstConst{fl, AstConst::BitTrue{}};
+        for (const std::pair<AstVar*, uint32_t>& check : m_sizeChecks) {
+            AstCMethodHard* const sizep = new AstCMethodHard{
+                fl, new AstVarRef{fl, check.first, VAccess::READ}, VCMethod::DYN_SIZE};
+            sizep->dtypeSetUInt32();
+            AstLt* const ltp = new AstLt{fl, new AstConst{fl, check.second}, sizep};
+            ltp->dtypeSetBit();
+            condp = new AstLogAnd{fl, condp, ltp};
+            condp->dtypeSetBit();
+        }
+        return condp;
+    }
+};
+
+//######################################################################
+// Replace the size of each array that has a size variable with that variable
+
+class StdRandomizeSizeVarVisitor final : public VNVisitor {
+    // VISITORS
+    void visit(AstCMethodHard* nodep) override {
+        const AstVarRef* const refp = VN_CAST(nodep->fromp(), VarRef);
+        if (nodep->method() != VCMethod::DYN_SIZE || !refp || !refp->varp()->user4p()) {
+            iterateChildren(nodep);
+            return;
+        }
+        AstVarRef* const sizeRefp
+            = new AstVarRef{nodep->fileline(), VN_AS(refp->varp()->user4p(), Var), VAccess::READ};
+        sizeRefp->user1(true);
+        nodep->replaceWith(sizeRefp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildren(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit StdRandomizeSizeVarVisitor(AstNode* nodep) { iterate(nodep); }
+};
+
+//######################################################################
 // SMT-LIB solver back-end
 
 class SolverSmtLowering final : public V3SolverLowering {
@@ -5004,20 +5134,175 @@ public:
         randomizeFuncp->addStmtsp(
             implementConstraintsClearAll(randomizeFuncp->fileline(), stdrandp));
         AstBegin* const holderp = SmtUtil::newItemsHolderp(fl, capturedTreep);
-        AstBegin* const setupBlockp = new AstBegin{fl, "__Vsetup_constraints", holderp, true};
-        randomizeFuncp->addStmtsp(setupBlockp);
-        {
-            expandUniqueElementList(holderp->declsp());
-            ConstraintExprVisitor{
-                nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
-            SmtUtil::replaceWithLowered(holderp);
+        // IEEE 1800-2023 18.4: a size-constrained array is resized, then its elements are
+        // randomized; solved this way when a hard size equality fails at the current size
+        const StdRandomizeIndexBoundsVisitor bounds{holderp->declsp()};
+        std::vector<const AstConstraintExpr*> fixedps;
+        if (bounds.inBounds() && bounds.pure()) {
+            for (const AstNode* const itemp : VNList<AstNode>{holderp->declsp()}) {
+                const AstConstraintExpr* const cexprp = VN_CAST(itemp, ConstraintExpr);
+                if (cexprp && fixedStdArgVarp(cexprp)) fixedps.push_back(cexprp);
+            }
         }
+        AstVar* okVarp = nullptr;
+        if (!fixedps.empty())
+            okVarp = addStdResizeSolve(fl, randomizeFuncp, holderp, bounds, fixedps, stdrandp);
+        AstBegin* const setupBlockp = new AstBegin{fl, "__Vsetup_constraints", nullptr, true};
+        lowerStdConstraints(setupBlockp, holderp, stdrandp);
+        if (!okVarp) {
+            randomizeFuncp->addStmtsp(setupBlockp);
+            return newStdSolverCallp(fl, stdrandp);
+        }
+        AstIf* const masterp
+            = new AstIf{fl, new AstLogNot{fl, new AstVarRef{fl, okVarp, VAccess::READ}},
+                        implementConstraintsClearAll(fl, stdrandp)};
+        masterp->addThensp(setupBlockp);
+        masterp->addThensp(new AstAssign{fl, new AstVarRef{fl, okVarp, VAccess::WRITE},
+                                         newStdSolverCallp(fl, stdrandp)});
+        randomizeFuncp->addStmtsp(masterp);
+        return new AstVarRef{fl, okVarp, VAccess::READ};
+    }
+    // When a fixed size does not hold at the current size, solve the sizes, resize, and solve
+    // the elements, without reporting unsatisfied constraints; on failure the arrays are put
+    // back and the usual solve follows
+    AstVar* addStdResizeSolve(FileLine* fl, AstFunc* randomizeFuncp, AstBegin* holderp,
+                              const StdRandomizeIndexBoundsVisitor& bounds,
+                              const std::vector<const AstConstraintExpr*>& fixedps,
+                              AstVar* stdrandp) {
+        AstVar* const okVarp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vsize_ok",
+                                          randomizeFuncp->findBasicDType(VBasicDTypeKwd::BIT)};
+        okVarp->funcLocal(true);
+        randomizeFuncp->addDeclsp(okVarp);
+        randomizeFuncp->addStmtsp(new AstAssign{fl, new AstVarRef{fl, okVarp, VAccess::WRITE},
+                                                new AstConst{fl, AstConst::BitFalse{}}});
+        AstBegin* const sizeHolderp = holderp->cloneTree(false);
+        AstNodeExpr* mismatchp = nullptr;
+        AstNodeStmt* saveStmtsp = nullptr;
+        AstNodeStmt* restoreStmtsp = nullptr;
+        AstNodeStmt* resizeStmtsp = nullptr;
+        for (const AstConstraintExpr* const itemp : fixedps) {
+            AstVar* const arrVarp = fixedStdArgVarp(itemp);
+            AstNodeExpr* const neqp = new AstLogNot{fl, itemp->exprp()->cloneTree(false)};
+            mismatchp = mismatchp ? new AstLogOr{fl, mismatchp, neqp} : neqp;
+            if (arrVarp->user4p()) continue;
+            AstVar* const sizeVarp = new AstVar{
+                fl, VVarType::BLOCKTEMP, SmtUtil::sizeVarName(arrVarp), itemp->findIntDType()};
+            sizeVarp->funcLocal(true);
+            randomizeFuncp->addDeclsp(sizeVarp);
+            arrVarp->user4p(sizeVarp);
+            sizeHolderp->addDeclsp(createSizeGteZeroConstraint(fl, sizeVarp));
+            if (const int sizeLimit = queueSizeLimit(arrVarp)) {
+                AstVarRef* const sizeRefp = new AstVarRef{fl, sizeVarp, VAccess::READ};
+                sizeRefp->user1(true);
+                AstLteS* const maxp = new AstLteS{
+                    fl, sizeRefp, new AstConst{fl, static_cast<uint32_t>(sizeLimit)}};
+                maxp->user1(true);
+                sizeHolderp->addDeclsp(new AstConstraintExpr{fl, maxp});
+            }
+            AstVar* const savedVarp = new AstVar{
+                fl, VVarType::BLOCKTEMP, "__V" + arrVarp->name() + "_saved", arrVarp->dtypep()};
+            savedVarp->funcLocal(true);
+            randomizeFuncp->addDeclsp(savedVarp);
+            saveStmtsp = AstNode::addNext(
+                saveStmtsp, static_cast<AstNodeStmt*>(
+                                new AstAssign{fl, new AstVarRef{fl, savedVarp, VAccess::WRITE},
+                                              new AstVarRef{fl, arrVarp, VAccess::READ}}));
+            restoreStmtsp = AstNode::addNext(
+                restoreStmtsp, static_cast<AstNodeStmt*>(
+                                   new AstAssign{fl, new AstVarRef{fl, arrVarp, VAccess::WRITE},
+                                                 new AstVarRef{fl, savedVarp, VAccess::READ}}));
+            AstCMethodHard* const resizep = new AstCMethodHard{
+                fl, new AstVarRef{fl, arrVarp, VAccess::WRITE}, VCMethod::DYN_RESIZE,
+                new AstVarRef{fl, sizeVarp, VAccess::READ}};
+            resizep->dtypeSetVoid();
+            AstCMethodHard* const basicp
+                = new AstCMethodHard{fl, new AstVarRef{fl, stdrandp, VAccess::READWRITE},
+                                     VCMethod::RANDOMIZER_BASIC_STD_RANDOMIZATION,
+                                     new AstVarRef{fl, arrVarp, VAccess::READWRITE}};
+            basicp->addPinsp(
+                new AstConst{fl, AstConst::Unsized64{}, static_cast<uint64_t>(arrVarp->width())});
+            basicp->dtypeSetVoid();
+            resizeStmtsp = AstNode::addNext(resizeStmtsp, resizep->makeStmt());
+            resizeStmtsp = AstNode::addNext(resizeStmtsp, basicp->makeStmt());
+        }
+        StdRandomizeSizeVarVisitor{sizeHolderp};
+        AstIf* const retryp = new AstIf{fl, mismatchp, newQuietUnsatp(fl, stdrandp, true)};
+        retryp->addThensp(saveStmtsp);
+        addStdSolve(retryp, sizeHolderp, stdrandp, okVarp);
+        AstIf* const resizeIfp
+            = new AstIf{fl, new AstVarRef{fl, okVarp, VAccess::READ}, resizeStmtsp};
+        retryp->addThensp(resizeIfp);
+        resizeIfp->addThensp(
+            new AstAssign{fl, new AstVarRef{fl, okVarp, VAccess::WRITE}, bounds.newInBoundsp(fl)});
+        AstIf* const elemIfp = new AstIf{fl, new AstVarRef{fl, okVarp, VAccess::READ}};
+        resizeIfp->addThensp(elemIfp);
+        addStdSolve(elemIfp, holderp->cloneTree(false), stdrandp, okVarp);
+        retryp->addThensp(newQuietUnsatp(fl, stdrandp, false));
+        retryp->addThensp(new AstIf{
+            fl, new AstLogNot{fl, new AstVarRef{fl, okVarp, VAccess::READ}}, restoreStmtsp});
+        randomizeFuncp->addStmtsp(retryp);
+        return okVarp;
+    }
+    static AstNodeStmt* newQuietUnsatp(FileLine* fl, AstVar* stdrandp, bool quiet) {
+        AstCMethodHard* const callp = new AstCMethodHard{
+            fl, new AstVarRef{fl, stdrandp, VAccess::READWRITE}, VCMethod::RANDOMIZER_QUIET_UNSAT,
+            new AstConst{fl, AstConst::BitTrue{}, quiet}};
+        callp->dtypeSetVoid();
+        return callp->makeStmt();
+    }
+    // Element limit of a bounded queue, zero when unbounded (IEEE 1800-2023 7.10.5)
+    static int queueSizeLimit(const AstVar* varp) {
+        const AstQueueDType* const queueDtp = VN_CAST(varp->dtypep()->skipRefp(), QueueDType);
+        if (!queueDtp || !queueDtp->boundp()) return 0;
+        AstNodeExpr* boundp = V3Const::constifyEdit(queueDtp->boundp()->cloneTree(false));
+        const int limit = VN_AS(boundp, Const)->toSInt() + 1;
+        VL_DO_DANGLING(boundp->deleteTree(), boundp);
+        return limit;
+    }
+    // Argument whose size a hard equality fixes outside the solve
+    static AstVar* fixedStdArgVarp(const AstConstraintExpr* cexprp) {
+        const AstEq* const eqp = cexprp->isSoft() ? nullptr : VN_CAST(cexprp->exprp(), Eq);
+        if (!eqp) return nullptr;
+        const AstCMethodHard* methodp = VN_CAST(eqp->lhsp(), CMethodHard);
+        const AstNodeExpr* valuep = eqp->rhsp();
+        if (!methodp) {
+            methodp = VN_CAST(eqp->rhsp(), CMethodHard);
+            valuep = eqp->lhsp();
+        }
+        if (!methodp || methodp->method() != VCMethod::DYN_SIZE || valuep->user1()) return nullptr;
+        const AstVarRef* const refp = VN_CAST(methodp->fromp(), VarRef);
+        if (!refp || !refp->varp()->isStdRandomizeArg()) return nullptr;
+        // Elements are refilled by basic randomization, which keeps only integral values in
+        // their domain (not enum or struct values)
+        const AstNodeDType* elemDtp = refp->varp()->dtypep()->skipRefToEnump();
+        while (elemDtp->isNonPackedArray()) elemDtp = elemDtp->subDTypep()->skipRefToEnump();
+        const AstBasicDType* const basicp = VN_CAST(elemDtp, BasicDType);
+        return basicp && basicp->isIntegralOrPacked() ? refp->varp() : nullptr;
+    }
+    // Solve the with-clause constraints again under the given if
+    void addStdSolve(AstIf* ifp, AstBegin* holderp, AstVar* stdrandp, AstVar* okVarp) {
+        FileLine* const fl = holderp->fileline();
+        ifp->addThensp(implementConstraintsClearAll(fl, stdrandp));
+        AstBegin* const setupBlockp = new AstBegin{fl, "__Vsetup_constraints", nullptr, true};
+        ifp->addThensp(setupBlockp);
+        lowerStdConstraints(setupBlockp, holderp, stdrandp);
+        ifp->addThensp(new AstAssign{fl, new AstVarRef{fl, okVarp, VAccess::WRITE},
+                                     newStdSolverCallp(fl, stdrandp)});
+    }
+    static AstCExpr* newStdSolverCallp(FileLine* fl, AstVar* stdrandp) {
         AstCExpr* const solverCallp = new AstCExpr{fl};
         solverCallp->dtypeSetBit();
         solverCallp->add(new AstVarRef{fl, stdrandp, VAccess::READWRITE});
         solverCallp->add(".next()");
         return solverCallp;
+    }
+    void lowerStdConstraints(AstBegin* setupBlockp, AstBegin* holderp, AstVar* stdrandp) {
+        setupBlockp->addStmtsp(holderp);
+        expandUniqueElementList(holderp->declsp());
+        ConstraintExprVisitor{nullptr,       m_memberMap, holderp->declsp(), setupBlockp,
+                              stdrandp,      nullptr,     m_writtenVars,     &m_uniqueConstraintId,
+                              m_uniqueNames, nullptr};
+        SmtUtil::replaceWithLowered(holderp);
     }
     AstNodeExpr* lowerCheckOnly(AstClass* classp, AstFunc* funcp) override {
         FileLine* const fl = classp->fileline();
