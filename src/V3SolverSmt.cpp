@@ -2525,8 +2525,12 @@ class ConstraintExprVisitor final : public VNVisitor {
         m_constraintVarsp = &m_constraintVars;
         std::string format = "(__Vbv (distinct";
         AstNodeExpr* elemsp = nullptr;
+        // Distinctness ignores element order, so a slice is lowered as its ascending range
+        const AstSliceSel* const slicep = VN_CAST(rowp, SliceSel);
+        AstNodeExpr* const fromp = slicep ? slicep->fromp() : rowp;
+        const int lo = slicep ? slicep->declRange().lo() : 0;
         for (int i = 0; i < elements; ++i) {
-            AstArraySel* const elemp = new AstArraySel{fl, rowp->cloneTree(false), i};
+            AstArraySel* const elemp = new AstArraySel{fl, fromp->cloneTree(false), lo + i};
             elemp->user1(rowp->user1());
             elemsp = AstNode::addNext(elemsp, VN_AS(iterateSubtreeReturnEdits(elemp), NodeExpr));
             format += " %s";
@@ -3361,8 +3365,8 @@ class SolverSmtLowering final : public V3SolverLowering {
         return RandModeVars::constraintModeVarp(classp);
     }
 
-    // Row of a fixed-size array of basic integral elements at indices known before the solve,
-    // e.g. 'g[i]' of 'g[3][3]'
+    // Row or constant slice of a fixed-size array of basic integral elements at indices known
+    // before the solve, e.g. 'g[i]' or 'g[1][1:4]' of 'g[3][6]'
     static bool isUniqueRow(const AstNodeExpr* exprp) {
         const AstUnpackArrayDType* const arrayDtp
             = VN_CAST(exprp->dtypep()->skipRefp(), UnpackArrayDType);
@@ -3370,6 +3374,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         const AstBasicDType* const elemDtp
             = VN_CAST(arrayDtp->subDTypep()->skipRefToEnump(), BasicDType);
         if (!elemDtp || !elemDtp->isIntegralOrPacked()) return false;
+        if (const AstSliceSel* const slicep = VN_CAST(exprp, SliceSel)) exprp = slicep->fromp();
         while (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
             if (!SolverStateIndexVisitor::isStateIndex(selp->bitp())) return false;
             exprp = selp->fromp();
