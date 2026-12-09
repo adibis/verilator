@@ -383,6 +383,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     bool m_inTernaryCond = false;  // Under a ?: condition
     const RandomizeModeHandleVisitor& m_modeHandles;  // Rand handles rand_mode() may turn off
     bool m_modeHandleConstraint = false;  // Current constraint reaches such a handle
+    RandModeVars m_modeVars;  // Design-wide facts for the lowering
+    // Class that first declares each rand variable name
+    std::unordered_map<std::string, const AstClass*> m_randNameClasses;
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
@@ -835,6 +838,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 valid = false;
             }
             if (valid) {
+                if (!fromp || VN_IS(fromp->dtypep()->skipRefp(), ClassRefDType)) {
+                    m_modeVars.objectModeCalls(true);
+                }
                 const RandModeTarget randModeTarget = RandModeTarget::get(fromp, m_classp);
                 if ((!randModeTarget.receiverp || !randModeTarget.receiverp->isRand())
                     && !nodep->argsp()) {
@@ -873,6 +879,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
         }
 
         if (name == "constraint_mode") {
+            m_modeVars.objectModeCalls(true);
             bool valid = true;
             if (nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr)) {
                 nodep->v3error(
@@ -1004,6 +1011,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
             }
             classp->user1(IS_RANDOMIZED_INLINE);
             m_argsClasses.emplace(classp);
+            m_modeVars.argListCalls(true);
             AstVar* fromVarp = nullptr;  // If nodep is a method call, this is its receiver
             if (AstMethodCall* methodCallp = VN_CAST(nodep, MethodCall)) {
                 if (AstMemberRef* const memberRefp = VN_CAST(methodCallp->fromp(), MemberRef)) {
@@ -1028,6 +1036,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
         VL_RESTORER(m_inDisableSoft);
         m_constraintExprGenp = nodep;
         m_inDisableSoft = nodep->isDisableSoft() && m_constraintClassp;
+        if (nodep->isDisableSoft()) m_modeVars.disableSofts(true);
         iterateChildrenConst(nodep);
     }
     void visit(AstConstraintIf* nodep) override {
@@ -1101,6 +1110,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
         nodep->user2p(m_modp);
         if (nodep->rand().isRandomizable()) {
             checkRandTypeEligibility(nodep, nodep->dtypep(), nodep->rand().isRandC());
+            const AstClass* const firstClassp
+                = m_randNameClasses.emplace(nodep->name(), m_classp).first->second;
+            if (firstClassp != m_classp) m_modeVars.addSharedRandName(nodep->name());
         }
         iterateChildrenConst(nodep);
     }
@@ -1228,6 +1240,7 @@ public:
     uint32_t staticConstraintModeCount(const AstClass* rootp) const {
         return m_staticConstraintModeCounts.at(rootp);
     }
+    const RandModeVars& modeVars() const { return m_modeVars; }
 };
 
 enum class CaptureMode : uint8_t {
@@ -3506,6 +3519,7 @@ public:
         , m_solverp{v3Global.solverBackendp()->newLowering(m_memberMap, m_uniqueNames, m_modeVars,
                                                            deleter())}
         , m_marks{marks} {
+        m_modeVars = marks.modeVars();
         for (const AstClass* const classp : marks.implementsRoots()) {
             m_modeVars.addImplementsRoot(classp);
         }

@@ -185,6 +185,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // AstMemberRef::user2p()  -> AstNodeModule*. Pointer to containing module
     // VNuser3InUse m_inuser3; (Allocated for use in RandomizeVisitor)
 
+    const RandModeVars& m_modeVars;  // Design-wide rand_mode facts
     AstClass* const m_classp;  // Class being processed
     AstBegin* const m_inlineInitBlockp;  // Block to add write_var calls to
                                          // (may be null, then new() is used)
@@ -197,6 +198,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     bool m_structSel = false;  // Marks when inside structSel
                                // (used to format "%s.%s" for struct arrays and nested structs)
     bool m_deferRandModeHoist = false;  // Wait for the complete struct member path
+    bool m_inSoft = false;  // In a soft constraint, which a disable soft matches by its text
+    bool m_inRandSel = false;  // Under a bit or part select at a position the solver decides
     std::set<std::string>& m_writtenVars;  // Track which variable paths have write_var generated
                                            // (shared across all constraints)
     // Ids of the variables soft constraints reference, numbered in first use order. Only looked
@@ -2104,6 +2107,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         // Keeps substring matching where the solver text of a random position is not exact
         if (nodep->lsbp()->user1()) m_constraintMatchByText = true;
+        VL_RESTORER(m_inRandSel);
+        if (nodep->lsbp()->user1()) m_inRandSel = true;
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
         const VNumRange& range = nodep->declRange();
@@ -2496,8 +2501,9 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
         }
     }
-    // True iff exprp is an element of a class's own instance mode array.
-    static bool isRandModeGate(const AstNodeExpr* exprp) {
+    // Whether the expression is an element of its class's instance rand_mode array or, when
+    // allowed, of its static one, which are the only arrays a mode gate reads
+    static bool isRandModeGate(const AstNodeExpr* exprp, bool allowStatic) {
         const AstDynArraySel* const atp = VN_CAST(exprp, DynArraySel);
         if (!atp) return false;
         const AstVar* varp = nullptr;
@@ -2507,8 +2513,27 @@ class ConstraintExprVisitor final : public VNVisitor {
             varp = memberRefp->varp();
         }
         if (!varp) return false;
-        const AstClass* const classp = VN_CAST(varp->user2p(), Class);
-        return classp && classp->user2p() == varp;
+        const AstClass* const classp = VN_AS(varp->user2p(), Class);
+        return classp->user2p() == varp || allowStatic;
+    }
+    // Whether a frozen static element can be read as its value without exposing another bug:
+    // fixed arrays at known constant indices, not under a select at a solved position
+    bool isStaticFrozenReadable(const AstNodeExpr* origp) const {
+        if (m_inRandSel || !origp->dtypep()->skipRefp()->isIntegralOrPacked()) return false;
+        const AstNodeExpr* exprp = origp;
+        while (const AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+            const AstConst* const constp = VN_CAST(selp->bitp(), Const);
+            if (!constp || constp->num().isAnyXZ()) return false;
+            exprp = selp->fromp();
+        }
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        // A static named like a rand variable of another class shares its solver variable
+        if (exprp == origp || !refp || m_modeVars.isSharedRandName(refp->varp()->name())) {
+            return false;
+        }
+        // Designs where the solve this read makes possible would show another bug
+        return !m_modeVars.argListCalls() && !(m_inSoft && m_modeVars.disableSofts())
+               && !m_modeVars.objectModeCalls();
     }
     // Lift a rand_mode Cond above the (select ...) chain of a frozen array element.
     bool hoistRandModeOverSelectAndMember(AstSFormatF* newp, AstNodeExpr* origp) {
@@ -2518,6 +2543,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Walk nested "(select %s %s)" frames down to a mode-gating AstCond
         std::vector<AstSFormatF*> frames;
         AstCond* modeCondp = nullptr;
+        const bool staticGate = isStaticFrozenReadable(origp);
         for (AstSFormatF* curp = newp;
              curp
              && (curp->name() == "(select %s %s)" || curp->name() == "%s.%s"
@@ -2525,7 +2551,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstNodeExpr* const firstp = curp->exprsp();
             frames.push_back(curp);
             if (AstCond* const condp = VN_CAST(firstp, Cond)) {
-                if (isRandModeGate(condp->condp())) modeCondp = condp;
+                if (isRandModeGate(condp->condp(), staticGate)) modeCondp = condp;
                 break;
             }
             curp = VN_CAST(firstp, SFormatF);
@@ -3641,12 +3667,14 @@ public:
                                    std::set<std::string>& writtenVars,
                                    std::unordered_map<const AstVar*, uint32_t>& softVarIds,
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
+                                   const RandModeVars& modeVars,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
                                    AstNodeFTask* prepareConstrainedArraysp = nullptr,
                                    const std::unordered_set<const AstVar*>* classSizedArraysp
                                    = nullptr)
-        : m_classp{classp}
+        : m_modeVars{modeVars}
+        , m_classp{classp}
         , m_inlineInitBlockp{inlineInitp}
         , m_memberrefInitTaskp{memberrefInitTaskp}
         , m_genp{genp}
@@ -5019,6 +5047,7 @@ public:
                                           m_softVarIds,
                                           &m_uniqueConstraintId,
                                           m_uniqueNames,
+                                          m_modeVars,
                                           randomizep,
                                           &sizeArrays,
                                           prepareArraysTaskp,
@@ -5295,10 +5324,10 @@ public:
         // class-level size-constrained arrays.
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
-        ConstraintExprVisitor{classp,        m_memberMap,  holderp->declsp(),
-                              setupBlockp,   localGenp,    randModeVarp,
-                              m_writtenVars, m_softVarIds, &m_uniqueConstraintId,
-                              m_uniqueNames, nullptr,      &allSizeArrays};
+        ConstraintExprVisitor{
+            classp,       m_memberMap,   holderp->declsp(), setupBlockp,           localGenp,
+            randModeVarp, m_writtenVars, m_softVarIds,      &m_uniqueConstraintId, m_uniqueNames,
+            m_modeVars,   nullptr,       &allSizeArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -5463,6 +5492,7 @@ public:
                                   m_softVarIds,
                                   &m_uniqueConstraintId,
                                   m_uniqueNames,
+                                  m_modeVars,
                                   nullptr};
             SmtUtil::replaceWithLowered(capturedClonep);
 
@@ -5673,9 +5703,10 @@ public:
     void lowerStdConstraints(AstBegin* setupBlockp, AstBegin* holderp, AstVar* stdrandp) {
         setupBlockp->addStmtsp(holderp);
         expandUniqueElementList(holderp->declsp());
-        ConstraintExprVisitor{
-            nullptr,       m_memberMap,  holderp->declsp(),     setupBlockp,   stdrandp, nullptr,
-            m_writtenVars, m_softVarIds, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+        ConstraintExprVisitor{nullptr,       m_memberMap,  holderp->declsp(),
+                              setupBlockp,   stdrandp,     nullptr,
+                              m_writtenVars, m_softVarIds, &m_uniqueConstraintId,
+                              m_uniqueNames, m_modeVars,   nullptr};
         SmtUtil::replaceWithLowered(holderp);
     }
     AstNodeExpr* lowerCheckOnly(AstClass* classp, AstFunc* funcp) override {

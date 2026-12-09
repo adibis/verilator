@@ -30,6 +30,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class V3UniqueNames;
@@ -63,6 +64,10 @@ class RandModeVars final {
     // Classes implementing an interface class, and extending none, that hold their own
     // randomization state
     std::unordered_set<const AstClass*> m_implementsRoots;
+    bool m_argListCalls = false;  // The design calls randomize() with arguments
+    bool m_disableSofts = false;  // The design has a disable soft
+    bool m_objectModeCalls = false;  // The design calls constraint_mode() or object rand_mode()
+    std::unordered_set<std::string> m_sharedRandNames;  // Rand names declared in several classes
 
 public:
     // METHODS
@@ -75,6 +80,14 @@ public:
     void addStaticRandModeVar(AstClass* classp, AstVar* varp) {
         m_staticRandModeVars.emplace(classp, varp);
     }
+    void argListCalls(bool flag) { m_argListCalls = flag; }
+    bool argListCalls() const { return m_argListCalls; }
+    void disableSofts(bool flag) { m_disableSofts = flag; }
+    bool disableSofts() const { return m_disableSofts; }
+    void objectModeCalls(bool flag) { m_objectModeCalls = flag; }
+    bool objectModeCalls() const { return m_objectModeCalls; }
+    void addSharedRandName(const std::string& name) { m_sharedRandNames.insert(name); }
+    bool isSharedRandName(const std::string& name) const { return m_sharedRandNames.count(name); }
     // Static constraint_mode array of classp, or of its nearest base class with one
     AstVar* staticConstraintModeVarp(AstClass* classp) const VL_MT_DISABLED;
     // Static rand_mode array of classp, or of its nearest base class with one
