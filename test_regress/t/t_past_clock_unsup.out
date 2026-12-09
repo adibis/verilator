@@ -1,0 +1,22 @@
+%Error-UNSUPPORTED: t/t_past_clock_unsup.v:13:15: Unsupported: sampled value function in the expression of a $past with a clocking event argument
+                                                : ... note: In instance 't'
+   13 |     if ($past($past(d), 1, , @(posedge clk))) $stop;   
+      |               ^~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_past_clock_unsup.v:14:15: Unsupported: sampled value function in the expression of a $past with a clocking event argument
+                                                : ... note: In instance 't'
+   14 |     if ($past($rose(d), 1, , @(posedge clk))) $stop;   
+      |               ^~~~~
+%Error-UNSUPPORTED: t/t_past_clock_unsup.v:15:15: Unsupported: sampled value function in the expression of a $past with a clocking event argument
+                                                : ... note: In instance 't'
+   15 |     if ($past($fell(d), 1, , @(posedge clk))) $stop;   
+      |               ^~~~~
+%Error-UNSUPPORTED: t/t_past_clock_unsup.v:16:15: Unsupported: sampled value function in the expression of a $past with a clocking event argument
+                                                : ... note: In instance 't'
+   16 |     if ($past($stable(d), 1, , @(posedge clk))) $stop;   
+      |               ^~~~~~~
+%Error-UNSUPPORTED: t/t_past_clock_unsup.v:21:14: Unsupported: $past clocking event argument in a class method
+                                                : ... note: In instance 't'
+   21 |       return $past(t.d, 1, , @(posedge t.clk));   
+      |              ^~~~~
+%Error: Exiting due to

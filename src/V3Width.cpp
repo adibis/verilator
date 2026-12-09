@@ -392,6 +392,7 @@ class WidthVisitor final : public VNVisitor {
     std::vector<AstVar*> m_splitIfaceArrayVarps;  // Interface arrays split by V3Param
     const AstEnumItem* m_enumItemp = nullptr;  // Current enum item
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
+    const AstPast* m_clockArgPastp = nullptr;  // $past with a clocking event argument
     AstProperty* m_propertyp = nullptr;  // Current property
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
@@ -1950,9 +1951,16 @@ class WidthVisitor final : public VNVisitor {
                           "Unsupported/Illegal: empty queue ('{}') in this context");
         }
     }
+    void unsupSampledInClockArgPast(const AstNodeExpr* nodep) {
+        if (m_clockArgPastp) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: sampled value function in the expression"
+                                         " of a $past with a clocking event argument");
+        }
+    }
     void visit(AstFell* nodep) override {
         assertAtExpr(nodep);
         if (m_vup->prelim()) {
+            unsupSampledInClockArgPast(nodep);
             iterateCheckSizedSelf(nodep, "LHS", nodep->exprp(), SELF, BOTH,
                                   /* deferUntyped */ true);
             userIterate(nodep->sentreep(), nullptr);
@@ -1979,6 +1987,13 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstPast* nodep) override {
         assertAtExpr(nodep);
         if (m_vup->prelim()) {
+            unsupSampledInClockArgPast(nodep);
+            if (nodep->clockArg() && m_ftaskp && m_ftaskp->classMethod()) {
+                nodep->v3warn(E_UNSUPPORTED,
+                              "Unsupported: $past clocking event argument in a class method");
+            }
+            VL_RESTORER(m_clockArgPastp);
+            if (nodep->clockArg()) m_clockArgPastp = nodep;
             iterateCheckSizedSelf(nodep, "LHS", nodep->exprp(), SELF, BOTH,
                                   /* deferUntyped */ true);
             nodep->dtypeFrom(nodep->exprp());
@@ -2152,6 +2167,7 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstRose* nodep) override {
         assertAtExpr(nodep);
         if (m_vup->prelim()) {
+            unsupSampledInClockArgPast(nodep);
             iterateCheckSizedSelf(nodep, "LHS", nodep->exprp(), SELF, BOTH,
                                   /* deferUntyped */ true);
             userIterate(nodep->sentreep(), nullptr);
@@ -2220,6 +2236,7 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstStable* nodep) override {
         assertAtExpr(nodep);
         if (m_vup->prelim()) {
+            unsupSampledInClockArgPast(nodep);
             iterateCheckSizedSelf(nodep, "LHS", nodep->exprp(), SELF, BOTH,
                                   /* deferUntyped */ true);
             userIterate(nodep->sentreep(), nullptr);
