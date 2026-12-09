@@ -8200,7 +8200,7 @@ class WidthVisitor final : public VNVisitor {
             // may change an argument's data type. Plus need them for runtime formats
             VFormatAttr formatAttr = VFormatAttr::UNSIGNED;
             AstNodeDType* const dtypep = argp->dtypep()->skipRefp();
-            if (dtypep->isDouble()) {
+            if (VN_IS(dtypep, BasicDType) && dtypep->isDouble()) {
                 formatAttr = VFormatAttr::DOUBLE;
             } else if (dtypep->isString() && !VN_IS(dtypep, UnpackArrayDType)) {
                 formatAttr = VFormatAttr::STRING;
@@ -10365,7 +10365,7 @@ class WidthVisitor final : public VNVisitor {
                 ch = std::tolower(ch);
                 switch (ch) {
                 case '?':  // Unspecified by user, guess
-                    if (dtypep->isDouble()) {
+                    if (VN_IS(dtypep, BasicDType) && dtypep->isDouble()) {
                         ch = 'g';
                     } else if (dtypep->isString()) {
                         ch = 's';
@@ -10382,7 +10382,9 @@ class WidthVisitor final : public VNVisitor {
                 case 'd':
                     if (subargp) {
                         checkFormatNumericArg(subargp, ch);
-                        if (subargp->isDouble()) spliceCvtS(subargp, true, 64);
+                        if (VN_IS(dtypep, BasicDType) && dtypep->isDouble()) {
+                            spliceCvtS(subargp, true, 64);
+                        }
                         argp = nextp;
                     }
                     break;

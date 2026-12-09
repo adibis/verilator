@@ -741,12 +741,15 @@ private:
         }
     }
 
-    string toStringRecurse(AstNodeExpr* valuep) {
+    string toStringRecurse(AstNodeExpr* valuep, bool realArray = false) {
         // Return string representation of a value, or clearOptimizable
         if (const AstConst* const avaluep = VN_CAST(valuep, Const)) {
             // A string prints quoted, as at run time
             if (valuep->isString()) {
                 return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::STRING});
+            }
+            if (realArray) {
+                return avaluep->num().displayed(valuep, "%p", VFormatAttr{VFormatAttr::DOUBLE});
             }
             return "'h"s + avaluep->num().displayed(valuep, "%0x");
         }
@@ -756,7 +759,7 @@ private:
             const AstUnpackArrayDType* const dtypep
                 = VN_AS(valuep->dtypep()->skipRefp(), UnpackArrayDType);
             for (int n = 0; n < dtypep->elementsConst(); ++n) {
-                result += comma + toStringRecurse(avaluep->valuep(n));
+                result += comma + toStringRecurse(avaluep->valuep(n), realArray);
                 comma = ", ";
             }
             result += "}";
@@ -1939,7 +1942,10 @@ private:
         checkNodeInfo(nodep);
         iterateChildrenConst(nodep);
         if (m_checkOnly || !optimizable()) return;
-        const std::string result = toStringRecurse(fetchValue(nodep->lhsp()));
+        // A real operand here is an array of reals converted for display, whose elements print
+        // as reals as at run time
+        const std::string result
+            = toStringRecurse(fetchValue(nodep->lhsp()), nodep->lhsp()->isDouble());
         if (!optimizable()) return;
         AstConst* const resultConstp = new AstConst{nodep->fileline(), AstConst::String{}, result};
         setValue(nodep, resultConstp);
