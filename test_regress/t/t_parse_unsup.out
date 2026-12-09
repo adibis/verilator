@@ -47,22 +47,19 @@
 %Error-UNSUPPORTED: t/t_parse_unsup.v:44:11: Unsupported: Verilog 1995 gate primitive: tranif0
    44 |   tranif0 (a, b, c);
       |           ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:45:8: Unsupported: Verilog 1995 gate primitive: cmos
-   45 |   cmos (a, b, c, d);
-      |        ^
+%Error-UNSUPPORTED: t/t_parse_unsup.v:49:13: Unsupported: with[] stream expression
+   49 |     {>>{arr with [1]}} = x;
+      |             ^~~~
 %Error-UNSUPPORTED: t/t_parse_unsup.v:50:13: Unsupported: with[] stream expression
-   50 |     {>>{arr with [1]}} = x;
+   50 |     {>>{arr with [1:2]}} = x;
       |             ^~~~
 %Error-UNSUPPORTED: t/t_parse_unsup.v:51:13: Unsupported: with[] stream expression
-   51 |     {>>{arr with [1:2]}} = x;
+   51 |     {>>{arr with [1+:2]}} = x;
       |             ^~~~
 %Error-UNSUPPORTED: t/t_parse_unsup.v:52:13: Unsupported: with[] stream expression
-   52 |     {>>{arr with [1+:2]}} = x;
+   52 |     {>>{arr with [3-:2]}} = x;
       |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:53:13: Unsupported: with[] stream expression
-   53 |     {>>{arr with [3-:2]}} = x;
-      |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:54:9: Unsupported: repeat event control
-   54 |     x = repeat (2) @(posedge clk) 1;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:53:9: Unsupported: repeat event control
+   53 |     x = repeat (2) @(posedge clk) 1;
       |         ^~~~~~
 %Error: Exiting due to
