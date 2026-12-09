@@ -153,6 +153,28 @@ class RandNestedStructIndexTest;
   constraint c_deep { deep[idx + 1].mid.inner.tag == 4'h6; }
 endclass
 
+// Non-random index expressions into queue and dynamic array element members
+typedef struct {rand bit [6:0] x;} StateIdxElem;
+
+class StateIdxItem;
+  rand bit [6:0] x;
+endclass
+
+class StateIdxExprTest;
+  int k = 0;
+  rand StateIdxElem sq[$];
+  rand StateIdxItem dh[];
+  constraint c {
+    sq[k + 1].x == 7'd5;
+    dh[k * 2 + 1].x == 7'd6;
+  }
+  function new;
+    sq = '{'{7'd1}, '{7'd2}};
+    dh = new[2];
+    foreach (dh[i]) dh[i] = new;
+  endfunction
+endclass
+
 module t;
   initial begin
     int randomize_result;
@@ -228,6 +250,13 @@ module t;
       `checkd(randomize_result, 1);
       `checkd(sobj.arr[sobj.idx].inner.tag, 4'h5);
       `checkd(sobj.deep[sobj.idx + 1].mid.inner.tag, 4'h6);
+    end
+    begin
+      automatic StateIdxExprTest eobj = new;
+      randomize_result = eobj.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(eobj.sq[1].x, 5);
+      `checkd(eobj.dh[1].x, 6);
     end
     $write("*-* All Finished *-*\n");
     $finish;

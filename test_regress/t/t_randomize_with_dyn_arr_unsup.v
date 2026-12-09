@@ -36,11 +36,23 @@ class Cls4;
   endtask
 endclass
 
+typedef struct {rand bit [6:0] x;} pair_t;
+
+class StateQueue;
+  rand int idx;
+  pair_t st[$];
+  rand bit [6:0] probe;
+  constraint c {probe == st[idx].x;}
+endclass
+
 module t;
   Cls4 c4;
+  StateQueue sq;
   initial begin
     c4 = new;
     c4.body();
+    sq = new;
+    void'(sq.randomize());
     $write("*-* All Finished *-*\n");
     $finish;
   end
