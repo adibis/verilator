@@ -251,6 +251,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     // constraint items either move their expressions into one or never iterate them.
     std::set<std::string>* m_constraintVarsp = nullptr;
     bool m_constraintMatchByText = false;  // Current soft constraint is matched by text
+    std::unordered_set<const AstNode*> m_positives;  // Expressions only ever needed to hold
+    static constexpr int SMT_INDEX_WIDTH = 32;  // Solver index width of dynamic arrays, queues
 
     class NestedAccessPath final {
         AstMemberRef* m_topNestedArrayMemberRefp
@@ -1091,17 +1093,67 @@ class ConstraintExprVisitor final : public VNVisitor {
         return m_classp && varp->lifetime().isStatic() && declClassp
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
+    // Mark the expressions the constraint only ever needs to hold: its own, and from those the
+    // operands of conjunctions and disjunctions and the values of conditions
+    void markPositive(const AstNode* nodep) {
+        m_positives.emplace(nodep);
+        const AstNodeBiop* const biopp = VN_CAST(nodep, NodeBiop);
+        if (biopp && (VN_IS(biopp, LogAnd) || VN_IS(biopp, LogOr))) {
+            markPositive(biopp->lhsp());
+            markPositive(biopp->rhsp());
+        } else if (const AstCond* const condp = VN_CAST(nodep, Cond)) {
+            markPositive(condp->thenp());
+            markPositive(condp->elsep());
+        }
+    }
+    // A variable of the solve, or a member of one, that rand_mode cannot make state
+    static bool isSolverVarRef(const AstNode* nodep) {
+        const AstVarRef* const refp = VN_CAST(nodep, VarRef);
+        const AstMemberRef* const memberRefp = VN_CAST(nodep, MemberRef);
+        const AstVar* const varp = refp ? refp->varp() : memberRefp ? memberRefp->varp() : nullptr;
+        return varp && nodep->user1() && !RandomizeMode{.asUQuad = varp->user1()}.usesMode;
+    }
+    // Add the operands of an expression whose solver text is exact although they are not integral:
+    // the array and key of an element (the array at a random index only if it is a solver array),
+    // the struct or object of a member, the array of size() or sum(), and solver arrays a positive
+    // '==' compares
+    void addExactOperands(const AstNodeExpr* nodep,
+                          std::unordered_set<const AstNode*>& exactsr) const {
+        if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+            if (!selp->bitp()->user1() || isSolverVarRef(selp->fromp())) {
+                exactsr.emplace(selp->fromp());
+            }
+            exactsr.emplace(selp->bitp());
+        } else if (const AstStructSel* const structSelp = VN_CAST(nodep, StructSel)) {
+            exactsr.emplace(structSelp->fromp());
+        } else if (const AstMemberRef* const memberRefp = VN_CAST(nodep, MemberRef)) {
+            exactsr.emplace(memberRefp->fromp());
+        } else if (const AstCMethodHard* const methodp = VN_CAST(nodep, CMethodHard)) {
+            if (methodp->method() == VCMethod::DYN_SIZE
+                || methodp->method() == VCMethod::ARRAY_R_SUM) {
+                exactsr.emplace(methodp->fromp());
+            }
+        } else if (const AstEq* const eqp = VN_CAST(nodep, Eq)) {
+            if (m_positives.count(eqp) && isSolverVarRef(eqp->lhsp())
+                && isSolverVarRef(eqp->rhsp())) {
+                exactsr.emplace(eqp->lhsp());
+                exactsr.emplace(eqp->rhsp());
+            }
+        }
+    }
     // Reads a soft constraint emitted on its own before it is lowered. It keeps substring
     // matching where the solver text of an operand is not exact, and it also references the
     // variables it reads before the solve, such as dist weights, which never reach the solver path
     class SoftOperandVisitor final : public VNVisitorConst {
         ConstraintExprVisitor& m_parent;  // Visitor lowering the constraint
+        std::unordered_set<const AstNode*> m_exacts;  // Operands whose solver text is exact
         void visit(AstNode* nodep) override {
             if (const AstNodeExpr* const exprp = VN_CAST(nodep, NodeExpr)) {
-                if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked()) {
+                m_parent.addExactOperands(exprp, m_exacts);
+                if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked() && !m_exacts.count(exprp)) {
                     m_parent.m_constraintMatchByText = true;
                 }
-                if (const AstVar* const varp = randVarp(exprp)) {
+                if (const AstVar* const varp = randPathVarp(exprp)) {
                     m_parent.m_softIdsp->insert(m_parent.softVarId(varp));
                 }
             }
@@ -1114,13 +1166,17 @@ class ConstraintExprVisitor final : public VNVisitor {
             iterateConst(exprp);
         }
     };
-    // The variable of a reference, if it is a rand variable that is not a handle
-    static const AstVar* randVarp(const AstNodeExpr* exprp) {
+    // The variable of a variable or member path through rand handles, if it is a rand variable
+    // that is not a handle
+    static const AstVar* randPathVarp(const AstNodeExpr* exprp, bool leaf = true) {
+        const AstMemberRef* const memberRefp = VN_CAST(exprp, MemberRef);
         const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
-        if (!refp || !refp->varp()->isRand()) return nullptr;
-        const AstNodeDType* dtypep = refp->varp()->dtypep()->skipRefp();
+        const AstVar* const varp = memberRefp ? memberRefp->varp() : refp ? refp->varp() : nullptr;
+        if (!varp || !varp->isRand()) return nullptr;
+        const AstNodeDType* dtypep = varp->dtypep()->skipRefp();
         while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
-        return VN_IS(dtypep, ClassRefDType) ? nullptr : refp->varp();
+        if (leaf && VN_IS(dtypep, ClassRefDType)) return nullptr;
+        return !memberRefp || randPathVarp(memberRefp->fromp(), false) ? varp : nullptr;
     }
 
     AstBegin* getInitp(AstVar* const varp, const bool memberrefOrStructSel,
@@ -1468,6 +1524,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         const bool indexIsRand = nodep->bitp()->exists([](const AstNodeVarRef* const vrefp) {
             return vrefp->varp()->rand().isRandomizable();
         });
+        // Keeps substring matching where the solver text of a random index of another width
+        // than the array's index is not exact
+        if (nodep->bitp()->user1() && nodep->bitp()->width() != SMT_INDEX_WIDTH) {
+            m_constraintMatchByText = true;
+        }
         if (nodep->fromp()->user1()) {
             // Queue/dynamic element: pre-edit clone for the rand_mode hoist, non-rand index
             // only. A std::randomize() with-clause argument carries no rand qualifier of its
@@ -1676,11 +1737,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         UASSERT_OBJ(m_constraintVarsp, nodep,
                     "Variable reference outside a constraint expression");
         if (nodep->user1()) m_constraintVarsp->insert(smtName);
-        if (memberRefp) {
-            // Keeps substring matching for members, whose paths are formatted at run time
-            m_constraintMatchByText = true;
-            varp = memberRefp->varp();
-        }
+        // Keeps substring matching where the path is formatted at run time
+        if (m_nestedAccessp) m_constraintMatchByText = true;
+
+        if (memberRefp) varp = memberRefp->varp();
         if (m_softIdsp && nodep->user1()) m_softIdsp->insert(softVarId(varp));
         // The SMT translation assumes bit-vector operands and does not
         // type-check; embedding a real value produces a malformed width.
@@ -3358,7 +3418,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
-        if (nodep->isSoft() && !m_wantSingle) SoftOperandVisitor{*this, nodep->exprp()};
+        VL_RESTORER_CLEAR(m_positives);
+        if (nodep->isSoft() && !m_wantSingle) {
+            markPositive(nodep->exprp());
+            SoftOperandVisitor{*this, nodep->exprp()};
+        }
         VL_RESTORER(m_elementsExistp);
         VL_RESTORER_CLEAR(m_pathGuards);
         m_elementsExistp = nullptr;
@@ -3559,6 +3623,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                 AstNodeDType* elemDtp = arrVarp->dtypep()->skipRefp()->subDTypep();
                 const int elemWidth = elemDtp->width();
                 const int hexDigits = (elemWidth + 3) / 4;
+                // Keeps substring matching where the solver text of an empty array's value
+                // (wider than an element) is not exact
+                if (hexDigits * 4 != elemWidth) m_constraintMatchByText = true;
 
                 // The zero of an empty array that no size() constrains, exact in a hard constraint
                 const bool exactZero = elemWidth % 4 && !m_inSoft && !m_sizedVarps.count(arrVarp);
@@ -3838,9 +3905,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         } else if (const AstMemberRef* const memberRefp = VN_CAST(nodep->exprp(), MemberRef)) {
             varName = SmtUtil::varName(memberRefp->name());
         } else {
-            nodep->v3fatalSrc("Unexpected expression type in disable soft");
+            nodep->exprp()->v3warn(
+                E_UNSUPPORTED, "Unsupported: disable soft of an element, member or bit select");
         }
-        const AstVar* const varp = randVarp(nodep->exprp());
+        const AstVar* const varp = randPathVarp(nodep->exprp());
         AstCMethodHard* const callp = new AstCMethodHard{
             nodep->fileline(),
             new AstVarRef{nodep->fileline(), VN_AS(m_genp->user2p(), NodeModule), m_genp,
