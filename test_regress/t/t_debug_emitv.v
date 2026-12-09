@@ -313,6 +313,7 @@ module t (/*AUTOARG*/
     begin //unnamed
       for (int i = 0; i < 3; ++i) begin
         other = f(i);
+        other = (other += 1);
         $display("stmt %d %d", i, other);
         t();
       end

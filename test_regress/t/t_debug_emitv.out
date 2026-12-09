@@ -227,6 +227,10 @@ module t;
                     while ((i < 32'sh3)) begin
                         begin
                             other = f(i);
+                            other = $_EXPRSTMT(
+                                other = (other + 32'sh1);
+                                , other);
+                            ;
                             $display("stmt %d %d", 
                                      i, other);
                             t();

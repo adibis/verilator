@@ -377,6 +377,7 @@ class WidthVisitor final : public VNVisitor {
     V3UniqueNames m_insideTempNames;  // For generating unique temporary variable names for
                                       // `inside` expressions
     V3UniqueNames m_bitstreamTempNames;  // Impure values in bit-stream casts
+    V3UniqueNames m_assignTempNames;  // Values of assignment expressions
     VMemberMap m_memberMap;  // Member names cached for fast lookup
     std::unordered_map<const AstModport*, std::unordered_set<string>>
         m_modportNames;  // Names listed by each modport
@@ -417,6 +418,10 @@ class WidthVisitor final : public VNVisitor {
     std::vector<const AstWith*> m_methodWithps;  // Enclosing array method 'with's, innermost last
     std::unordered_set<const AstVar*> m_stdRandomizeVarps;  // Arguments of the std::randomize()
     bool m_inSoftConstraint = false;  // Iterating a soft constraint expression
+    bool m_inSolve = false;  // Iterating a constraint, whose selects keep their lowering
+    // Foreach loop variables, to the array and the dimension each iterates
+    std::unordered_map<const AstVar*, std::pair<const AstNodeExpr*, int>> m_foreachVars;
+    bool m_indexChecked = false;  // An index V3Unknown checks was found
     const AstFunc* m_funcp = nullptr;  // Current function
     const AstAttrOf* m_attrp = nullptr;  // Current attribute
     const AstNodeExpr* m_randomizeFromp = nullptr;  // Current randomize method call fromp
@@ -1606,12 +1611,68 @@ class WidthVisitor final : public VNVisitor {
         }
     }
 
+    // Whether the index is the loop variable of a foreach over this dimension, so in range
+    bool isForeachIndex(const AstArraySel* nodep) const {
+        const AstNodeExpr* indexp = nodep->bitp();
+        // A low index other than 0 is subtracted, or added when negative
+        if ((VN_IS(indexp, Sub) || VN_IS(indexp, Add))
+            && VN_IS(VN_AS(indexp, NodeBiop)->rhsp(), Const)) {
+            indexp = VN_AS(indexp, NodeBiop)->lhsp();
+        }
+        const AstVarRef* const refp = VN_CAST(indexp, VarRef);
+        const auto it = refp ? m_foreachVars.find(refp->varp()) : m_foreachVars.end();
+        if (it == m_foreachVars.end()) return false;
+        const AstNodeExpr* fromp = nodep->fromp();
+        for (int dim = it->second.second; dim > 0; --dim) {
+            const AstArraySel* const outerp = VN_CAST(fromp, ArraySel);
+            if (!outerp) return false;
+            fromp = outerp->fromp();
+        }
+        const AstNodeVarRef* const fromRefp = VN_CAST(fromp, NodeVarRef);
+        const AstNodeVarRef* const arrayRefp = VN_CAST(it->second.first, NodeVarRef);
+        return fromRefp && arrayRefp ? fromRefp->varp() == arrayRefp->varp()
+                                     : fromp->sameTree(it->second.first);
+    }
+    void signRebasedIndex(AstArraySel* nodep) {
+        const AstUnpackArrayDType* const adtypep
+            = VN_AS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        if (!adtypep->lo()) return;
+        // The index is self-determined (IEEE 1800-2023 11.5.1), then extended with its sign
+        AstNodeBiop* const rebasep = VN_CAST(nodep->bitp(), NodeBiop);
+        if (!rebasep || !rebasep->lhsp()->isSigned()) return;
+        userIterateAndNext(rebasep->lhsp(), WidthVP{SELF, BOTH}.p());
+        AstNodeExpr* const indexp = rebasep->lhsp();
+        if (indexp->width() >= VL_IDATASIZE) return;
+        VNRelinker relinker;
+        indexp->unlinkFrBack(&relinker);
+        AstExtendS* const extendp = new AstExtendS{indexp->fileline(), indexp, VL_IDATASIZE};
+        extendp->didWidth(true);
+        relinker.relink(extendp);
+    }
+    // A reference needs the element itself, so its indexes keep only their truncation
+    static void keepIndexTruncation(AstNodeExpr* exprp) {
+        while (true) {
+            if (AstArraySel* const selp = VN_CAST(exprp, ArraySel)) {
+                if (AstSel* const truncp = VN_CAST(selp->bitp(), Sel)) truncp->indexChecked(false);
+                exprp = selp->fromp();
+            } else if (AstStructSel* const structSelp = VN_CAST(exprp, StructSel)) {
+                exprp = structSelp->fromp();
+            } else if (AstMemberRef* const memberRefp = VN_CAST(exprp, MemberRef)) {
+                exprp = memberRefp->fromp();
+            } else {
+                return;
+            }
+        }
+    }
     void visit(AstArraySel* nodep) override {
         // Signed/Real: Output signed iff LHS signed/real; binary operator
         // Note by contrast, bit extract selects are unsigned
         // LSB is self-determined (IEEE 2012 11.5.1)
         assertAtExpr(nodep);
         if (m_vup->prelim()) {
+            // A non-zero low index is subtracted as an unsigned constant; where the index's value
+            // is checked, a signed index keeps its sign
+            if (!m_inSolve) signRebasedIndex(nodep);
             iterateCheckSizedSelf(nodep, "Bit select", nodep->bitp(), SELF, BOTH);
             userIterateAndNext(nodep->fromp(), WidthVP{SELF, BOTH}.p());
             // Element of a whole array of interfaces
@@ -1692,6 +1753,34 @@ class WidthVisitor final : public VNVisitor {
                         new AstConst{constp->fileline(), AstConst::Signed32{}, constp->toSInt()});
                     VL_DO_DANGLING(pushDeletep(constp), constp);
                 } else {
+                    // A wider variable index is truncated with its value kept, which V3Unknown
+                    // checks against the range (IEEE 1800-2023 7.4.6), as it does an index that
+                    // can pass the end of an array of non-basic elements, except in constraints,
+                    // force targets and event controls
+                    const int indexWidth = nodep->bitp()->width();
+                    const AstSel* const checkedp = VN_CAST(nodep->bitp(), Sel);
+                    const AstBasicDType* const elemBasicp
+                        = VN_CAST(adtypep->subDTypep()->skipRefp(), BasicDType);
+                    const bool canPassEnd
+                        = indexWidth > selwidth
+                          || (indexWidth == selwidth
+                              && static_cast<uint64_t>(adtypep->elementsConst())
+                                     < (1ULL << selwidth)
+                              && !elemBasicp && !(checkedp && checkedp->indexChecked()));
+                    // An index with side effects keeps its lowering, which may evaluate it
+                    // repeatedly
+                    if (canPassEnd && !VN_IS(nodep->bitp(), Const) && nodep->bitp()->isPure()
+                        && !m_inSolve && !VN_IS(m_writerp, AssignForce)
+                        && !VN_IS(m_writerp, Release) && !(elemBasicp && elemBasicp->isEvent())
+                        && !isForeachIndex(nodep)) {
+                        AstNodeExpr* const indexp = nodep->bitp()->unlinkFrBack();
+                        AstSel* const truncp = new AstSel{indexp->fileline(), indexp, 0,
+                                                          std::min(indexWidth, selwidth)};
+                        truncp->didWidth(true);
+                        truncp->indexChecked(true);
+                        m_indexChecked = true;
+                        nodep->bitp(truncp);
+                    }
                     const AstNodeExpr* const indexp = nodep->bitp();
                     widthCheckSized(nodep, "Extract Range", nodep->bitp(), selwidthDTypep,
                                     EXTEND_EXP, false /*NOWARN*/);
@@ -4515,6 +4604,8 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstNodeVarRef* nodep) override {
         if (nodep->didWidth()) return;
+        // A foreach loop variable is in range until the body writes it
+        if (nodep->access().isWriteOrRW()) m_foreachVars.erase(nodep->varp());
         if (!nodep->varp()) {
             if (m_paramsOnly && VN_IS(nodep, VarXRef)) {
                 checkConstantOrReplace(
@@ -5845,6 +5936,8 @@ class WidthVisitor final : public VNVisitor {
                     if (refp) m_stdRandomizeVarps.emplace(refp->varp());
                 }
             }
+            VL_RESTORER(m_inSolve);
+            if (!arrayMethod) m_inSolve = true;
             userIterate(withp, WidthVP{returnDtp, BOTH}.p());
             if (arrayMethod) m_methodWithps.pop_back();
             withp->unlinkFrBack();
@@ -8432,9 +8525,27 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstExprStmt* nodep) override {
         userIterateAndNext(nodep->stmtsp(), nullptr);
+        VL_RESTORER(m_indexChecked);
+        m_indexChecked = false;
         // expected result is same as parent's expected result
         userIterateAndNext(nodep->resultp(), m_vup);
         nodep->dtypeFrom(nodep->resultp());
+        // An assignment's value is the value assigned (IEEE 1800-2023 11.3.6), not the element
+        // read back, which reads none when its checked index is out of range
+        if (nodep->assignExpr() && m_indexChecked) {
+            AstAssign* const assignp = VN_AS(nodep->stmtsp(), Assign);
+            FileLine* const fl = nodep->fileline();
+            AstVar* const varp = makeTempVarp(m_assignTempNames.get(nodep), assignp->lhsp(),
+                                              assignp->lhsp()->dtypep());
+            AstAssign* const valuep = new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE},
+                                                    assignp->rhsp()->unlinkFrBack()};
+            valuep->dtypeFrom(varp);
+            assignp->addHereThisAsNext(valuep);
+            assignp->rhsp(new AstVarRef{fl, varp, VAccess::READ});
+            AstNodeExpr* const resultp = nodep->resultp();
+            resultp->replaceWith(new AstVarRef{fl, varp, VAccess::READ});
+            VL_DO_DANGLING(pushDeletep(resultp), resultp);
+        }
     }
     // Width the header of a foreach loop or constraint, returns false if 'nodep' was deleted
     bool widthForeachHeader(AstNode* nodep, const AstForeachHeader* headerp) {
@@ -8494,6 +8605,14 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstForeach* nodep) override {
         if (!widthForeachHeader(nodep, nodep->headerp())) return;
         // The parser validates we don't have "foreach (array[,,,])"
+        VL_RESTORER_COPY(m_foreachVars);
+        int dim = 0;
+        for (const AstNode* const argp : nodep->headerp()->elementspList()) {
+            if (const AstVar* const varp = VN_CAST(argp, Var)) {
+                m_foreachVars[varp] = {nodep->headerp()->fromp(), dim};
+            }
+            ++dim;
+        }
         userIterateAndNext(nodep->bodyp(), nullptr);
         VL_DO_DANGLING(V3Begin::convertToWhile(nodep), nodep);
     }
@@ -9526,7 +9645,9 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstConstraint* nodep) override {
         if (nodep->didWidth()) return;
         VL_RESTORER(m_constraintp);
+        VL_RESTORER(m_inSolve);
         m_constraintp = nodep;
+        m_inSolve = true;
         userIterateChildren(nodep, nullptr);
         nodep->didWidth(true);
     }
@@ -9923,6 +10044,7 @@ class WidthVisitor final : public VNVisitor {
                                                    ? ifaceCastable.isSameish()
                                                    : similarDTypeRecurse(portDTypep, pinDTypep);
                 const bool pinIsNull = VN_IS(pinp, Const) && VN_AS(pinp, Const)->num().isNull();
+                if (portp->isRef() || portp->isConstRef()) keepIndexTruncation(pinp);
                 if ((portp->isRef() || portp->isConstRef()) && !matchingRefDTypes) {
                     if (portIfacep) {
                         pinp->v3error("Ref virtual interface argument "
@@ -13329,6 +13451,7 @@ public:
         : m_enumTempNames{"__Venum"}
         , m_insideTempNames{"__VInside"}
         , m_bitstreamTempNames{"__Vbitstream"}
+        , m_assignTempNames{"__VassignValue"}
         , m_withp{withp}
         , m_unsupItemWithp{unsupItem ? withp : nullptr}
         , m_paramsOnly{paramsOnly}

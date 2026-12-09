@@ -1585,15 +1585,20 @@ class AstExprStmt final : public AstNodeExpr {
     // resultp is evaluated AFTER the statement(s).
     // @astgen op1 := stmtsp : List[AstNodeStmt]
     // @astgen op2 := resultp : AstNodeExpr
+    const bool m_assignExpr;  // An assignment expression, whose result reads back the target
 public:
-    AstExprStmt(FileLine* fl, AstNodeStmt* stmtsp, AstNodeExpr* resultp)
-        : ASTGEN_SUPER_ExprStmt(fl) {
+    AstExprStmt(FileLine* fl, AstNodeStmt* stmtsp, AstNodeExpr* resultp, bool assignExpr = false)
+        : ASTGEN_SUPER_ExprStmt(fl)
+        , m_assignExpr{assignExpr} {
         addStmtsp(stmtsp);
         this->resultp(resultp);
         dtypeFrom(resultp);
     }
     ASTGEN_MEMBERS_AstExprStmt;
+    void dump(std::ostream& str) const override;
+    void dumpJson(std::ostream& str) const override;
     // METHODS
+    bool assignExpr() const { return m_assignExpr; }
     string emitVerilog() override { V3ERROR_NA_RETURN(""); }
     string emitC() override { V3ERROR_NA_RETURN(""); }
     bool cleanOut() const override { return true; }
@@ -4322,6 +4327,7 @@ class AstSel final : public AstNodeBiop {
     int m_declElWidth;  // If a packed array, the number of bits per element
     // Selection width (!= this->width() from V3Clean onwards, != this->widthMin() in V3Width)
     int m_widthConst;
+    bool m_indexChecked = false;  // Truncates an array index whose value V3Unknown checks
     bool m_indexTrunc = false;  // Truncates an array index to the array's index width
 
 public:
@@ -4363,7 +4369,8 @@ public:
     bool sizeMattersRhs() const override { return false; }
     bool sameNode(const AstNode* otherp) const override {
         const AstSel* const selp = VN_DBG_AS(otherp, Sel);
-        return widthConst() == selp->widthConst() && indexTrunc() == selp->indexTrunc();
+        return widthConst() == selp->widthConst() && indexChecked() == selp->indexChecked()
+               && indexTrunc() == selp->indexTrunc();
     }
     int instrCount() const override {
         return widthInstrs() * (VN_CAST(lsbp(), Const) ? 3 : 10) + 1;
@@ -4377,6 +4384,8 @@ public:
     void declRange(const VNumRange& flag) { m_declRange = flag; }
     int declElWidth() const { return m_declElWidth; }
     void declElWidth(int flag) { m_declElWidth = flag; }
+    bool indexChecked() const { return m_indexChecked; }
+    void indexChecked(bool flag) { m_indexChecked = flag; }
     bool indexTrunc() const { return m_indexTrunc; }
     void indexTrunc(bool flag) { m_indexTrunc = flag; }
 };
