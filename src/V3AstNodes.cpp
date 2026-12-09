@@ -5293,6 +5293,30 @@ const char* AstWildcardSel::broken() const {
     BROKEN_RTN(!VN_IS(fromp()->dtypep()->skipRefp(), WildcardArrayDType));
     return nullptr;
 }
+std::vector<AstLambdaArgRef*> AstWith::argRefps(AstNode* exprp) const {
+    class ArgRefVisitor final : public VNVisitorConst {
+        const AstWith* const m_withp;  // The 'with' whose arguments are collected
+        void visit(AstWith* nodep) override {
+            if (nodep->valueArgRefp()->name() == m_withp->valueArgRefp()->name()) return;
+            iterateAndNextConstNull(nodep->exprp());
+        }
+        void visit(AstLambdaArgRef* nodep) override {
+            if (nodep->name() == m_withp->valueArgRefp()->name()
+                || nodep->name() == m_withp->indexArgRefp()->name()) {
+                m_refps.push_back(nodep);
+            }
+        }
+        void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+    public:
+        std::vector<AstLambdaArgRef*> m_refps;  // The references found
+        ArgRefVisitor(const AstWith* withp, AstNode* exprp)
+            : m_withp{withp} {
+            iterateAndNextConstNull(exprp);
+        }
+    };
+    return ArgRefVisitor{this, exprp}.m_refps;
+}
 void AstWith::dump(std::ostream& str) const {
     Super::dump(str);
     if (m_restricted) {

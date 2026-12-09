@@ -114,6 +114,51 @@ module t;
     i = q.xor with (item + 1);
     `checkh(i, 32'hb);
 
+    begin
+      int qm[$], qr[$], m[int];
+      int um[1:3], d[3:1], n[-2:1], ng[0:-1];
+      bit [6:0] up[3:5], dn[5:3];
+      longint s;
+      qm = '{7, 20, 9};
+      um = '{7, 20, 9};
+      d = '{7, 8, 9};
+      n = '{4, 5, 6, 7};
+      ng = '{5, 6};
+      m[0] = 1;
+      up = '{1, 2, 3};
+      dn = '{1, 2, 3};
+      qr = qm.max() with ((item.index - 1) < 0 ? 0 : item);
+      `checkp(qr, "'{'h14}");
+      qr = um.min() with (item.index == 2 ? 0 : item);
+      `checkp(qr, "'{'h14}");
+      qr = um.unique() with (item.index < 3);
+      `checkp(qr, "'{'h7, 'h9}");
+      qr = um.unique();
+      `checkp(qr, "'{'h7, 'h14, 'h9}");
+      qr = um.min() with (real'(item));
+      `checkp(qr, "'{'h7}");
+      qr = um.find_index with (item.index == 3);
+      `checkp(qr, "'{'h3}");
+      qr = um.map with (item.index);
+      `checkp(qr, "'{'h1, 'h2, 'h3}");
+      i = d.xor with (item * item.index);
+      `checkh(i, 32'hc);
+      i = n.sum with (item * item.index);
+      `checkh(i, -32'sd6);
+      i = q.sum(x) with (q.sum with (x.index));
+      `checkh(i, 32'd50);
+      i = d.sum(e) with (qm.sum() with (item + e.index));
+      `checkh(i, 32'd126);
+      i = up.sum(u) with (dn.sum(d) with (u.index * d.index));
+      `checkh(i, 32'd144);
+      i = ng.sum(x) with (q.sum() with (x.index % 7));
+      `checkh(i, -32'sd5);
+      s = ng.sum(x) with (q.sum() with (longint'(x) * x.index));
+      `checkh(s, -64'sd30);
+      i = qm.sum(x) with (m.sum() with ((x.index - 1) < 0 ? 1 : 0));
+      `checkh(i, 32'd1);
+    end
+
     // map method
     q = '{1, 2, 3, 4, 5};
     qv = q.map() with (item * 2);

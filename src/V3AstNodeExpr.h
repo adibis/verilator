@@ -686,6 +686,9 @@ public:
     bool restricted() const { return m_restricted; }
     bool validated() const { return m_validated; }
     void validated(bool flag) { m_validated = flag; }
+    // References to this 'with''s arguments in 'exprp', its expression or a copy of it. A nested
+    // 'with' that declares the same name hides them.
+    std::vector<AstLambdaArgRef*> argRefps(AstNode* exprp) const;
     void addRestrictedName(const std::string& name) { m_restrictedNames.insert(name); }
     const std::set<std::string>& restrictedNames() const { return m_restrictedNames; }
     // True if 'name' binds into the randomize() target class.
