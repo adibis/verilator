@@ -486,6 +486,28 @@ class test_state_forms;
   endfunction
 endclass
 
+class test_low_index;
+  rand bit [3:0] a[1:3];
+  int t[8] = '{1, 2, 3, 4, 5, 6, 7, 8};
+  int v = 1;
+  int k = 18;
+  rand int y;
+  constraint c {
+    foreach (a[i]) a[i] <= 9;
+    a.sum(x) with (int'(x) + t[x.index]) == k;
+    y == a.sum(x) with (x.index + v);
+  }
+
+  function void verify();
+    int randomize_result;
+    randomize_result = randomize();
+    `checkd(randomize_result, 1);
+    `checkd(int'(a[1]) + int'(a[2]) + int'(a[3]), 9);
+    `checkd(t[1] + t[2] + t[3] + v, 10);
+    `checkd(y, 9);
+  endfunction
+endclass
+
 class test_inline;
   rand bit [3:0] a[3];
   rand bit [3:0] rl;
@@ -637,7 +659,9 @@ module t;
     repeat (10) forms_inst.verify();
     begin
       automatic test_index index_inst = new();
+      automatic test_low_index low_inst = new();
       repeat (5) index_inst.verify();
+      repeat (5) low_inst.verify();
     end
 
     // A random member read through the handle of the object being randomized
