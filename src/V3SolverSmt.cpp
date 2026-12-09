@@ -2057,6 +2057,14 @@ class ConstraintExprVisitor final : public VNVisitor {
         // Unless reached through rand class handles, a foreign static is a state variable
         // even when its rand_mode is used
         if ((!randMode.usesMode || foreignStatic) && editFormat(nodep)) return;
+        // The expansion of an array reduction 'with' puts the loop variable of an enclosing one
+        // in a nested 'with', where a class constraint's solver cannot take it
+        if (varp->isTemp() && !m_inlineInitBlockp) {
+            nodep->v3warn(E_UNSUPPORTED,
+                          "Unsupported: Array reduction 'with' nested in an array reduction 'with'"
+                          " in a constraint");
+            return;
+        }
 
         AstEnumDType* enumDtp = VN_CAST(varp->dtypep()->skipRefToEnump(), EnumDType);
         if (enumDtp && !m_nestedAccessp && m_rangeConstrainedEnums.emplace(smtName).second) {
