@@ -104,6 +104,41 @@ jobs:
             --suite ${{ inputs.suite }} \
             ${{ inputs.reloc && format('--reloc {0}/reloc', github.workspace) || '' }}
 
+      - name: Debug failed tests
+        if: ${{ steps.run-test.outcome == 'failure' && !cancelled() }}
+        working-directory: repo/test_regress
+        run: |
+          shopt -s nullglob
+          nproc; free -m; ulimit -a
+          for f in obj_*/t_*/vlt_sim.log; do
+            echo "::group::$f"
+            tail -n 300 "$f"
+            echo "::endgroup::"
+          done
+          for d in obj_*/t_*; do
+            b="$d/V$(basename "$d")"
+            if [ -x "$b" ]; then
+              for i in 1 2 3 4 5; do
+                rc=0
+                "$b" > "$d/rerun_$i.log" 2>&1 || rc=$?
+                echo "rerun $i of $b: rc=$rc"
+              done
+              echo "::group::$d/rerun_1.log"
+              tail -n 100 "$d/rerun_1.log"
+              echo "::endgroup::"
+            fi
+          done
+          sudo dmesg -T | tail -n 100 || true
+
+      - name: Upload failed test directories
+        if: ${{ steps.run-test.outcome == 'failure' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: failed-tests-${{ inputs.runs-on }}-${{ inputs.cc }}-${{ inputs.suite }}
+          path: ${{ github.workspace }}/repo/test_regress/obj_*/t_*
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Combine code coverage data
         if: ${{ inputs.dev-gcov }}
         run: |
