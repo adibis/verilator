@@ -30,4 +30,11 @@
 %Warning-CONSTRAINTIGN: t/t_constraint_red_arr_unsup.v:35:16: Unsupported: Array reduction constraint on dynamic array inside array or struct
    35 |     a + sc.arr.and() == 10;
       |                ^~~
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:48:25: Unsupported: Array reduction 'with' nested in an array reduction 'with' in a constraint
+   48 |   constraint red_c { dq.sum() with (item * bb.sum(y) with (y)) == k; }
+      |                         ^~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:49:30: Unsupported: Array reduction 'with' nested in an array reduction 'with' in a constraint
+   49 |   constraint red_d { soft dq.sum() with (item * bb.sum(y) with (y)) == k; }
+      |                              ^~~
 %Error: Exiting due to
