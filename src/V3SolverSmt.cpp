@@ -2837,7 +2837,15 @@ class ConstraintExprVisitor final : public VNVisitor {
             if (withp) {
                 // With 'with' clause: evaluate expression for each element
                 const bool randArr = nodep->fromp()->user1();
-                AstNodeExpr* const idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
+                // Unpacked selects are zero-based
+                AstNodeExpr* idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
+                const AstUnpackArrayDType* const adtypep
+                    = VN_CAST(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+                if (const uint32_t lo = adtypep ? adtypep->lo() : 0) {
+                    idxRefp = new AstSub{fl, idxRefp,
+                                         new AstConst{fl, AstConst::WidthedValue{}, 32, lo}};
+                    idxRefp->dtypeSetInt();
+                }
                 AstNodeExpr* const elemSelp = newSel(fl, nodep->fromp()->unlinkFrBack(), idxRefp);
                 elemSelp->user1(randArr);
 
