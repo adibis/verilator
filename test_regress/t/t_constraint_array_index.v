@@ -177,6 +177,33 @@ class Test15_EmptyAndNotEmptyArray;
   }
 endclass
 
+// Test: Constant index past the end of an array reads its default
+class Test16_ConstOutOfRange;
+  int st[3] = '{3, 5, 7};
+  rand int x;
+  rand bit [3:0] r[3];
+  rand bit [3:0] r2[2][3];
+  rand logic [3:0] lr[3];
+  // verilator lint_off SELRANGE
+  constraint c {
+    x == st[4];
+    r[4] == 0;
+    r[0] == 5;
+    r2[1][4] == 0;
+    r2[1][0] == 6;
+    lr[1] == 3;
+  }
+  // verilator lint_on SELRANGE
+endclass
+
+// Test: A random element past the end cannot be chosen to satisfy a constraint
+class Test17_ConstOutOfRangeUnsat;
+  rand bit [3:0] r[3];
+  // verilator lint_off SELRANGE
+  constraint c {r[4] == 5;}
+  // verilator lint_on SELRANGE
+endclass
+
 module t;
   initial begin
     Test1_BasicIndex t1;
@@ -194,6 +221,8 @@ module t;
     Test13_VeryLargeArray t13;
     Test14_EmptyArray t14;
     Test15_EmptyAndNotEmptyArray t15;
+    Test16_ConstOutOfRange t16;
+    Test17_ConstOutOfRangeUnsat t17;
     int i;
 
     // Test: Basic index
@@ -273,6 +302,17 @@ module t;
     foreach (t15.notEmpty[i]) begin
         `checkd(t15.notEmpty[i], 'hDEADBEEF);
     end
+
+    // Test: Constant index out of range
+    t16 = new;
+    i = t16.randomize();
+    `checkd(i, 1)
+    `checkd(t16.x, 0)
+    `checkd(t16.r[0], 5)
+    `checkd(t16.r2[1][0], 6)
+    t17 = new;
+    i = t17.randomize();
+    `checkd(i, 0)
 
     $write("*-* All Finished *-*\n");
     $finish;

@@ -3126,6 +3126,19 @@ class ConstraintExprVisitor final : public VNVisitor {
     void visit(AstArraySel* nodep) override {
         if (editFormat(nodep)) return;
         FileLine* const fl = nodep->fileline();
+        // A two-state element at a constant index past the end reads zero (IEEE 1800-2023 7.4.6)
+        const AstConst* const constp = VN_CAST(nodep->bitp(), Const);
+        const AstBasicDType* const basicp = VN_CAST(nodep->dtypep()->skipRefp(), BasicDType);
+        if (constp && basicp && !basicp->isFourstate()
+            && constp->toUQuad() >= static_cast<uint64_t>(
+                   VN_AS(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType)
+                       ->elementsConst())) {
+            AstConst* const zerop = new AstConst{fl, AstConst::WidthedValue{}, nodep->width(), 0};
+            nodep->replaceWith(zerop);
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+            iterate(zerop);
+            return;
+        }
         VNRelinker handle;
         // Check if index actually references a rand variable (not just user1,
         // which can be over-marked in sum/with expansion contexts). A

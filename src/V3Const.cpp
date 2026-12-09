@@ -3417,6 +3417,12 @@ class ConstVisitor final : public VNVisitor {
         iterateChildren(nodep);
     }
 
+    // An index that is x/z or out of range selects the default (IEEE 1800-2023 7.4.6)
+    static bool selectsDefault(const AstConsArray* consp, const AstConst* constp) {
+        return constp->num().isAnyXZ()
+               || constp->toUQuad() >= static_cast<uint64_t>(
+                      VN_AS(consp->dtypep()->skipRefp(), UnpackArrayDType)->elementsConst());
+    }
     void visit(AstArraySel* nodep) override {
         iterateAndNextNull(nodep->bitp());
         if (VN_IS(nodep->bitp(), Const)
@@ -3441,7 +3447,7 @@ class ConstVisitor final : public VNVisitor {
             const AstConsArray* const consp = VN_AS(nodep->fromp(), ConsArray);
             const AstConst* const bitp = VN_AS(nodep->bitp(), Const);
             AstNodeExpr* const defaultp
-                = bitp->num().isAnyXZ()
+                = selectsDefault(consp, bitp)
                       ? SimulateVisitor::defaultOf(nodep->fileline(), consp->dtypep()->subDTypep())
                       : nullptr;
             AstNodeExpr* const itemp = defaultp ? defaultp : consp->valuep(bitp->toUInt());
@@ -3509,7 +3515,7 @@ class ConstVisitor final : public VNVisitor {
             AstNodeExpr* selDefaultp = nullptr;
             if (consp && m_selp) {
                 if (const AstConst* const constp = VN_CAST(m_selp->bitp(), Const)) {
-                    if (constp->num().isAnyXZ()) {
+                    if (selectsDefault(consp, constp)) {
                         selDefaultp = SimulateVisitor::defaultOf(m_selp->fileline(),
                                                                  consp->dtypep()->subDTypep());
                         selItemp = selDefaultp;
