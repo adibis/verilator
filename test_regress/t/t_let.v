@@ -17,6 +17,7 @@ module t;
   let D(a, b) = 30 + a + b;
   let E(a = 1, b = 7) = 30 + a + b;
   let F(untyped a) = 30 + a;
+  let SAME(a) = a;
 
   initial begin
     if (A != 10) $stop;
@@ -32,6 +33,7 @@ module t;
     if (F(1) != (30 + 1)) $stop;
     if (Pkg::P != 11) $stop;
     if (Pkg::PP(6) != (30 + 6)) $stop;
+    if (SAME(5) != 5) $stop;
     $write("*-* All Finished *-*\n");
     $finish;
   end
