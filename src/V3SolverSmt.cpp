@@ -211,6 +211,9 @@ class ConstraintExprVisitor final : public VNVisitor {
     // Array variable and dimension that each index var of an enclosing constraint-foreach walks
     std::unordered_map<const AstVar*, std::pair<const AstVar*, int>> m_foreachDims;
     const AstVar* m_reduceItemVarp = nullptr;  // Loop var of a reduction reading only its items
+    const AstVar* m_reduceArrayp = nullptr;  // Array of the reduction whose items are lowered
+    const AstVar* m_reduceIdxp = nullptr;  // Loop variable of that reduction
+    bool m_inSoft = false;  // In a soft constraint, which a disable soft matches by its text
     // Solver variables named by constraints folded into a single expression (m_wantSingle)
     // by a top-level if; empty except between that fold and m_foldTakerp taking them over
     std::set<std::string> m_constraintVars;
@@ -1972,10 +1975,80 @@ class ConstraintExprVisitor final : public VNVisitor {
         nodep->replaceWith(new AstConst{nodep->fileline(), AstConst::String{}, ""});
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
+    // A random variable whose solver text is its value: an argument of std::randomize(), or of a
+    // class, a variable that is not randc or static, which a call either solves or keeps as it is
+    // (rand_mode, an argument list, or a non-rand variable named in one)
+    bool exactVariable(const AstVar* varp) const {
+        if (!m_classp) return varp->isStdRandomizeArg();
+        return !varp->rand().isRandC() && !varp->lifetime().isStatic();
+    }
+    // Whether a select position is the bit offset itself, made of state and such
+    // unsigned variables by operations whose solver text gives their exact value. A truncation,
+    // a sign extension or a subtraction, as the rebasing of a range or -: adds, can wrap.
+    bool exactPosition(const AstNodeExpr* nodep) const {
+        if (!nodep->user1()) return true;
+        if (nodep->isSigned()) return false;
+        if (const AstNodeVarRef* const refp = VN_CAST(nodep, NodeVarRef)) {
+            UASSERT_OBJ(refp->dtypep()->skipRefp()->isIntegralOrPacked(), refp,
+                        "Select position of non-integral type");
+            return exactVariable(refp->varp());
+        }
+        if (const AstNodeBiop* const biopp = VN_CAST(nodep, NodeBiop)) {
+            if (VN_IS(nodep, Add) || VN_IS(nodep, Mul)) {
+                return exactPosition(biopp->lhsp()) && exactPosition(biopp->rhsp());
+            }
+            if (VN_IS(nodep, ShiftL) || VN_IS(nodep, ShiftR)) {
+                return VN_IS(biopp->rhsp(), Const) && exactPosition(biopp->lhsp());
+            }
+        }
+        if (const AstExtend* const extendp = VN_CAST(nodep, Extend)) {
+            return exactPosition(extendp->lhsp());
+        }
+        if (const AstSel* const selp = VN_CAST(nodep, Sel)) {
+            return selp->declRange().ranged() && VN_IS(selp->lsbp(), Const)
+                   && exactPosition(selp->fromp());
+        }
+        if (const AstArraySel* const selp = VN_CAST(nodep, ArraySel)) {
+            // An element of a fixed-size random array at a constant index, or a reduction item in
+            // a class constraint
+            const AstNodeVarRef* const arrayRefp = VN_CAST(selp->fromp(), NodeVarRef);
+            const AstUnpackArrayDType* const adtypep
+                = arrayRefp ? VN_CAST(arrayRefp->dtypep()->skipRefp(), UnpackArrayDType) : nullptr;
+            if (!adtypep || !exactVariable(arrayRefp->varp())) return false;
+            UASSERT_OBJ(adtypep->subDTypep()->skipRefp()->isIntegralOrPacked(), selp,
+                        "Select position of non-integral type");
+            if (const AstConst* const constp = VN_CAST(selp->bitp(), Const)) {
+                return constp->toUQuad() < static_cast<uint64_t>(adtypep->elementsConst());
+            }
+            const AstNodeVarRef* const idxRefp = VN_CAST(selp->bitp(), NodeVarRef);
+            return m_classp && idxRefp && idxRefp->varp() == m_reduceIdxp
+                   && arrayRefp->varp() == m_reduceArrayp;
+        }
+        return false;
+    }
+    // Whether arrays of the class have sizes solved before their elements
+    bool sizeConstrained() const {
+        bool found = false;
+        m_classp->foreachMember(
+            [&](AstClass*, AstVar* varp) { found |= varp->user4p() != nullptr; });
+        return found;
+    }
+
     void visit(AstSel* nodep) override {
         if (editFormat(nodep)) return;
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
+        const VNumRange& range = nodep->declRange();
+        if (nodep->lsbp()->user1() && !range.ascending() && !range.lo() && !m_inSoft
+            && exactPosition(nodep->lsbp()) && (!m_classp || !sizeConstrained())) {
+            // Extract bounds are constants: shift by the solved position, bits past the end read 0
+            AstNodeExpr* const fromp = nodep->fromp()->unlinkFrBack();
+            AstShiftR* const shiftp
+                = new AstShiftR{fl, fromp, nodep->lsbp()->unlinkFrBack(), fromp->width()};
+            shiftp->user1(true);
+            nodep->fromp(shiftp);
+            nodep->lsbp(new AstConst{fl, 0});
+        }
         AstNodeExpr* const msbp = new AstSFormatF{
             fl, "%1d", false,
             new AstAdd{fl, nodep->lsbp()->cloneTreePure(false),
@@ -2835,7 +2908,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
-        iterateChildren(nodep);
+        {
+            VL_RESTORER(m_inSoft);
+            m_inSoft = nodep->isSoft();
+            iterateChildren(nodep);
+        }
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -2966,7 +3043,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->v3fatalSrc("Method not handled in constraints? " << nodep);
                 return;
             }
-            if (!VN_IS(nodep->fromp(), VarRef)) {
+            const AstVarRef* const reducedRefp = VN_CAST(nodep->fromp(), VarRef);
+            if (!reducedRefp) {
                 // Non-dynamic subarrays and member arrays are handled in other parts of code
                 nodep->v3warn(CONSTRAINTIGN, "Unsupported: Array reduction constraint on dynamic "
                                              "array inside array or struct");
@@ -3056,6 +3134,10 @@ class ConstraintExprVisitor final : public VNVisitor {
                 const bool randArr = nodep->fromp()->user1();
                 const AstVar* const arrVarp = VN_AS(nodep->fromp(), VarRef)->varp();
                 bool itemsOnly = true;
+                VL_RESTORER(m_reduceArrayp);
+                VL_RESTORER(m_reduceIdxp);
+                m_reduceArrayp = reducedRefp->varp();
+                m_reduceIdxp = loopVarp;
                 // Unpacked selects are zero-based
                 AstNodeExpr* idxRefp = new AstVarRef{fl, loopVarp, VAccess::READ};
                 const AstUnpackArrayDType* const adtypep
