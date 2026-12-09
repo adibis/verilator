@@ -1874,6 +1874,14 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->srcp());
     }
+    void visit(AstCvtUnpackToUnpack* nodep) override {
+        if (editFormat(nodep)) return;
+        nodep->v3warn(E_UNSUPPORTED,
+                      "Unsupported: Unpacked array converted to the opposite range direction in "
+                      "constraint.");
+        nodep->replaceWith(new AstConst{nodep->fileline(), AstConst::String{}, ""});
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
     void visit(AstSel* nodep) override {
         if (editFormat(nodep)) return;
         VNRelinker handle;
