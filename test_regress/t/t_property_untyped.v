@@ -167,12 +167,121 @@ module t (
 
   always @(negedge clk) if (cyc == 9) `checkd(seq_passes, 8);
 
+  // Untyped sequence formals take the type of each actual argument (IEEE 1800-2023 16.8.1)
+  sequence seq_eq_ten(v);
+    v == 10;
+  endsequence
+  sequence seq_msb(v);
+    v[$bits(v)-1];
+  endsequence
+  sequence seq_swap(v, w);
+    {v, w} == {w, v};
+  endsequence
+  sequence seq_neg(untyped v);
+    v < 0;
+  endsequence
+  sequence seq_mixed(v, int w);
+    v == w;
+  endsequence
+  sequence seq_after_signed(signed p, q);
+    p && q != 0;
+  endsequence
+  sequence seq_nested(v);
+    seq_eq_ten(v) ##1 v != 10;
+  endsequence
+  sequence seq_unused(v);
+    |v ##1 &v ##1 seq_swap(v, !v);
+  endsequence
+  sequence seq_low_zero(v);
+    {v, 1'b0} == 2'b10;
+  endsequence
+  property prop_low_zero(v);
+    @(posedge clk) seq_low_zero(v);
+  endproperty
+  sequence seq_pair_ones(v);
+    {v, v} == '1;
+  endsequence
+  property prop_pair_ones(v);
+    @(posedge clk) seq_pair_ones(v);
+  endproperty
+
+  int ten = 0;
+  logic [64:0] wide = 0;
+  logic signed [6:0] narrow = 0;
+  struct packed {
+    logic [2:0] hi;
+    logic [8:0] lo;
+  } st = 0;
+  int seq_fails[18];
+  int expr_fails[18];
+
+  always @(posedge clk) begin
+    ten <= (cyc % 3 == 0) ? 10 : cyc;
+    wide <= {cyc[1], 64'(cyc)};
+    narrow <= 7'(cyc) - 7'd4;
+    st <= {3'(cyc), 9'(cyc * 100)};
+  end
+
+  assert property (@(posedge clk) seq_eq_ten(ten)) else seq_fails[0]++;
+  assert property (@(posedge clk) ten == 10) else expr_fails[0]++;
+  assert property (@(posedge clk) seq_msb(wide)) else seq_fails[1]++;
+  assert property (@(posedge clk) wide[64]) else expr_fails[1]++;
+  assert property (@(posedge clk) seq_msb(narrow)) else seq_fails[2]++;
+  assert property (@(posedge clk) narrow[6]) else expr_fails[2]++;
+  assert property (@(posedge clk) seq_msb(st.lo)) else seq_fails[3]++;
+  assert property (@(posedge clk) st.lo[8]) else expr_fails[3]++;
+  assert property (@(posedge clk) seq_msb(ten[2:1])) else seq_fails[4]++;
+  assert property (@(posedge clk) ten[2]) else expr_fails[4]++;
+  assert property (@(posedge clk) seq_swap(st.hi, narrow[2:0])) else seq_fails[5]++;
+  assert property (@(posedge clk) {st.hi, narrow[2:0]} == {narrow[2:0], st.hi})
+  else expr_fails[5]++;
+  assert property (@(posedge clk) seq_neg(narrow)) else seq_fails[6]++;
+  assert property (@(posedge clk) narrow < 0) else expr_fails[6]++;
+  assert property (@(posedge clk) seq_mixed(ten, 10)) else seq_fails[7]++;
+  assert property (@(posedge clk) ten == 10) else expr_fails[7]++;
+  assert property (@(posedge clk) seq_nested(ten)) else seq_fails[8]++;
+  assert property (@(posedge clk) ten == 10 ##1 ten != 10) else expr_fails[8]++;
+  assert property (@(posedge clk) seq_eq_ten(cyc + 7)) else seq_fails[9]++;
+  assert property (@(posedge clk) cyc + 7 == 10) else expr_fails[9]++;
+  assert property (prop_low_zero(ten[0])) else seq_fails[10]++;
+  assert property (@(posedge clk) {ten[0], 1'b0} == 2'b10) else expr_fails[10]++;
+  assume property (@(posedge clk) seq_eq_ten(ten)) else seq_fails[11]++;
+  assume property (@(posedge clk) ten == 10) else expr_fails[11]++;
+  assert property (@(posedge clk) seq_after_signed(1'b1, signed'(ten[0]))) else seq_fails[12]++;
+  assert property (@(posedge clk) ten[0]) else expr_fails[12]++;
+  assert property (prop_pair_ones(ten[3:0])) else seq_fails[13]++;
+  assert property (@(posedge clk) {ten[3:0], ten[3:0]} == '1) else expr_fails[13]++;
+  assert property (@(posedge clk) seq_msb(st)) else seq_fails[14]++;
+  assert property (@(posedge clk) st[11]) else expr_fails[14]++;
+  assert property (@(posedge clk) seq_typed_late(ten[3:0])) else seq_fails[15]++;
+  assert property (@(posedge clk) ten[3:0] == 4'd10) else expr_fails[15]++;
+  // A variable port is typed
+  sequence seq_var(var v);
+    v == 1'b1;
+  endsequence
+  assert property (@(posedge clk) seq_var(ten[0])) else seq_fails[16]++;
+  assert property (@(posedge clk) ten[0]) else expr_fails[16]++;
+  // A variable port of a property is untyped
+  property prop_var(var v);
+    @(posedge clk) v == 4'd10;
+  endproperty
+  assert property (prop_var(ten[3:0])) else seq_fails[17]++;
+  assert property (@(posedge clk) ten[3:0] == 4'd10) else expr_fails[17]++;
+  sequence seq_typed_late(bit [3:0] v);
+    v == 4'd10;
+  endsequence
+
+  property prop_unused;
+    @(posedge clk) seq_eq_ten(cyc);
+  endproperty
+
   bit failure;
   untyped_in_checker check_toggle (toggle, clk, failure);
 
   always @(posedge clk) begin
     if (cyc == 10) begin
       `checkd(failure, 0);
+      for (int i = 0; i < 18; ++i) `checkd(seq_fails[i], expr_fails[i]);
       $write("*-* All Finished *-*\n");
       $finish;
     end

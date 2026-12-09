@@ -6669,9 +6669,11 @@ property_port_itemFront:  // IEEE: part of property_port_item/sequence_port_item
         |       property_port_itemDirE yVAR data_type
                         { VARDTYPE($3); GRAMMARP->m_typedPropertyPort = true; }
         |       property_port_itemDirE yVAR implicit_typeE
-                        { VARDTYPE($3); }
+                        { VARDTYPE($3);
+                          if (GRAMMARP->m_insideSequence) GRAMMARP->m_typedPropertyPort = true; }
         |       property_port_itemDirE implicit_typeE
-                        { VARDTYPE($2); }
+                        { VARDTYPE($2);
+                          if (GRAMMARP->m_insideSequence && $2) GRAMMARP->m_typedPropertyPort = true; }
         ;
 
 property_port_itemAssignment<varp>:  // IEEE: part of property_port_item/sequence_port_item
@@ -6716,19 +6718,22 @@ sequence_declaration<sequencep>:  // ==IEEE: sequence_declaration
                           $$->addDeclsp($2);
                           $$->exprp($4);
                           GRAMMARP->endLabel($<fl>6, $$, $6);
-                        }
+                          GRAMMARP->m_insideSequence = false; }
         |       sequence_declarationFront sequence_port_listE ';' assertion_variable_declarationList
         /*cont*/    sequence_declarationBodyExpr yENDSEQUENCE endLabelE
                         { $$ = $1;
                           $$->addDeclsp($2);
                           $$->addDeclsp($4);
                           $$->exprp($5);
-                          GRAMMARP->endLabel($<fl>7, $$, $7); }
+                          GRAMMARP->endLabel($<fl>7, $$, $7);
+                          GRAMMARP->m_insideSequence = false; }
         ;
 
 sequence_declarationFront<sequencep>:  // IEEE: part of sequence_declaration
                 ySEQUENCE idAny/*new_sequence*/
-                        { $$ = new AstSequence{$<fl>2, *$2}; }
+                        { $$ = new AstSequence{$<fl>2, *$2};
+                          GRAMMARP->m_insideSequence = true;
+                          GRAMMARP->m_typedPropertyPort = false; }
         ;
 
 sequence_port_listE<nodep>:  // IEEE: [ ( [ sequence_port_list ] ) ]

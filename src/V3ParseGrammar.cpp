@@ -249,6 +249,9 @@ AstVar* V3ParseGrammar::createVariable(FileLine* fileline, const string& name,
             }
             return new AstBasicDType{fileline, VBasicDTypeKwd::UNTYPED};
         }
+        if (m_insideSequence && !m_typedPropertyPort) {
+            return new AstBasicDType{fileline, VBasicDTypeKwd::UNTYPED};
+        }
         return new AstBasicDType{fileline, LOGIC_IMPLICIT};
     }();
 
