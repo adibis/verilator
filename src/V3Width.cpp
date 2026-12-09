@@ -8653,6 +8653,43 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->prodlistsp(), nullptr);
         userIterateAndNext(nodep->weightStmtsp(), nullptr);
     }
+    void visit(AstRSProdItem* nodep) override {
+        // Arguments are passed as to a task (IEEE 1800-2023 18.17.7)
+        for (const V3TaskConnect& tconnect : V3Task::taskConnects(nodep)) {
+            AstVar* const portp = tconnect.first;
+            if (!portp->didWidth()) userIterate(portp, nullptr);
+            AstArg* const argp = tconnect.second;
+            if (!argp || !argp->exprp()) continue;
+            // The type of the actual decides the path to a ref or string formal
+            const bool isString = portp->dtypep()->skipRefp()->isString();
+            if (portp->isRef() || portp->isConstRef() || isString) {
+                userIterate(argp->exprp(), WidthVP{portp->dtypep(), PRELIM}.p());
+            }
+            // A real is rounded and converted like an integral value (IEEE 1800-2023 6.16)
+            if (isString) spliceCvtS(argp->exprp(), true, portp->width());
+            if (!takesTaskPath(tconnect)) userIterateAndNext(argp->exprp(), nullptr);
+        }
+        widthFTaskArgs(nodep);
+    }
+    // Not a variable of an equivalent but not matching integral type to a ref formal, which the
+    // task check rejects (IEEE 1800-2023 6.22.2)
+    bool takesTaskPath(const V3TaskConnect& tconnect) {
+        if (!tconnect.second) return false;
+        const AstVar* const portp = tconnect.first;
+        const AstNodeExpr* const pinp = tconnect.second->exprp();
+        if (!pinp || !(portp->isRef() || portp->isConstRef())) return true;
+        const bool variable
+            = VN_IS(pinp, NodeVarRef) || VN_IS(pinp, MemberRef) || VN_IS(pinp, StructSel);
+        return !variable || similarDTypeRecurse(portp->dtypep(), pinp->dtypep())
+               || !isEquivalentDType(portp->dtypep(), pinp->dtypep())
+               || !isIntegralElement(portp->dtypep()) || !isIntegralElement(pinp->dtypep());
+    }
+    // An integral or packed type, or an unpacked array of them
+    static bool isIntegralElement(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefToEnump();
+        while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefToEnump();
+        return dtypep->isIntegralOrPacked() && !VN_IS(dtypep, EnumDType);
+    }
 
     void visit(AstRelease* nodep) override {
         {
@@ -9743,39 +9780,67 @@ class WidthVisitor final : public VNVisitor {
                     handle.relink(new AstArg{newp->fileline(), "", newp});
                     // Connection list is now incorrect (has extra args in it).
                     goto reloop;  // so exit early; next loop will correct it
-                }  //
-                else if (portp->basicp() && portp->basicp()->keyword() == VBasicDTypeKwd::STRING
-                         && !VN_IS(pinp, CvtPackString)
-                         && !VN_IS(pinp, SFormatF)  // Already generates a string
-                         && !VN_IS(portp->dtypep(), UnpackArrayDType)  // Unpacked array must match
-                         && !portp->isDpiOpenArray()  // As must DPI open array
-                         && !(VN_IS(pinp, VarRef) && VN_AS(pinp, VarRef)->varp()->basicp()
-                              && VN_AS(pinp, VarRef)->varp()->basicp()->keyword()
-                                     == VBasicDTypeKwd::STRING)) {
-                    UINFO(4, "   Add CvtPackString: " << pinp);
-                    VNRelinker handle;
-                    pinp->unlinkFrBack(&handle);  // No next, that's the next pin
-                    AstNodeExpr* const newp = new AstCvtPackString{pinp->fileline(), pinp};
-                    handle.relink(newp);
-                    pinp = newp;
                 }
-                if (portp->isWritable()) {
-                    V3LinkLValue::linkLValueSet(pinp, portp->direction().pinAccess());
-                }
-                // AstPattern requires assignments to pass datatype on PRELIM
-                VL_DO_DANGLING(userIterate(pinp, WidthVP{portp->dtypep(), PRELIM}.p()), pinp);
             }
         } while (false);
+        widthFTaskArgs(nodep);
+    }
+    V3TaskConnects callConnects(AstNode* nodep) {
+        if (AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef)) {
+            return V3Task::taskConnects(refp, refp->taskp()->declsp());
+        }
+        V3TaskConnects tconnects;
+        for (const V3TaskConnect& tconnect : V3Task::taskConnects(VN_AS(nodep, RSProdItem))) {
+            if (takesTaskPath(tconnect)) tconnects.emplace_back(tconnect);
+        }
+        return tconnects;
+    }
+    // Width the arguments of a task or function call, or of a production item, to their formals
+    void widthFTaskArgs(AstNode* nodep) {
+        AstNodeFTaskRef* const refp = VN_CAST(nodep, NodeFTaskRef);
+        for (const V3TaskConnect& tconnect : callConnects(nodep)) {
+            const AstVar* const portp = tconnect.first;
+            AstNodeExpr* pinp = tconnect.second->exprp();
+            if (!pinp) continue;  // Argument error we'll find later
+            const AstVarRef* const varrefp = VN_CAST(pinp, VarRef);
+            if (portp->basicp() && portp->basicp()->keyword() == VBasicDTypeKwd::STRING
+                && !VN_IS(pinp, CvtPackString)
+                && !VN_IS(pinp, SFormatF)  // Already generates a string
+                && !VN_IS(portp->dtypep(), UnpackArrayDType)  // Unpacked array must match
+                && !portp->isDpiOpenArray()  // As must DPI open array
+                && !(varrefp && varrefp->varp()->basicp()
+                     && varrefp->varp()->basicp()->keyword() == VBasicDTypeKwd::STRING)) {
+                UINFO(4, "   Add CvtPackString: " << pinp);
+                VNRelinker handle;
+                pinp->unlinkFrBack(&handle);  // No next, that's the next pin
+                AstNodeExpr* const newp = new AstCvtPackString{pinp->fileline(), pinp};
+                handle.relink(newp);
+                pinp = newp;
+            }
+            if (portp->isWritable()) {
+                V3LinkLValue::linkLValueSet(pinp, portp->direction().pinAccess());
+            }
+            // AstPattern requires assignments to pass datatype on PRELIM
+            VL_DO_DANGLING(userIterate(pinp, WidthVP{portp->dtypep(), PRELIM}.p()), pinp);
+        }
         // Stage 2
         {
-            const V3TaskConnects tconnects = V3Task::taskConnects(nodep, nodep->taskp()->declsp());
+            const V3TaskConnects tconnects = callConnects(nodep);
             for (const auto& tconnect : tconnects) {
                 AstVar* const portp = tconnect.first;
                 const AstArg* const argp = tconnect.second;
                 AstNodeExpr* const pinp = argp->exprp();
                 if (!pinp) continue;  // Argument error we'll find later
                 // Change data types based on above accept completion
-                if (nodep->taskp()->dpiImport()) checkUnpackedArrayArgs(portp, pinp);
+                if (refp && refp->taskp()->dpiImport()) checkUnpackedArrayArgs(portp, pinp);
+                // An aggregate into a production input other than a fixed-size array, which takes
+                // its elements by conversion, is checked as an assignment; a task input is not
+                if (!refp && portp->direction() == VDirection::INPUT
+                    && pinp->dtypep()->skipRefp()->isAggregateType()
+                    && !VN_IS(portp->dtypep()->skipRefp(), UnpackArrayDType)) {
+                    checkUnpackedArrayAssignmentCompatible<AstVar, AstNodeVarRef>(
+                        argp, portp, VN_CAST(pinp, NodeVarRef));
+                }
                 // Not to a DPI open array, which takes the type of its actual
                 if (portp->isDouble() && !portp->isDpiOpenArray()) {
                     VL_DO_DANGLING(spliceCvtD(pinp), pinp);
@@ -9784,7 +9849,7 @@ class WidthVisitor final : public VNVisitor {
         }
         // Stage 3
         {
-            const V3TaskConnects tconnects = V3Task::taskConnects(nodep, nodep->taskp()->declsp());
+            const V3TaskConnects tconnects = callConnects(nodep);
             for (const auto& tconnect : tconnects) {
                 const AstVar* const portp = tconnect.first;
                 const AstArg* const argp = tconnect.second;
@@ -9796,10 +9861,10 @@ class WidthVisitor final : public VNVisitor {
             }
         }
         // Cleanup any open arrays
-        if (markHasOpenArray(nodep->taskp())) makeOpenArrayShell(nodep);
+        if (refp && markHasOpenArray(refp->taskp())) makeOpenArrayShell(refp);
         // Stage 4
         {
-            const V3TaskConnects tconnects = V3Task::taskConnects(nodep, nodep->taskp()->declsp());
+            const V3TaskConnects tconnects = callConnects(nodep);
             for (const auto& tconnect : tconnects) {
                 const AstVar* const portp = tconnect.first;
                 const AstArg* const argp = tconnect.second;
