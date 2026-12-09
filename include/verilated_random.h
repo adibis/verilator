@@ -296,6 +296,41 @@ class VlRandomizer VL_NOT_FINAL {
     bool isFrozenVar(const std::string& name,
                      const VlRandomVar& var) const;  // true if this var is currently frozen
     bool hasFrozenVar() const;  // true if any var is currently rand_mode(0)-frozen
+    // Storage of a variable, and of the elements of the queues and associative arrays it holds
+    using StorageRanges = std::vector<std::pair<uintptr_t, uintptr_t>>;
+    template <typename T>
+    static void addStorage(const T& var, StorageRanges& ranges) {
+        const uintptr_t begin = reinterpret_cast<uintptr_t>(&var);
+        ranges.emplace_back(begin, begin + sizeof(T));
+    }
+    template <typename T, std::size_t N_Depth>
+    static void addStorage(const VlUnpacked<T, N_Depth>& var, StorageRanges& ranges) {
+        for (std::size_t i = 0; i < N_Depth; ++i) addStorage(var[i], ranges);
+    }
+    template <typename T, size_t N_MaxSize>
+    static void addStorage(const VlQueue<T, N_MaxSize>& var, StorageRanges& ranges) {
+        for (const T& elem : var) addStorage(elem, ranges);
+    }
+    template <typename T_Key, typename T_Value>
+    static void addStorage(const VlAssocArray<T_Key, T_Value>& var, StorageRanges& ranges) {
+        for (const auto& it : var) addStorage(it.second, ranges);
+    }
+    // Apply to a variable and to the members of the unpacked structs it holds, which are solver
+    // variables of their own inside its storage
+    template <typename T, typename T_Op>
+    void forVarAndMembers(const std::string& name, const T& var, T_Op op) {
+        op(name);
+        if (!VlContainsCustomStruct<T>::value) return;
+        StorageRanges ranges;
+        addStorage(var, ranges);
+        std::sort(ranges.begin(), ranges.end());
+        for (const auto& it : m_vars) {
+            const uintptr_t datap = reinterpret_cast<uintptr_t>(it.second->VlRandomVar::datap(0));
+            const auto nextIt = std::upper_bound(ranges.begin(), ranges.end(),
+                                                 std::make_pair(datap, UINTPTR_MAX));
+            if (nextIt != ranges.begin() && datap < std::prev(nextIt)->second) op(it.first);
+        }
+    }
 
     // PRIVATE METHODS
     void randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
@@ -500,9 +535,17 @@ public:
 
     // Mark a variable as rand_mode-disabled: solver keeps it in m_vars
     // (so constraints still reference it) but skips write-back after solving.
-    void set_var_disabled(const std::string& name) { m_disabledVars.insert(name); }
+    template <typename T>
+    void set_var_disabled(const std::string& name, const T& var) {
+        forVarAndMembers(name, var,
+                         [this](const std::string& varName) { m_disabledVars.insert(varName); });
+    }
     // Clear disabled state for a variable
-    void clear_var_disabled(const std::string& name) { m_disabledVars.erase(name); }
+    template <typename T>
+    void clear_var_disabled(const std::string& name, const T& var) {
+        forVarAndMembers(name, var,
+                         [this](const std::string& varName) { m_disabledVars.erase(varName); });
+    }
     // Let the registrations that follow rebind a scalar to the storage they pass
     void follow_storage(bool flag) { m_followStorage = flag; }
 
