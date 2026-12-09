@@ -3909,6 +3909,17 @@ class WidthVisitor final : public VNVisitor {
             AstNodeDType* const calcDtp = nodep->findBitOrLogicDType(
                 calcWidth, calcWidth, underDtp->numeric(), underDtp->isFourstate());
             nodep->dtypep(calcDtp);
+            AstConst* const constp = VN_CAST(underp, Const);
+            if (constp && constp->isSigned() && constp->num().isMsbXZ()
+                && calcWidth > constp->width()) {
+                V3Number num{constp, calcWidth};
+                num.opExtendS(constp->num(), constp->width());
+                num.isSigned(true);
+                AstConst* const newp = new AstConst{constp->fileline(), num};
+                constp->replaceWith(newp);
+                VL_DO_DANGLING(pushDeletep(constp), constp);
+                underp = newp;
+            }
             // We ignore warnings as that is sort of the point of a cast
             iterateCheck(nodep, "Cast expr", underp, CONTEXT_DET, FINAL, calcDtp, EXTEND_EXP,
                          false, STREAM_USE_CAST);
