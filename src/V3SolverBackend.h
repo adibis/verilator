@@ -138,8 +138,8 @@ public:
     virtual void addAfterClassSolve(AstClass* classp, AstFunc* randomizep) = 0;
     // randomize() with {...} called by nodep: lower the captured constraints
     // into randomizeFuncp, and assign its return value from the solver result
-    // and basicRandomizeCallp (__VBasicRand()). thisVarp is the captured
-    // 'this' of the caller.
+    // and basicRandomizeCallp (__VBasicRand()), or with a null call only check the
+    // constraints. thisVarp is the captured 'this' of the caller.
     virtual void lowerInlineRandomize(AstNodeFTaskRef* nodep, AstClass* classp,
                                       AstFunc* randomizeFuncp, AstNode* capturedTreep,
                                       const AstVar* thisVarp, AstNodeExpr* basicRandomizeCallp)

@@ -2773,9 +2773,10 @@ class RandomizeVisitor final : public VNVisitor {
         }
         return restoresp;
     }
-    // Handle inline random variable control. After this, the randomize() call has no args
-    void handleRandomizeArgs(AstNodeFTaskRef* const nodep) {
-        if (!nodep->argsp()) return;
+    // Handle inline random variable control. After this, the randomize() call has no args.
+    // Return true for randomize(null).
+    bool handleRandomizeArgs(AstNodeFTaskRef* const nodep) {
+        if (!nodep->argsp()) return false;
         // Strip the null literal arg. V3Width already rejected mixed/non-null
         // AstConst args.
         bool hasNullArg = false;
@@ -2896,7 +2897,8 @@ class RandomizeVisitor final : public VNVisitor {
             }
             VL_DO_DANGLING(argp->unlinkFrBack()->deleteTree(), argp);
         }
-        if (hasNullArg) {  // Re-point to the per-class __Vrandomize_null wrapper
+        // Re-point to the class's check-only randomize
+        if (hasNullArg && !nodep->withp()) {
             AstClass* targetClassp = nullptr;
             AstMethodCall* const methodCallp = VN_CAST(nodep, MethodCall);
             if (methodCallp) {
@@ -2939,7 +2941,7 @@ class RandomizeVisitor final : public VNVisitor {
                 relinker.relink(
                     new AstExprStmt{fl, stmtsp, new AstVarRef{fl, resultVarp, VAccess::READ}});
                 addTempVarsp(tmpVarps);
-                return;
+                return hasNullArg;
             }
             m_stmtp->unlinkFrBack(&relinker);
             AstNode* const stmtsp = storeStmtsp;
@@ -2950,6 +2952,7 @@ class RandomizeVisitor final : public VNVisitor {
             // After relinking, so the function body is complete
             addTempVarsp(tmpVarps);
         }
+        return hasNullArg;
     }
 
     // Create a class method `__Vrandomize_null` that implements the IEEE
@@ -3357,7 +3360,7 @@ class RandomizeVisitor final : public VNVisitor {
             UINFOTREE(9, randomizeFuncp, "", "std::rnd-func");
             return;
         }
-        handleRandomizeArgs(nodep);
+        const bool checkOnly = handleRandomizeArgs(nodep);
 
         AstWith* const withp = nodep->withp();
         if (!withp) {
@@ -3426,10 +3429,11 @@ class RandomizeVisitor final : public VNVisitor {
         // Add function arguments
         captured.addFunctionArguments(randomizeFuncp);
 
-        AstFunc* const basicRandomizeFuncp
-            = V3Randomize::newRandomizeFunc(m_memberMap, classp, BASIC_RANDOMIZE_FUNC_NAME);
         AstFuncRef* const basicRandomizeFuncCallp
-            = new AstFuncRef{nodep->fileline(), basicRandomizeFuncp};
+            = checkOnly ? nullptr
+                        : new AstFuncRef{nodep->fileline(),
+                                         V3Randomize::newRandomizeFunc(m_memberMap, classp,
+                                                                       BASIC_RANDOMIZE_FUNC_NAME)};
 
         // Constraint setup and solver calls, which also set the return value
         RandomizeSolveBeforeVisitor{withp->exprp()};
