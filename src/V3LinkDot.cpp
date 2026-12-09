@@ -2008,27 +2008,29 @@ class LinkDotFindVisitor final : public VNVisitor {
         // Change to appropriate package if extern declaration (vs definition)
         VSymEnt* upSymp = m_curSymp;
         if (nodep->classOrPackagep()) {
-            AstClassOrPackageRef* const cpackagerefp
-                = VN_CAST(nodep->classOrPackagep(), ClassOrPackageRef);
-            if (!cpackagerefp) {
-                nodep->v3warn(E_UNSUPPORTED,
-                              "Unsupported: extern constraint definition with class-in-class");
+            AstNode* outerp = nodep->classOrPackagep();
+            while (AstDot* const dotp = VN_CAST(outerp, Dot)) outerp = dotp->lhsp();
+            AstClassOrPackageRef* const outerRefp = VN_AS(outerp, ClassOrPackageRef);
+            m_statep->resolveClassOrPackage(m_curSymp, outerRefp, true, false,
+                                            "External definition :: reference", true);
+            const AstDot* const dotp = VN_CAST(nodep->classOrPackagep(), Dot);
+            bool reported = false;
+            if (dotp && !VN_IS(outerRefp->classOrPackageSkipp(), Class)) {
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: extern constraint definition with scope"
+                                             " not beginning with a class");
+            } else if (AstClass* const classp = resolveExternClass(
+                           nodep->classOrPackagep(), dotp && VN_IS(dotp->lhsp(), Dot), reported)) {
+                m_curSymp = m_statep->getNodeSym(classp);
+                upSymp = m_curSymp;
+                // Move it to proper spot under the target class
+                nodep->unlinkFrBack();
+                classp->addMembersp(nodep);
+                nodep->classOrPackagep()->unlinkFrBack()->deleteTree();
+            } else if (reported) {
+                VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                return;
             } else {
-                if (!cpackagerefp->classOrPackageSkipp()) {
-                    m_statep->resolveClassOrPackage(m_curSymp, cpackagerefp, true, false,
-                                                    "External definition :: reference");
-                }
-                AstClass* const classp = VN_CAST(cpackagerefp->classOrPackageSkipp(), Class);
-                if (!classp) {
-                    nodep->v3error("Extern declaration's scope is not a defined class");
-                } else {
-                    m_curSymp = m_statep->getNodeSym(classp);
-                    upSymp = m_curSymp;
-                    // Move it to proper spot under the target class
-                    nodep->unlinkFrBack();
-                    classp->addMembersp(nodep);
-                    nodep->classOrPackagep()->unlinkFrBack()->deleteTree();
-                }
+                nodep->v3error("Extern declaration's scope is not a defined class");
             }
         }
         // Set the class as package for iteration
@@ -6633,10 +6635,18 @@ class LinkDotResolveVisitor final : public VNVisitor {
                         return;
                     }
                     UASSERT_OBJ(lookNodep->classOrPackageSkipp(), nodep, "Bad package link");
+                    if (lookNodep->classOrPackageSkipp()->hasParameterList()) {
+                        nodep->v3warn(E_UNSUPPORTED, "Unsupported: 'class extends' of a class"
+                                                     " nested in a parameterized class");
+                        VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                        return;
+                    }
                     lookSymp = m_statep->getNodeSym(lookNodep->classOrPackageSkipp());
                 } else {
-                    dotp->lhsp()->v3error("Attempting to extend"  // LCOV_EXCL_LINE
-                                          " using non-class under dot");
+                    nodep->v3warn(E_UNSUPPORTED, "Unsupported: 'class extends' of a class"
+                                                 " nested more than one level deep");
+                    VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                    return;
                 }
             }
             AstClassOrPackageRef* const cpackagerefp = VN_CAST(cprp, ClassOrPackageRef);
