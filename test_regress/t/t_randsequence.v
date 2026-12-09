@@ -238,6 +238,21 @@ module t;
     `checkd(counts[3], COUNT * 1 / 1);
     `checkd(counts[4], COUNT * 1 / 2);  // break or return
 
+    // break ends the randsequence, not a loop around it
+    prep();
+    for (int i = 0; i < COUNT; ++i) begin
+      randsequence(main)
+        main: count_1 stop count_2;
+        stop: { if (counts[1] > counts[2]) break; };
+        count_1: { ++counts[1]; };
+        count_2: { ++counts[2]; };
+      endsequence
+      ++counts[3];
+    end
+    `checkd(counts[1], COUNT);
+    `checkd(counts[2], 0);
+    `checkd(counts[3], COUNT);
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

@@ -1,0 +1,5 @@
+%Error-UNSUPPORTED: t/t_randsequence_unsup.v:13:30: Unsupported: continue in a randsequence production for a loop outside the randsequence
+   13 |         skip : { if (i == 0) continue; ++n; };
+      |                              ^~~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error: Exiting due to
