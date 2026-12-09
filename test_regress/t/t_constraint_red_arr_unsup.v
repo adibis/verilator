@@ -48,11 +48,25 @@ class ReductionNestedWith;
   constraint red_c { dq.sum() with (item * bb.sum(y) with (y)) == k; }
 endclass
 
+class ReductionNestedWithSoft;
+  rand int dq[];
+  int bb[2] = '{1, 2};
+  rand int k;
+
+  function new();
+    dq = new[3];
+  endfunction
+
+  constraint red_c { soft dq.sum() with (item * bb.sum(y) with (y)) == k; }
+endclass
+
 module t;
   initial begin
     automatic ReductionDynSubArr sub = new();
     automatic ReductionNestedWith nest = new();
+    automatic ReductionNestedWithSoft nestSoft = new();
     void'(sub.randomize());
     void'(nest.randomize());
+    void'(nestSoft.randomize());
   end
 endmodule : t
