@@ -8648,8 +8648,24 @@ class WidthVisitor final : public VNVisitor {
         if (nodep->weightp()) iterateCheckReal(nodep, "weight", nodep->weightp(), BOTH);
         userIterateAndNext(nodep->prodsp(), nullptr);
     }
+    // A rand join copies the first rule of a joined production, where its ports do not exist
+    static bool joinReadsPort(const AstRSProd* prodp) {
+        std::unordered_set<const AstVar*> portps;
+        for (const AstVar* const portp : prodp->portspList()) portps.emplace(portp);
+        return prodp->rulesp()->prodlistsp()->exists(
+            [&](const AstNodeVarRef* refp) { return portps.count(refp->varp()); });
+    }
     void visit(AstRSRule* nodep) override {
         if (nodep->weightp()) iterateCheckUInt32(nodep, "weight", nodep->weightp(), BOTH);
+        for (const AstRSProdList* const listp : nodep->prodlistspList()) {
+            if (!listp->randJoin()) continue;
+            for (const AstNodeStmt* const itemp : listp->prodspList()) {
+                if (joinReadsPort(VN_AS(itemp, RSProdItem)->prodp())) {
+                    itemp->v3warn(E_UNSUPPORTED, "Unsupported: rand join of a production whose "
+                                                 "first rule reads its arguments");
+                }
+            }
+        }
         userIterateAndNext(nodep->prodlistsp(), nullptr);
         userIterateAndNext(nodep->weightStmtsp(), nullptr);
     }
