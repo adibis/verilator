@@ -169,6 +169,97 @@ class DistCrossZeroDiv;
   }
 endclass
 
+// Full 64-bit signed range: every value equally likely, so half are negative
+class DistFull64;
+  rand longint x;
+  constraint c {
+    x dist {
+      [64'sh8000_0000_0000_0000 : 64'sh7fff_ffff_ffff_ffff] := 1
+    };
+  }
+endclass
+
+// Full 64-bit unsigned range by state-variable bounds with ':/': the range is 1/2, 5 is 1/2
+class DistFull64Var;
+  rand bit [63:0] x;
+  bit [63:0] lo_val = 0, hi_val = '1;
+  constraint c {
+    x dist {
+      [lo_val : hi_val] :/ 1,
+      64'd5 := 1
+    };
+  }
+endclass
+
+// Empty ranges (low bound above high bound) are never drawn: 5 is 1/4, 7 is 3/4
+class DistEmptyRange;
+  rand int x;
+  int lo_val = 1, hi_val = -1;
+  constraint c {
+    x dist {
+      [1 : -1] := 1,
+      [lo_val : hi_val] := 1,
+      [3 : 1] :/ 4,
+      [lo_val : hi_val] :/ 4,
+      5 := 1,
+      7 := 3
+    };
+  }
+endclass
+
+// Constant bounds at the limits of their type verilate without warnings
+class DistBoundLimits;
+  localparam bit [63:0] LO = 64'hffff_ffff_ffff_fff0;
+  localparam bit [63:0] HI = 64'hffff_ffff_ffff_ffff;
+  rand bit [6:0] x;
+  rand bit [63:0] y;
+  bit [6:0] hi_val = 7'd5;
+  constraint c {
+    x dist {[7'd0 : hi_val] :/ 1};
+    y dist {[LO : HI] := 1};
+  }
+endclass
+
+// Range bounds solved together with the dist: the range is 1/2, 100 is 1/2
+class DistRandBounds;
+  rand bit [6:0] x, y, z;
+  constraint c_swap {y > z;}
+  constraint c {
+    y < z;
+    z < 50;
+    x dist {
+      [y : z] :/ 1,
+      7'd100 := 1
+    };
+  }
+endclass
+
+// Only the high bound solved together with the dist: the range is 1/2, 100 is 1/2
+class DistRandHigh;
+  rand bit [6:0] x, z;
+  constraint c {
+    z inside {[10 : 49]};
+    x dist {
+      [7'd5 : z] :/ 1,
+      7'd100 := 1
+    };
+  }
+endclass
+
+// Ranges wider than 64 bits keep their values in the range; the solved range is 1/2
+class DistWide;
+  rand bit [64:0] w, v, hi;
+  bit [64:0] lo_val = 65'h1_0000_0000_0000_0000;
+  constraint c {w dist {[65'd10 : 65'd20] := 1, 65'd5 := 1};}
+  constraint d {
+    hi inside {[lo_val : lo_val + 3]};
+    v dist {
+      [lo_val : hi] :/ 1,
+      65'd5 := 1
+    };
+  }
+endclass
+
 module t;
   parameter int N = 2000;  // randomize() calls per test
   parameter int TOL_PCT = 30;  // +-% tolerance on expected counts
@@ -418,6 +509,118 @@ module t;
       end
       for (int v = -2; v <= 1; v++) `check_tol(cnt[v], N / 8)
       `check_tol(cnt[5], N / 2)
+    end
+
+    begin
+      automatic DistFull64 obj = new();
+      int negative;
+      negative = 0;
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x < 0) negative++;
+      end
+      `check_tol(negative, N / 2)
+    end
+
+    begin
+      automatic DistFull64Var obj = new();
+      int five;
+      int high;
+      five = 0;
+      high = 0;
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x == 5) five++;
+        else if (obj.x[63]) high++;
+      end
+      `check_tol(five, N / 2)
+      `check_tol(high, N / 4)
+    end
+
+    begin
+      automatic DistEmptyRange obj = new();
+      int cnt[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x != 5 && obj.x != 7) begin
+          $write("%%Error: x=%0d outside valid set\n", obj.x);
+          `stop;
+        end
+        cnt[obj.x]++;
+      end
+      `check_tol(cnt[5], N / 4)
+      `check_tol(cnt[7], N * 3 / 4)
+    end
+
+    begin
+      automatic DistBoundLimits obj = new();
+      repeat (20) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(obj.x <= 7'd5, 1'b1);
+        `checkd(obj.y >= DistBoundLimits::LO, 1'b1);
+      end
+    end
+
+    begin
+      automatic DistRandBounds obj = new();
+      int in_range;
+      in_range = 0;
+      repeat (N / 2) begin
+        obj.c_swap.constraint_mode(1);
+        obj.c.constraint_mode(0);
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        obj.c_swap.constraint_mode(0);
+        obj.c.constraint_mode(1);
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x != 100) begin
+          if (obj.x < obj.y || obj.x > obj.z) begin
+            $write("%%Error: x=%0d outside [%0d:%0d]\n", obj.x, obj.y, obj.z);
+            `stop;
+          end
+          in_range++;
+        end
+      end
+      `check_tol(in_range, N / 4)
+    end
+
+    begin
+      automatic DistRandHigh obj = new();
+      int in_range;
+      in_range = 0;
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x != 100) begin
+          if (obj.x < 5 || obj.x > obj.z) begin
+            $write("%%Error: x=%0d outside [5:%0d]\n", obj.x, obj.z);
+            `stop;
+          end
+          in_range++;
+        end
+      end
+      `check_tol(in_range, N / 2)
+    end
+
+    begin
+      automatic DistWide obj = new();
+      int in_range;
+      in_range = 0;
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(obj.w == 5 || (obj.w >= 10 && obj.w <= 20), 1'b1);
+        if (obj.v != 5) begin
+          `checkd(obj.v >= obj.lo_val && obj.v <= obj.hi, 1'b1);
+          in_range++;
+        end
+      end
+      `check_tol(in_range, N / 2)
     end
 
     $write("*-* All Finished *-*\n");

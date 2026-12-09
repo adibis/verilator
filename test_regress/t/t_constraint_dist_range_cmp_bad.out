@@ -1,0 +1,13 @@
+%Warning-UNSIGNED: t/t_constraint_dist_range_cmp_bad.v:15:80: Comparison is constant due to unsigned arithmetic
+                                                            : ... note: In instance 't'
+   15 |   constraint c {x dist {[7'd0 : hi_val] :/ 1};} function bit lo_ok(); return x >= 7'd0; endfunction
+      |                                                                                ^~
+                   ... For warning description see https://verilator.org/warn/UNSIGNED?v=latest
+                   ... Use "/* verilator lint_off UNSIGNED */" and lint_on around source to disable this message.
+%Warning-CMPCONST: t/t_constraint_dist_range_cmp_bad.v:16:74: Comparison is constant due to limited range
+                                                            : ... note: In instance 't'
+   16 |   constraint d {y dist {[LO : HI] := 1};} function bit hi_ok(); return y <= HI; endfunction
+      |                                                                          ^~
+                   ... For warning description see https://verilator.org/warn/CMPCONST?v=latest
+                   ... Use "/* verilator lint_off CMPCONST */" and lint_on around source to disable this message.
+%Error: Exiting due to

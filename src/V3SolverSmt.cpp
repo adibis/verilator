@@ -5177,6 +5177,50 @@ class SolverSmtLowering final : public V3SolverLowering {
         return false;
     }
 
+    // Location for a generated compare of range bounds, which a constant bound can make constant
+    static FileLine* newBoundCompareFl(FileLine* fl) {
+        FileLine* const cmpFlp = new FileLine{fl};
+        cmpFlp->modifyWarnOff(V3ErrorCode::UNSIGNED, true);
+        cmpFlp->modifyWarnOff(V3ErrorCode::CMPCONST, true);
+        return cmpFlp;
+    }
+
+    // Weight scale of a range (nullptr for 1): its number of values for ':=', 1 for ':/', and 0
+    // when empty (IEEE 1800-2023 11.4.13) unless a bound is solved together with the dist
+    static AstNodeExpr* newDistRangeScale(FileLine* fl, const AstInsideRange* irp, bool whole) {
+        const bool narrow = irp->lhsp()->width() <= 64;
+        const AstConst* const lop = VN_CAST(irp->lhsp(), Const);
+        const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
+        if (lop && hip) {
+            const uint64_t lo = distBoundQuad(lop);
+            const uint64_t hi = distBoundQuad(hip);
+            const bool empty
+                = lop->isSigned() ? static_cast<int64_t>(hi) < static_cast<int64_t>(lo) : hi < lo;
+            if (narrow && empty) return new AstConst{fl, AstConst::Unsized64{}, 0};
+            if (whole) return nullptr;
+            return new AstConst{fl, AstConst::Unsized64{}, hi - lo + 1};
+        }
+        const bool checkEmpty
+            = narrow && !distBoundRefsRandVar(irp->lhsp()) && !distBoundRefsRandVar(irp->rhsp());
+        if (whole && !checkEmpty) return nullptr;
+        AstNodeExpr* const lo64p = newDistBound64(fl, irp->lhsp());
+        AstNodeExpr* const hi64p = newDistBound64(fl, irp->rhsp());
+        if (!checkEmpty) {
+            return new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
+                              new AstSub{fl, hi64p, lo64p}};
+        }
+        AstNodeExpr* const countp
+            = whole ? static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::Unsized64{}, 1})
+                    : new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
+                                 new AstSub{fl, hi64p->cloneTreePure(false),
+                                            lo64p->cloneTreePure(false)}};
+        FileLine* const cmpFlp = newBoundCompareFl(fl);
+        AstNodeExpr* const emptyp
+            = irp->lhsp()->isSigned() ? static_cast<AstNodeExpr*>(new AstGtS{cmpFlp, lo64p, hi64p})
+                                      : static_cast<AstNodeExpr*>(new AstGt{cmpFlp, lo64p, hi64p});
+        return new AstCond{fl, emptyp, new AstConst{fl, AstConst::Unsized64{}, 0}, countp};
+    }
+
     struct DistBucket final {
         AstNodeExpr* rangep;  // A single value or an InsideRange
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
@@ -5282,21 +5326,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                 }
                 continue;
             }
-            // := on a range weights every element, so scale by the range size.
-            if (!ditemp->isWhole()) {
-                if (const AstInsideRange* const irp = VN_CAST(ditemp->rangep(), InsideRange)) {
-                    const AstConst* const lop = VN_CAST(irp->lhsp(), Const);
-                    const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
-                    AstNodeExpr* rangeSizep;
-                    if (lop && hip) {
-                        const uint64_t rangeSize = distBoundQuad(hip) - distBoundQuad(lop) + 1;
-                        rangeSizep = new AstConst{fl, AstConst::Unsized64{}, rangeSize};
-                    } else {
-                        rangeSizep = new AstAdd{fl, new AstConst{fl, AstConst::Unsized64{}, 1},
-                                                new AstSub{fl, newDistBound64(fl, irp->rhsp()),
-                                                           newDistBound64(fl, irp->lhsp())}};
-                    }
-                    weightExprp = new AstMul{fl, weightExprp, rangeSizep};
+            if (const AstInsideRange* const irp = VN_CAST(ditemp->rangep(), InsideRange)) {
+                if (AstNodeExpr* const scalep = newDistRangeScale(fl, irp, ditemp->isWhole())) {
+                    weightExprp = new AstMul{fl, weightExprp, scalep};
                 }
             }
             buckets.push_back(
@@ -5559,7 +5591,24 @@ class SolverSmtLowering final : public V3SolverLowering {
         }
         AstNodeExpr* const rand64p = new AstRand{fl, nullptr, false};
         rand64p->dtypeSetUInt64();
-        AstNodeExpr* const offset64p = new AstModDiv{fl, rand64p, rangeSzp};
+        // A 64-bit size of 0 is a range holding all 2^64 values
+        const bool narrow = irp->lhsp()->width() <= 64;
+        const AstConst* const sizeConstp = VN_CAST(rangeSzp, Const);
+        AstNodeExpr* offset64p = rand64p;
+        if (narrow && sizeConstp && sizeConstp->isZero()) {
+            VL_DO_DANGLING(rangeSzp->deleteTree(), rangeSzp);
+        } else {
+            offset64p = new AstModDiv{fl, rand64p, rangeSzp};
+            if (narrow && !sizeConstp) {
+                AstNodeExpr* const fullRandp = new AstRand{fl, nullptr, false};
+                fullRandp->dtypeSetUInt64();
+                offset64p = new AstCond{fl,
+                                        new AstEq{newBoundCompareFl(fl),
+                                                  new AstConst{fl, AstConst::Unsized64{}, 0},
+                                                  rangeSzp->cloneTreePure(false)},
+                                        fullRandp, offset64p};
+            }
+        }
         // A C cast cannot widen past 64 bits
         AstNodeExpr* const offsetp
             = distWidth > 64 ? static_cast<AstNodeExpr*>(new AstExtend{fl, offset64p, distWidth})
