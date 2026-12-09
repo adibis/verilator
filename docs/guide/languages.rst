@@ -418,8 +418,9 @@ This section describes specific limitations for each language keyword.
 '{} operator
    Assignment patterns with an order based, default, constant integer
    (array) or member identifier (struct/union) keys are supported. Data
-   type keys and keys computed from a constant expression are not
-   supported.
+   type keys are supported in structure and fixed-size array patterns, but
+   not for real keys, structure or union elements, or keys that match no
+   element. Keys computed from a constant expression are not supported.
 
 \`uselib
    Uselib, a vendor-specific library specification method, is ignored along

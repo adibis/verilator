@@ -1,26 +1,59 @@
-%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:10:19: Unsupported: Data-type key in array assignment pattern
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:10:23: Unsupported: Data-type key in array assignment pattern
                                                  : ... note: In instance 't'
-   10 |   int unpk[1] = '{int : 1};
-      |                   ^~~
+   10 |   logic [3:0] vec = '{logic : 1, default : 0};
+      |                       ^~~~~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
 %Error-UNSUPPORTED: t/t_pattern_key_unsup.v:11:22: Unsupported: Data-type key in array assignment pattern
-                                                 : ... note: In instance 't'
-   11 |   int assoc[int] = '{int : 2};
+   11 |   int fixq[2][$] = '{int : 7};
       |                      ^~~
-%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:12:19: Unsupported: Data-type key in array assignment pattern
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:12:34: Unsupported: Data-type key in array assignment pattern
+   12 |   struct {int q[$];} fixs[2] = '{int : 8};
+      |                                  ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:13:22: Unsupported: Data-type key in array assignment pattern
                                                  : ... note: In instance 't'
-   12 |   int wild[*] = '{int : 3};
+   13 |   int assoc[int] = '{int : 2};
+      |                      ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:14:19: Unsupported: Data-type key in array assignment pattern
+                                                 : ... note: In instance 't'
+   14 |   int wild[*] = '{int : 3};
       |                   ^~~
-%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:13:16: Unsupported: Data-type key in array assignment pattern
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:15:16: Unsupported: Data-type key in array assignment pattern
                                                  : ... note: In instance 't'
-   13 |   int dt[] = '{int : 4};
+   15 |   int dt[] = '{int : 4};
       |                ^~~
-%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:14:17: Unsupported: Data-type key in array assignment pattern
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:16:17: Unsupported: Data-type key in array assignment pattern
                                                  : ... note: In instance 't'
-   14 |   int qt[$] = '{int : 5};
+   16 |   int qt[$] = '{int : 5};
       |                 ^~~
-%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:16:27: Unsupported: Data-type key in array assignment pattern
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:18:27: Unsupported: Data-type key in array assignment pattern
                                                  : ... note: In instance 't'
-   16 |   initial dyn = new[2] ('{int : 6});
+   18 |   initial dyn = new[2] ('{int : 6});
       |                           ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:21:21: Unsupported: Data-type key in array assignment pattern
+   21 |   real reals[2] = '{real : 1.0};
+      |                     ^~~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:22:37: Unsupported: Data-type key in array assignment pattern
+   22 |   struct {int a;} structs[2][2] = '{int : 1};
+      |                                     ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:23:27: Unsupported: Data-type key in array assignment pattern
+   23 |   int defaulted[2][2] = '{byte : 1, default : 0};
+      |                           ^~~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:24:29: Unsupported: Data-type key in array assignment pattern
+   24 |   int indexed[3] = '{0 : 1, byte : 2};
+      |                             ^~~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:25:35: Unsupported: Data-type key in array assignment pattern
+   25 |   byte unsigned unsigned_b[2] = '{byte : 3};
+      |                                   ^~~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:26:17: Unsupported: Data-type key in array assignment pattern
+   26 |   int ai[2] = '{integer : 9};
+      |                 ^~~~~~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:27:17: Unsupported: Data-type key in array assignment pattern
+   27 |   e_t ae[2] = '{int : 1};
+      |                 ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:28:26: Unsupported: Data-type key in array assignment pattern
+   28 |   logic [31:0] al[2] = '{int : 7};
+      |                          ^~~
+%Error-UNSUPPORTED: t/t_pattern_key_unsup.v:29:25: Unsupported: Data-type key in array assignment pattern
+   29 |   bit [3:0][0:0] ap = '{bit : 1'b1};
+      |                         ^~~
 %Error: Exiting due to
