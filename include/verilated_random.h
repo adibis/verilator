@@ -561,6 +561,8 @@ public:
     }
     // Let the registrations that follow rebind a scalar to the storage they pass
     void follow_storage(bool flag) { m_followStorage = flag; }
+    // Unregister a variable and its struct members
+    void remove_var(const std::string& name);
 
     // ---  write_var to register variables  ---
     // Register scalar variable (non-struct, basic type)

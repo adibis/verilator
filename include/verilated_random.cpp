@@ -1873,6 +1873,17 @@ void VlRandomizer::disable_soft_var(const std::string& varName, uint32_t varId, 
         m_softConstraints.end());
 }
 
+void VlRandomizer::remove_var(const std::string& name) {
+    m_vars.erase(name);
+    m_randcVarNames.erase(name);
+    // Struct members are named "<name>.<member>", which sort from "<name>." to before "<name>/"
+    const std::string first = name + '.';
+    const std::string last = name + '/';
+    m_vars.erase(m_vars.lower_bound(first), m_vars.lower_bound(last));
+    m_randcVarNames.erase(m_randcVarNames.lower_bound(first), m_randcVarNames.lower_bound(last));
+    clear_arr_table(name);
+}
+
 void VlRandomizer::clearConstraints() {
     m_constraints.clear();
     m_constraintVarNames.clear();
