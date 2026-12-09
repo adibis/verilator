@@ -42,6 +42,8 @@
 //  A single-cycle procedural assertion clocked by the single event of an always
 //  that cannot suspend drops that clock, which is then inferred
 //  (IEEE 1800-2023 16.14.6).
+//  nexttime is lowered once every instance in its property is inlined
+//  (IEEE 1800-2023 16.12.10).
 //  Inlined bodies keep their declaration lines with coverage off, as
 //  V3Coverage does not cover declarations.
 //  The body of a property instance that is itself a property instance is
@@ -137,6 +139,11 @@ class AssertElabVisitor final : public VNVisitor {
     // In the property expression of an assertion, the only place left where a sequence or
     // property instance is legal, as SeqEventLowerVisitor lowered the sequence event controls
     bool m_inPropExpr = false;
+    bool m_inProcedure = false;  // In an initial, final or always procedure
+    bool m_nexttimeUnsup = false;  // An operator above is not on the nexttime allowlist
+    bool m_strongEventually = false;  // Current property has an s_eventually with no upper bound
+    // nexttime in the current property, innermost first, and whether its context is unsupported
+    std::vector<std::pair<AstNexttime*, bool>> m_nexttimes;
     V3UniqueNames m_propVarNames{"__Vpropvar"};  // Property-local variable names
     // Declaration file line -> its copy with coverage off, for inlined bodies
     std::unordered_map<FileLine*, FileLine*> m_noCoverFileLines;
@@ -353,6 +360,43 @@ class AssertElabVisitor final : public VNVisitor {
         ++m_statSeqInlined;
     }
 
+    void lowerNexttime(AstNexttime* nodep, bool unsupported) {
+        // Larger counts would make the lowered property, and its verilation, large
+        static constexpr uint32_t NEXTTIME_MAX_COUNT = 256;
+        FileLine* const flp = nodep->fileline();
+        AstNodeExpr* newp = nullptr;
+        if (nodep->countp()) V3Const::constifyParamsNoWarnEdit(nodep->countp());
+        const AstConst* const constp = VN_CAST(nodep->countp(), Const);
+        if (nodep->countp() && !unsupported
+            && (!constp || constp->num().isOpaque() || constp->num().isFourState()
+                || (constp->dtypep()->isSigned() && constp->num().isNegative()))) {
+            nodep->countp()->v3error("nexttime count is not a non-negative elaboration-time"
+                                     " constant (IEEE 1800-2023 16.12.10)");
+        } else if (unsupported
+                   || (constp
+                       && (!constp->num().fitsInUInt()
+                           || constp->toUInt() > NEXTTIME_MAX_COUNT))) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: nexttime" << (nodep->countp() ? "[]" : "")
+                                                                 << " (in property expression)");
+        } else {
+            // n nested weak non-overlapped implications
+            newp = nodep->propp()->unlinkFrBack();
+            for (uint32_t n = constp ? constp->toUInt() : 1; n; --n) {
+                newp
+                    = new AstImplication{flp, new AstConst{flp, AstConst::BitTrue{}}, newp, false};
+            }
+        }
+        if (!newp) newp = new AstConst{flp, AstConst::BitFalseErroring{}};
+        nodep->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
+
+    void visitNexttimeUnsup(AstNode* nodep) {
+        VL_RESTORER(m_nexttimeUnsup);
+        m_nexttimeUnsup = true;
+        iterateChildren(nodep);
+    }
+
     // VISITORS
     void visit(AstNodeModule* nodep) override {
         VL_RESTORER(m_modp);
@@ -374,10 +418,19 @@ class AssertElabVisitor final : public VNVisitor {
         VL_RESTORER(m_inPropExpr);
         VL_RESTORER(m_alwaysUnbounded);
         VL_RESTORER(m_multiCycle);
+        VL_RESTORER(m_nexttimeUnsup);
+        VL_RESTORER(m_strongEventually);
+        VL_RESTORER_CLEAR(m_nexttimes);
         m_inPropExpr = true;
         m_alwaysUnbounded = false;
         m_multiCycle = false;
+        m_nexttimeUnsup = m_inProcedure && !nodep->sensesp();
+        m_strongEventually = false;
         iterateAndNextNull(nodep->propp());
+        // The lowered nexttime hits an internal error beside such an s_eventually (#8628)
+        for (const auto& itr : m_nexttimes) {
+            lowerNexttime(itr.first, itr.second || m_strongEventually);
+        }
         if (m_alwaysEventp && !m_alwaysUnbounded && !m_multiCycle && nodep->sensesp()
             && !nodep->sensesp()->nextp() && nodep->sensesp()->sameTree(m_alwaysEventp)) {
             m_sameClockSpecps.push_back(nodep);
@@ -390,10 +443,44 @@ class AssertElabVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         iterate(propp);
     }
+    void visit(AstNexttime* nodep) override {
+        m_multiCycle = true;
+        iterateChildren(nodep);
+        m_nexttimes.emplace_back(nodep, m_nexttimeUnsup);
+    }
+    void visit(AstImplication* nodep) override {
+        VL_RESTORER(m_nexttimeUnsup);
+        const bool unsup = m_nexttimeUnsup;
+        m_nexttimeUnsup = true;
+        iterateAndNextNull(nodep->lhsp());
+        // A followed-by reports one failure per tick when attempts fail together
+        m_nexttimeUnsup = unsup || nodep->isFollowedBy();
+        iterateAndNextNull(nodep->rhsp());
+        iterateAndNextNull(nodep->sentreep());
+    }
+    void visit(AstNodeExpr* nodep) override {
+        // Operators whose operands keep a property position; a parser-made 'and' joins the
+        // branches of a property if/else or case
+        const AstSAnd* const andp = VN_CAST(nodep, SAnd);
+        if (!m_inPropExpr || (andp && andp->propertyControl()) || VN_IS(nodep, PropAlways)
+            || VN_IS(nodep, SClocked) || VN_IS(nodep, Until)) {
+            iterateChildren(nodep);
+        } else {
+            visitNexttimeUnsup(nodep);
+        }
+    }
+    void visit(AstNodeProcedure* nodep) override {
+        VL_RESTORER(m_inProcedure);
+        const AstAlways* const alwaysp = VN_CAST(nodep, Always);
+        m_inProcedure = !alwaysp || alwaysp->keyword() != VAlwaysKwd::ASSERT_COVER;
+        iterateChildren(nodep);
+    }
     void visit(AstAlways* nodep) override {
         VL_RESTORER(m_alwaysEventp);
         VL_RESTORER(m_alwaysSuspends);
         VL_RESTORER_CLEAR(m_sameClockSpecps);
+        VL_RESTORER(m_inProcedure);
+        m_inProcedure = nodep->keyword() != VAlwaysKwd::ASSERT_COVER;
         const AstSenItem* const senItemp
             = nodep->sentreep() ? nodep->sentreep()->sensesp() : nullptr;
         m_alwaysEventp = senItemp && !senItemp->nextp() ? senItemp : nullptr;
@@ -411,7 +498,8 @@ class AssertElabVisitor final : public VNVisitor {
             return;
         }
         m_multiCycle = true;
-        iterateChildren(nodep);
+        if (!nodep->loBoundp() || VN_IS(nodep->hiBoundp(), Unbounded)) m_strongEventually = true;
+        visitNexttimeUnsup(nodep);
     }
     void visit(AstSenItem* nodep) override {
         // A clocking event inside a property expression has an expression condition
