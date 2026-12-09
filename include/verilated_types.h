@@ -2113,7 +2113,7 @@ public:
     template <typename T_Func>
     VlQueue<T_Value> unique(T_Func with_func) const {
         VlQueue<T_Value> out;
-        std::set<T_Value> saw;
+        std::set<WithFuncReturnType<T_Func>> saw;
         for (const auto& i : m_storage) {
             const auto i_mapped = with_func(0, i);
             const auto it = saw.find(i_mapped);
@@ -2142,7 +2142,7 @@ public:
     VlQueue<T_Key> unique_index(T_Func with_func) const {
         VlQueue<T_Key> out;
         IData index = 0;
-        std::set<T_Value> saw;
+        std::set<WithFuncReturnType<T_Func>> saw;
         for (const auto& i : m_storage) {
             const auto i_mapped = with_func(index, i);
             auto it = saw.find(i_mapped);
