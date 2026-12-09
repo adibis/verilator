@@ -868,6 +868,7 @@ void VlRandomizer::randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
         }
     } else {
         for (const auto& var : m_vars) {
+            if (m_dependentVars.count(var.first)) continue;
             vars.push_back(var.second.get());
             varBits += var.second->totalWidth();
         }
@@ -1377,6 +1378,7 @@ void VlRandomizer::unigenXors(std::iostream& solver, VlRNG& rngr, int bits) {
         // 0 xor 0 == 0, 0 xor 1 == 1, so the seed cannot change the result.
         solver << " (bvxor #b0";
         for (const auto& var : m_vars) {
+            if (m_dependentVars.count(var.first)) continue;
             for (int j = 0; j < var.second->totalWidth(); ++j) {
                 if (VL_RANDOM_RNG_I(rngr) & 1) var.second->emitExtract(solver, j);
             }
@@ -1521,6 +1523,7 @@ void VlRandomizer::solveDiversityPins(VlRNG& rngr, VlSolverSession& sess)
     // drop one conflicting literal per round until compatible
     int npins = 0;
     for (const auto& var : m_vars) {
+        if (m_dependentVars.count(var.first)) continue;
         const int w = var.second->totalWidth();
         for (int b = 0; b < w; ++b) {
             const bool target = (VL_RANDOM_RNG_I(rngr) & 1);
@@ -1823,6 +1826,12 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
 
 void VlRandomizer::hard(std::string constraint, std::initializer_list<const char*> varNames,
                         const char* filename, uint32_t linenum, const char* source) {
+    if (m_skipSolvedDependent) {
+        for (const char* const name : varNames) {
+            const auto it = m_dependentVars.find(name);
+            if (it != m_dependentVars.end() && it->second) return;
+        }
+    }
     m_constraints.emplace_back(std::move(constraint));
     // Stored for every constraint: a randomize() with clause registers its constraints
     // before markRandc() marks its randc variables, so whether the names are needed isn't
@@ -1880,6 +1889,7 @@ void VlRandomizer::clearConstraints() {
     m_uniqueArrays.clear();  // Re-registered by constraint setup
     m_afterSizes.clear();
     m_sizeVarLimits.clear();
+    m_skipSolvedDependent = false;
     // Keep m_vars for class member randomization
     ++m_epoch;
 }
