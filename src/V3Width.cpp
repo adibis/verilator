@@ -3330,6 +3330,16 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->boundp(), WidthVP{SELF, BOTH}.p());
         if (VN_IS(nodep->boundp(), Unbounded)) {
             nodep->boundp()->unlinkFrBack()->deleteTree();  // nullptr will represent unbounded
+        } else if (nodep->boundp()) {
+            const int errors = V3Error::errorCount();
+            V3Const::constifyParamsEdit(nodep->boundp());  // Reports a non-constant; may relink
+            if (V3Error::errorCount() == errors) {
+                checkConstantOrReplace(
+                    nodep->boundp(), true,
+                    "Queue bound isn't a two-state constant (IEEE 1800-2023 7.10)");
+            } else {
+                pushDeletep(nodep->boundp()->unlinkFrBack());  // Unbounded after the error
+            }
         }
         UINFO(4, "dtWidthed " << nodep);
     }

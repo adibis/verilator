@@ -344,6 +344,7 @@ class ParamProcessor final {
 
     std::map<const std::string, std::string> m_valueNames;  // Parameter value text to its name
     std::set<std::string> m_valueSuffixes;  // Digest suffixes used by m_valueNames
+    bool m_keyQueueBounds = false;  // Queue types are keyed by their bounds, not for classes
     // Number of digest hex digits in a name. With 8 digits, a collision between names made in
     // different runs, such as those of different hierarchical blocks, is unlikely. Within one
     // run, digestSuffix resolves a collision by lengthening the later text's suffix, which can
@@ -417,7 +418,7 @@ class ParamProcessor final {
     }
 
     template <typename T_Cons>
-    static string consItemsString(const T_Cons* consp) {
+    string consItemsString(const T_Cons* consp) const {
         string key = "{";
         for (const auto* const itemp : consp->itemspList()) {
             if (itemp->keyp()) key += paramValueString(itemp->keyp()) + ":";
@@ -426,7 +427,7 @@ class ParamProcessor final {
         if (consp->defaultp()) key += "default:" + paramValueString(consp->defaultp()) + ",";
         return key + "}";
     }
-    static string paramValueString(const AstNode* nodep) {
+    string paramValueString(const AstNode* nodep) const {
         if (const AstRefDType* const refp = VN_CAST(nodep, RefDType)) {
             nodep = refp->skipRefToNonRefp();
         }
@@ -545,7 +546,14 @@ class ParamProcessor final {
             key = paramElemString(dtypep->subDTypep()) + "$" + cvtToStr(dtypep->declRange());
         } else if (const AstQueueDType* const dtypep = VN_CAST(nodep, QueueDType)) {
             key = paramElemString(dtypep->subDTypep()) + "$[$";
-            if (dtypep->boundConst()) key += ":" + cvtToStr(dtypep->boundConst());
+            if (m_keyQueueBounds && dtypep->boundp()) {
+                // Keyed by the bound's value, which a bound expression may not be folded to yet
+                AstNode* const boundp = V3Const::constifyEdit(dtypep->boundp()->cloneTree(false));
+                key += ":" + std::to_string(VN_AS(boundp, Const)->toSInt());
+                VL_DO_DANGLING(boundp->deleteTree(), boundp);
+            } else if (dtypep->boundConst()) {
+                key += ":" + std::to_string(dtypep->boundConst());
+            }
             key += "]";
         } else if (const AstDynArrayDType* const dtypep = VN_CAST(nodep, DynArrayDType)) {
             key = paramElemString(dtypep->subDTypep()) + "$[]";
@@ -571,7 +579,7 @@ class ParamProcessor final {
         return key;
     }
     // As paramValueString(), for the element or key type of a container
-    static string paramElemString(const AstNodeDType* dtypep) {
+    string paramElemString(const AstNodeDType* dtypep) const {
         // Unlike at the top of a value, a class may be yet to be specialized, so just name it
         const AstClassRefDType* const classRefp
             = VN_CAST(dtypep->skipRefToNonRefp(), ClassRefDType);
@@ -1876,7 +1884,10 @@ class ParamProcessor final {
                                   << " violates parameter's forwarding type '"
                                   << modvarp->fwdType().ascii() << "'");
                 }
-                if (exprp->similarDType(origp) || classTypeMatchesDefaultClone(exprp, origp)) {
+                if ((exprp->similarDType(origp)
+                     && !(m_keyQueueBounds && VN_IS(exprp, QueueDType)
+                          && paramValueString(exprp) != paramValueString(origp)))
+                    || classTypeMatchesDefaultClone(exprp, origp)) {
                     // Setting parameter to its default value.  Just ignore it.
                     // This prevents making additional modules, and makes coverage more
                     // obvious as it won't show up under a unique module page name.
@@ -2205,6 +2216,10 @@ class ParamProcessor final {
         // Returns new or reused module
         // Make sure constification worked
         // Must be a separate loop, as constant conversion may have changed some pointers.
+        // A class specialization is shared by matching types, whose queue bounds may differ
+        // (IEEE 1800-2023 8.25, 6.22.1); a module or interface instance takes its own
+        VL_RESTORER(m_keyQueueBounds);
+        m_keyQueueBounds = !VN_IS(srcModp, Class);
         string longname = srcModp->name() + "_";
         if (debug() >= 9 && paramsp) paramsp->dumpTreeAndNext(cout, "-  cellparams: ");
 
