@@ -1116,6 +1116,15 @@ void VlRandomizer::emitAsserts(std::ostream& os, const std::vector<std::string>&
             os << "(assert (= #b1 " << extra << "))\n";
         }
     }
+    // Names that follow the same storage, such as two handles to one object, are one variable
+    std::unordered_map<const void*, const std::string*> followedNames;
+    for (const auto& var : m_vars) {
+        if (!var.second->m_follows) continue;
+        const auto it = followedNames.emplace(var.second->datap(0), &var.first).first;
+        if (it->second != &var.first) {
+            os << "(assert (= " << *it->second << ' ' << var.first << "))\n";
+        }
+    }
 }
 
 bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
