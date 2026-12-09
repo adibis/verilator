@@ -4697,6 +4697,7 @@ class WidthVisitor final : public VNVisitor {
             bool isFourstate = nodep->exprp()->dtypep()->isFourstate();
             for (const AstDistItem* const itemp : nodep->itemspList()) {
                 const AstNodeExpr* const rangep = itemp->rangep();
+                if (!rangep) continue;
                 width = std::max(width, rangep->width());
                 mwidth = std::max(mwidth, rangep->widthMin());
                 isFourstate |= rangep->dtypep()->isFourstate();
@@ -4716,12 +4717,30 @@ class WidthVisitor final : public VNVisitor {
         }
         iterateCheck(nodep, "Dist expression", nodep->exprp(), CONTEXT_DET, FINAL, subDTypep,
                      EXTEND_EXP);
+        AstDistItem* defaultp = nullptr;
         for (AstDistItem* const ditemp : nodep->itemspList()) {
             AstNode* const itemp = ditemp->rangep();
-            if (VN_IS(itemp, InsideRange)) {
+            if (!itemp) {
+                if (defaultp) {
+                    ditemp->v3error("Multiple 'default' items in dist (IEEE 1800-2023 18.5.3)");
+                }
+                defaultp = ditemp;
+            } else if (VN_IS(itemp, InsideRange)) {
                 userIterate(itemp, WidthVP{subDTypep, FINAL}.p());
             } else {
                 iterateCheck(nodep, "Dist Item", itemp, CONTEXT_DET, FINAL, subDTypep, EXTEND_EXP);
+            }
+        }
+
+        if (defaultp) {
+            const AstNodeExpr* basep = nodep->exprp();
+            if (const AstExtend* const extp = VN_CAST(basep, Extend)) basep = extp->lhsp();
+            if (nodep->exprp()->isSigned()
+                || VN_IS(basep->dtypep()->skipRefToEnump(), EnumDType)) {
+                defaultp->v3warn(
+                    E_UNSUPPORTED,
+                    "Unsupported: 'default' dist item on a signed or enum expression");
+                VL_DO_CLEAR(pushDeletep(defaultp->unlinkFrBack()), defaultp = nullptr);
             }
         }
 
@@ -4731,7 +4750,7 @@ class WidthVisitor final : public VNVisitor {
         if (m_constraintp) {
             bool canLower = true;
             for (AstDistItem* const ditemp : nodep->itemspList()) {
-                if (VN_IS(ditemp->rangep(), InsideRange)) continue;
+                if (!ditemp->rangep() || VN_IS(ditemp->rangep(), InsideRange)) continue;
                 // An integral item is a plain equality on either path, so it may be
                 // non-constant.  Testing for AstConst here instead would silently drop
                 // the weights of a dist whose items are state variables.  Compound
@@ -4744,6 +4763,13 @@ class WidthVisitor final : public VNVisitor {
                 }
             }
             if (canLower) return;
+        }
+        if (defaultp) {
+            defaultp->v3warn(E_UNSUPPORTED,
+                             "Unsupported: 'default' dist item "
+                                 << (m_constraintp ? "with a non-integral or impure dist item"
+                                                   : "outside of a class constraint"));
+            VL_DO_DANGLING(pushDeletep(defaultp->unlinkFrBack()), defaultp);
         }
 
         // Outside constraint: lower to inside (ignores weights)

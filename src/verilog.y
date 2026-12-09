@@ -8414,8 +8414,7 @@ dist_item<distItemp>:  // ==IEEE: dist_item + dist_weight
                         { $$ = new AstDistItem{$2, $1, $3}; $$->isWhole(true); }
         //                      // IEEE 1800-2023 added:
         |       yDEFAULT yP_COLONDIV expr
-                        { BBUNSUP($<fl>2, "Unsupported: 'default :/' constraint");
-                          $$ = nullptr; DEL($3); }
+                        { $$ = new AstDistItem{$<fl>1, nullptr, $3}; $$->isWhole(true); }
         ;
 
 extern_constraint_declaration<constraintp>:  // ==IEEE: extern_constraint_declaration
