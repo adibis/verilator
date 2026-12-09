@@ -63,6 +63,26 @@ endclass
 class InheritedScalarArray extends ScalarArray;
 endclass
 
+typedef struct {
+  rand bit [6:0] field;
+  rand bit [32:0] wide;
+} OddEntry;
+
+class GuardedFieldArray;
+  rand OddEntry values[];
+  rand bit [6:0] n;
+
+  constraint c_guarded {
+    if (values.size() > 1) values[1].field == 17;
+    if (values.size() > 3) values[3].wide == 33'h1_2345_6789;
+    n inside {[1 : 100]};
+  }
+endclass
+
+class InheritedGuardedFieldArray extends GuardedFieldArray;
+  constraint c_inherited_guarded {if (values.size() > 2) values[2].field == 44;}
+endclass
+
 module t;
   initial begin
     automatic int randomize_result;
@@ -125,6 +145,50 @@ module t;
       automatic OutOfBoundsArray out_of_bounds_array = new;
       randomize_result = out_of_bounds_array.randomize();
       `checkd(randomize_result, 0)
+    end
+
+    begin
+      // An array not randomized keeps its size and elements
+      automatic GuardedFieldArray guarded = new;
+      automatic InheritedGuardedFieldArray inherited_guarded = new;
+      automatic int seen[bit [6:0]];
+      repeat (20) begin
+        guarded.values = new[0];
+        randomize_result = guarded.randomize(n);
+        `checkd(randomize_result, 1)
+        `checkd(guarded.values.size(), 0)
+        seen[guarded.n] = 1;
+
+        guarded.values = new[1];
+        guarded.values[0].field = 5;
+        randomize_result = guarded.randomize(n);
+        `checkd(randomize_result, 1)
+        `checkd(guarded.values.size(), 1)
+        `checkd(guarded.values[0].field, 5)
+
+        inherited_guarded.values = new[2];
+        inherited_guarded.values[1].field = 17;
+        randomize_result = inherited_guarded.randomize(n);
+        `checkd(randomize_result, 1)
+        `checkd(inherited_guarded.values.size(), 2)
+        `checkd(inherited_guarded.values[1].field, 17)
+      end
+      if (seen.num() < 3) `stop;
+
+      guarded.values = new[1];
+      guarded.values[0].wide = 33'h1_0000_0003;
+      guarded.values.rand_mode(0);
+      randomize_result = guarded.randomize();
+      `checkd(randomize_result, 1)
+      `checkd(guarded.values.size(), 1)
+      `checkd(guarded.values[0].wide, 33'h1_0000_0003)
+
+      guarded.values.rand_mode(1);
+      guarded.values = new[4];
+      randomize_result = guarded.randomize();
+      `checkd(randomize_result, 1)
+      if (guarded.values.size() > 1) `checkd(guarded.values[1].field, 17)
+      if (guarded.values.size() > 3) `checkd(guarded.values[3].wide, 33'h1_2345_6789)
     end
 
     $write("*-* All Finished *-*\n");
