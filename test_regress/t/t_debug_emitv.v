@@ -525,6 +525,9 @@ module t (/*AUTOARG*/
   property p_chain;
     p_args(in, sum[1])
   endproperty
+  property p_always_unbounded;
+    @(posedge clk) always sum[0]
+  endproperty
 
   assert_chain: assert property (p_chain);
 

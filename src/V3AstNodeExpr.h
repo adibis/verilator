@@ -2273,6 +2273,20 @@ public:
     bool isStrong() const { return m_isStrong; }
     bool isMultiCycleSva() const override { return true; }
 };
+class AstPropAlwaysUnbounded final : public AstNodeExpr {
+    // Weak always without a range (IEEE 1800-2023 16.12.11); assertion elaboration keeps only
+    // its operand
+    // @astgen op1 := propp : AstNodeExpr
+public:
+    AstPropAlwaysUnbounded(FileLine* fl, AstNodeExpr* propp)
+        : ASTGEN_SUPER_PropAlwaysUnbounded(fl) {
+        this->propp(propp);
+    }
+    ASTGEN_MEMBERS_AstPropAlwaysUnbounded;
+    string emitVerilog() override { V3ERROR_NA_RETURN(""); }
+    string emitC() override { V3ERROR_NA_RETURN(""); }
+    bool cleanOut() const override { V3ERROR_NA_RETURN(""); }
+};
 class AstRand final : public AstNodeExpr {
     // $random/$random(seed) or $urandom/$urandom(seed)
     // Return a random number, based upon width()

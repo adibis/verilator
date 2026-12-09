@@ -2141,6 +2141,12 @@ class WidthVisitor final : public VNVisitor {
             nodep->dtypeSetBit();
         }
     }
+    void visit(AstPropAlwaysUnbounded* nodep) override {
+        // Assertion elaboration keeps only the operand, before a final width pass
+        assertAtExpr(nodep);
+        iterateCheckBool(nodep, "property", nodep->propp(), BOTH);
+        nodep->dtypeSetBit();
+    }
     void visit(AstEventually* nodep) override {
         // IEEE 1800-2023 16.12.13
         assertAtExpr(nodep);
