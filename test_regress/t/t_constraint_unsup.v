@@ -12,7 +12,8 @@ endclass
 class Wildcard;
   rand int w[*];
   rand bit [3:0] r[2][2];
-  constraint c { w[3] == 5; r.sum() with (item.sum() with (int'(item))) == 9; }
+  rand bit [3:0] q[$][3], d[][2:0];
+  constraint c { w[3] == 5; r.sum() with (item.sum() with (int'(item))) == 9; d[0] == q[0]; }
 endclass
 
 typedef bit [3:0] row_t[3];
