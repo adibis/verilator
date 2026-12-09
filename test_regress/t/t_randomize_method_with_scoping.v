@@ -4,6 +4,11 @@
 // SPDX-FileCopyrightText: 2024-2026 Antmicro
 // SPDX-License-Identifier: CC0-1.0
 
+// verilog_format: off
+`define stop $stop
+`define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+// verilog_format: on
+
 class c1;
       rand int c1_f;
 endclass
@@ -123,13 +128,50 @@ class LocalExt extends LocalBase;
   endfunction
 endclass
 
+// Names declared inside the constraint block take precedence over members of the target
+class WithScope;
+  rand bit [6:0] x;
+  rand bit [3:0] a[4];
+  int k = 1;
+  int item = 9;
+  bit [6:0] tbl[4] = '{1, 2, 3, 4};
+  function void doit();
+    int ok;
+    ok = randomize() with { foreach (tbl[k]) x != tbl[k]; x inside {[1:5]}; };
+    `checkd(ok, 1);
+    `checkd(x, 5);
+    ok = randomize() with { foreach (tbl[k]) int'(x) != this.k; x inside {[1:2]}; };
+    `checkd(ok, 1);
+    `checkd(x, 2);
+  endfunction
+endclass
+
 module t;
   SubC obj = new;
   LocalExt lext = new;
+  WithScope wscope = new;
 
   initial begin
     if (obj.doit != 1) $stop;
     if (lext.doit() != 2) $stop;
+    wscope.doit();
+    begin
+      automatic int ok;
+      ok = wscope.randomize() with { foreach (tbl[k]) x != tbl[k]; x inside {[1:5]}; };
+      `checkd(ok, 1);
+      `checkd(wscope.x, 5);
+      ok = wscope.randomize() with { foreach (a[k]) a[k] == 4'(k + 3); };
+      `checkd(ok, 1);
+      `checkd(wscope.a[0], 3);
+      `checkd(wscope.a[3], 6);
+      `checkd(wscope.k, 1);
+      ok = wscope.randomize() with { x == tbl.sum() with (item); };
+      `checkd(ok, 1);
+      `checkd(wscope.x, 10);
+      ok = wscope.randomize() with { foreach (tbl[k]) int'(x) != this.k; x inside {[1:2]}; };
+      `checkd(ok, 1);
+      `checkd(wscope.x, 2);
+    end
     $write("*-* All Finished *-*\n");
     $finish;
   end
