@@ -236,6 +236,325 @@ class OuterSizeInnerSize extends InnerSize;
 endclass
 
 module t;
+  typedef struct {rand bit [6:0] f;} elem_t;
+  class GuardOff;
+    rand elem_t s[];
+    rand bit [6:0] n;
+    constraint c {if (s.size() > 1) s[1].f == 7'd17;}
+    constraint d {n == 7'd8;}
+  endclass
+  initial begin : guard_off
+    automatic GuardOff o = new;
+    automatic int randomize_result;
+    o.s = new[3];
+    o.c.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.s.size(), 3);
+    `checkd(o.n, 8);
+  end
+
+  class OneBlock;
+    rand bit [6:0] da[];
+    constraint c {
+      da.size() == 3;
+      da[2] == 99;
+    }
+  endclass
+  initial begin : one_block
+    automatic OneBlock o = new;
+    automatic int randomize_result;
+    o.da = new[5];
+    o.c.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 5);
+    o.c.constraint_mode(1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 3);
+    `checkd(o.da[2], 99);
+    o.c.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 3);
+  end
+
+  initial begin : inline_with
+    automatic OneBlock o = new;
+    automatic int randomize_result;
+    o.da = new[5];
+    o.c.constraint_mode(0);
+    randomize_result = o.randomize() with {da.size() == 2;};
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 2);
+    randomize_result = o.randomize() with {da[0] == 1;};
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 2);
+    `checkd(o.da[0], 1);
+  end
+
+  class SizeOnly;
+    rand bit [6:0] q[$];
+    constraint cs {q.size() inside {[1 : 3]};}
+  endclass
+  initial begin : size_only
+    automatic SizeOnly o = new;
+    automatic int randomize_result;
+    automatic int size;
+    repeat (4) begin
+      o.cs.constraint_mode(1);
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      if (o.q.size() < 1 || o.q.size() > 3) `stop;
+      size = o.q.size();
+      o.cs.constraint_mode(0);
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.q.size(), size);
+    end
+    o.q = '{1, 2, 3, 4};
+    o.q.rand_mode(0);
+    o.cs.constraint_mode(1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 0);
+    `checkd(o.q.size(), 4);
+  end
+
+  class SizeOther;
+    rand bit [6:0] da[];
+    rand int n;
+    constraint cs {da.size() == 3;}
+    constraint e {
+      n == da.size();
+      n inside {[2 : 6]};
+    }
+    constraint ce {da[1] == 5;}
+  endclass
+  initial begin : size_other
+    automatic SizeOther o = new;
+    automatic int randomize_result;
+    automatic int seen[int];
+    o.da = new[9];
+    o.cs.constraint_mode(0);
+    repeat (30) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), o.n);
+      if (o.n < 2 || o.n > 6) `stop;
+      `checkd(o.da[1], 5);
+      seen[o.n] = 1;
+    end
+    if (seen.size() < 3) `stop;
+    o.da = new[4];
+    o.da[1] = 9;
+    o.e.constraint_mode(0);
+    o.da.rand_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 0);
+    o.da.rand_mode(1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 4);
+    `checkd(o.da[1], 5);
+  end
+
+  class SizeBase;
+    rand bit [6:0] a[];
+    rand bit [32:0] b[$];
+    constraint ca {soft a.size() == 2;}
+    static constraint cb {b.size() == 4;}
+  endclass
+  class ElemDerived extends SizeBase;
+    constraint ce {
+      a[0] == 7;
+      b[3] == 33'h1_0000_0005;
+    }
+  endclass
+  initial begin : base_derived
+    automatic ElemDerived o = new;
+    automatic int randomize_result;
+    o.a = new[6];
+    o.b = '{0, 0, 0, 0, 0, 0, 0};
+    o.ca.constraint_mode(0);
+    o.cb.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.a.size(), 6);
+    `checkd(o.b.size(), 7);
+    `checkd(o.a[0], 7);
+    `checkd(o.b[3], 33'h1_0000_0005);
+    o.ca.constraint_mode(1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.a.size(), 2);
+    `checkd(o.b.size(), 7);
+    o.cb.constraint_mode(1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.b.size(), 4);
+  end
+
+  class InlineSub;
+    rand bit [6:0] da[];
+  endclass
+  class InlineOwner;
+    rand InlineSub m;
+    rand bit [6:0] own[];
+    constraint cs {own.size() == 3;}
+    function new();
+      m = new;
+    endfunction
+  endclass
+  initial begin : inline_sub
+    automatic InlineOwner o = new;
+    automatic int randomize_result;
+    o.own = new[5];
+    o.cs.constraint_mode(0);
+    randomize_result = o.randomize() with {m.da.size() == 2;};
+    `checkd(randomize_result, 1);
+    `checkd(o.m.da.size(), 2);
+    `checkd(o.own.size(), 5);
+  end
+
+  class OverBase;
+    rand bit [6:0] da[];
+    constraint cs {da.size() == 3;}
+    constraint ce {da[0] == 1;}
+  endclass
+  class OverDerived extends OverBase;
+    constraint cs {da.size() == 2;}
+  endclass
+  class OverDropped extends OverDerived;
+    constraint cs {da[1] == 2;}
+  endclass
+  initial begin : override_off
+    automatic OverDerived o = new;
+    automatic OverDropped p = new;
+    automatic int randomize_result;
+    o.da = new[5];
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 2);
+    o.da = new[6];
+    o.cs.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 6);
+    `checkd(o.da[0], 1);
+    p.da = new[4];
+    randomize_result = p.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(p.da.size(), 4);
+    `checkd(p.da[1], 2);
+  end
+
+  class OwnerSub;
+    rand bit [6:0] w;
+  endclass
+  class Owner;
+    rand bit [6:0] da[];
+    rand OwnerSub m;
+    constraint cs {da.size() == 2;}
+    constraint ce {
+      da[1] == 5;
+      m.w > 7'd10;
+    }
+    function new();
+      m = new;
+    endfunction
+  endclass
+  initial begin : global_owner
+    automatic Owner o = new;
+    automatic int randomize_result;
+    o.da = new[7];
+    o.da[1] = 5;
+    o.da.rand_mode(0);
+    o.cs.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.da.size(), 7);
+  end
+
+  class OwnerSizeOnly;
+    rand bit [6:0] da[];
+    rand OwnerSub m;
+    constraint cs {da.size() == 2;}
+    constraint cm {m.w > 7'd10;}
+    function new();
+      m = new;
+    endfunction
+  endclass
+  initial begin : global_owner_size_only
+    automatic OwnerSizeOnly o = new;
+    automatic int randomize_result;
+    o.da = new[7];
+    o.cs.constraint_mode(0);
+    repeat (4) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.da.size(), 7);
+      if (o.m.w <= 7'd10) `stop;
+    end
+  end
+
+  class ShadowBase;
+    rand bit [6:0] a[];
+    constraint cb {a.size() == 3;}
+  endclass
+  class ShadowDerived extends ShadowBase;
+    rand bit [6:0] a[];
+    constraint cd {a.size() == 5;}
+  endclass
+  initial begin : shadow_frozen
+    automatic ShadowDerived o = new;
+    automatic int randomize_result;
+    o.a.rand_mode(0);
+    o.cd.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+  end
+
+  // A shadowed array whose elements are also constrained keeps its size while rand_mode is off
+  class ShadowElemBase;
+    rand bit [6:0] a[];
+    constraint cb {a.size() == 3;}
+    constraint ce {foreach (a[i]) a[i] < 7'd50;}
+    function int baseSize();
+      return a.size();
+    endfunction
+    function bit [6:0] baseElem(int i);
+      return a[i];
+    endfunction
+    function void freeze();
+      a = new[2];
+      a[0] = 7'd11;
+      a[1] = 7'd12;
+      a.rand_mode(0);
+    endfunction
+  endclass
+  class ShadowElemDerived extends ShadowElemBase;
+    rand bit [6:0] a[];
+    constraint cd {a.size() == 5;}
+  endclass
+  initial begin : shadow_elem_frozen
+    automatic ShadowElemDerived o = new;
+    automatic int randomize_result;
+    o.a.rand_mode(0);
+    o.cd.constraint_mode(0);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
+    `checkd(o.baseSize(), 3);
+    o.freeze();
+    o.cb.constraint_mode(0);
+    repeat (3) begin
+      randomize_result = o.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(o.baseSize(), 2);
+      `checkd(o.baseElem(1), 7'd12);
+    end
+  end
+
   ExtClass0 ext0;
   ExtClass1 ext1;
   IndepClass indep;
