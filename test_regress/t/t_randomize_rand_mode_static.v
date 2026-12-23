@@ -146,6 +146,98 @@ class StaticLookup;
   }
 endclass
 
+// randomize() with arguments leaves the variables it does not name unchanged, static ones too
+// (IEEE 1800-2023 18.11), and code it runs sees the rand_mode the user set
+class ArgsHeld;
+  rand bit [6:0] x;
+  rand bit [7:0] bits;
+  static rand bit [6:0] s;
+  static rand bit [6:0] t;
+  static rand bit [2:0] pos;
+  int pre_mode, post_mode;
+  bit drop_t;
+  constraint c {
+    x < 7'd100;
+    s dist {[0 : 99] := 1};
+    bits[pos] == 1'b1;
+    int'(x[0]) == t_mode();
+  }
+  function int t_mode();
+    return t.rand_mode();
+  endfunction
+  function void pre_randomize();
+    pre_mode = s.rand_mode();
+  endfunction
+  function void post_randomize();
+    post_mode = t.rand_mode();
+    if (drop_t) t.rand_mode(0);
+  endfunction
+endclass
+
+class ArgsBase;
+  rand bit [6:0] bx;
+endclass
+
+class ArgsDerived extends ArgsBase;
+  static rand bit [6:0] ds;
+endclass
+
+// A variable pre_randomize enables, also through a call, stays random
+class ArgsKept;
+  rand bit [6:0] x;
+  static rand bit [6:0] pre_s;
+  static function void enable();
+    pre_s.rand_mode(1);
+  endfunction
+  function void pre_randomize();
+    enable();
+  endfunction
+endclass
+
+// randomize() with arguments succeeds when a soft dist names an unlisted variable
+class ArgsSoft;
+  rand bit [6:0] x;
+  static rand bit [6:0] s;
+  constraint c {
+    soft s dist {
+      [0 : 9] := 1
+    };
+  }
+endclass
+
+class ArgsPart;
+  rand bit [6:0] v;
+  int posts;
+  function void post_randomize();
+    ++posts;
+  endfunction
+endclass
+
+// The object of an unlisted rand handle is not randomized; its callbacks still run
+class ArgsOwn;
+  rand ArgsPart h;
+  rand bit [6:0] x;
+  static rand bit [6:0] s;
+  ArgsOwn peer;
+  int selves;
+  function new();
+    h = new;
+  endfunction
+  static function void set_s(bit on);
+    s.rand_mode(on);
+  endfunction
+  function void set_x(bit on);
+    x.rand_mode(on);
+  endfunction
+  function ArgsOwn self();
+    ++selves;
+    return this;
+  endfunction
+  function int randomize_s();
+    return randomize(s);
+  endfunction
+endclass
+
 module t;
   Simple s1, s2;
   Derived d1, d2;
@@ -279,10 +371,12 @@ module t;
     // the per-instance one (whose index space is different / smaller).
     s1.sx.rand_mode(1);
     s1.dy.rand_mode(1);
+    saved_dy = s1.dy;
     repeat (10) begin
       rok = s1.randomize(sx);  // only sx is randomized, dy frozen
       `checkd(rok, 1);
       `check_range(Simple::sx, 1, 11);
+      `checkd(s1.dy, saved_dy);
     end
     // After the inline call, s1.sx.rand_mode() must be back to 1
     // (the save/restore restores the static array).
@@ -460,6 +554,97 @@ module t;
       `checkd(lookup1.left[1], 9);
       `checkd(lookup1.right[1], 3);
       `checkd(lookup2.entries[0], 3);
+    end
+
+    // ---- Test: randomize() with arguments leaves the other rand_mode array as state
+    begin
+      automatic ArgsHeld ah = new;
+      ArgsHeld::s = 7'd20;
+      ArgsHeld::t = 7'd21;
+      ArgsHeld::pos = 3'd5;
+      ah.bits = 8'h20;
+      repeat (10) begin
+        rok = ah.randomize(x);
+        `checkd(rok, 1);
+        `checkd(ArgsHeld::s, 7'd20);
+        `checkd(ArgsHeld::t, 7'd21);
+        `checkd(ah.x < 7'd100, 1);
+        `checkd(ah.x[0], 1'b1);
+        `checkd(ah.pre_mode, 1);
+        `checkd(ah.post_mode, 1);
+        rok = ah.randomize(x) with {x > 7'd10;};
+        `checkd(rok, 1);
+        `checkd(ArgsHeld::s, 7'd20);
+        `checkd(ArgsHeld::t, 7'd21);
+        `check_range(ah.x, 11, 99);
+        rok = ah.randomize(bits);
+        `checkd(rok, 1);
+        `checkd(ArgsHeld::pos, 3'd5);
+        `checkd(ah.bits[5], 1'b1);
+      end
+      ah.drop_t = 1;
+      rok = ah.randomize(x);
+      `checkd(rok, 1);
+      `checkd(ah.t.rand_mode(), 0);
+    end
+
+    // ---- Test: through a base class handle, the derived class's statics stay as state
+    begin
+      automatic ArgsDerived ad = new;
+      automatic ArgsBase ab = ad;
+      ArgsDerived::ds = 7'd22;
+      repeat (10) begin
+        rok = ab.randomize(bx);
+        `checkd(rok, 1);
+        `checkd(ArgsDerived::ds, 7'd22);
+      end
+    end
+
+    // ---- Test: a variable pre_randomize enables stays random
+    begin
+      automatic ArgsKept ak = new;
+      automatic int changed = 0;
+      repeat (10) begin
+        ArgsKept::pre_s = 7'd23;
+        rok = ak.randomize(x);
+        `checkd(rok, 1);
+        if (ArgsKept::pre_s != 7'd23) changed = 1;
+      end
+      `checkd(changed, 1);
+    end
+
+    // ---- Test: a soft dist that names an unlisted variable
+    begin
+      automatic ArgsSoft asoft = new;
+      ArgsSoft::s = 7'd50;
+      rok = asoft.randomize(x);
+      `checkd(rok, 1);
+    end
+
+    // ---- Test: the object of an unlisted rand handle is not randomized
+    begin
+      automatic ArgsOwn ao = new;
+      ArgsOwn::set_s(1);
+      ao.set_x(1);
+      ao.self().x.rand_mode(1);
+      repeat (10) begin
+        ao.h.v = 7'd24;
+        ao.x = 7'd25;
+        rok = ao.randomize_s();
+        `checkd(rok, 1);
+        `checkd(ao.h.v, 7'd24);
+        `checkd(ao.x, 7'd25);
+        ArgsOwn::s = 7'd26;
+        rok = ao.randomize(x) with {x != h.v;};
+        `checkd(rok, 1);
+        `checkd(ao.x == ao.h.v, 0);
+        `checkd(ArgsOwn::s, 7'd26);
+      end
+      `checkd(ao.h.posts, 10);
+      ao.peer = ao;
+      rok = ao.randomize(s) with {s != peer.x;};
+      `checkd(rok, 1);
+      `checkd(ArgsOwn::s == ao.x, 0);
     end
 
     $write("*-* All Finished *-*\n");

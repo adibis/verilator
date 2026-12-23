@@ -49,9 +49,11 @@ union RandomizeMode final {
     struct {
         bool usesMode : 1;  // Variable/constraint uses rand_mode/constraint_mode
         uint32_t index : 31;  // Index of var/constraint in rand_mode/constraint_mode vector
+        uint32_t holdable : 1;  // A randomize() with arguments may hold the variable
     };
     uint64_t asUQuad;  // Representation as int to be stored in nodep->user*
 };
+static_assert(sizeof(RandomizeMode) == sizeof(uint64_t), "RandomizeMode must fit asUQuad");
 
 // The rand_mode/constraint_mode state arrays created by the front end
 class RandModeVars final {
@@ -81,6 +83,17 @@ public:
     // Guard stmtp by the mode bit, if the variable/constraint uses one
     static AstNodeStmt* wrapIfMode(const RandomizeMode mode, AstVar* modeVarp,
                                    AstNodeStmt* stmtp) VL_MT_DISABLED;
+    // Width of the rand_mode arrays a randomize() with arguments holds: instance and static
+    static constexpr int HELD_WIDTH = 2;
+    // Bit in a hold request: 1 for a static variable or array, 0 for an instance one
+    static int heldIndex(const AstVar* varp) { return varp->lifetime().isStatic() ? 1 : 0; }
+    // Root class whose __Vheld or __Vstaticheld gates varp in a solve using instance rand_mode
+    // array modeVarp; nullptr if that solve never holds varp
+    static AstClass* holdRootp(const AstVar* varp, const AstVar* modeVarp) VL_MT_DISABLED;
+    // A rand_mode bit as the solve of an object reads it: off while a randomize() with arguments
+    // holds the variable
+    static AstNodeExpr* newSolveBitp(VMemberMap& memberMap, const AstVar* varp,
+                                     const AstVar* modeVarp, AstNodeExpr* atp) VL_MT_DISABLED;
 };
 
 //######################################################################

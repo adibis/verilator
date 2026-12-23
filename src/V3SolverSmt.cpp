@@ -1130,6 +1130,17 @@ class ConstraintExprVisitor final : public VNVisitor {
             markp->dtypeSetVoid();
             initp->addStmtsp(markp->makeStmt());
         }
+        if (RandModeVars::holdRootp(varp, memberRefp ? nullptr : m_randModeVarp)) {
+            AstCMethodHard* const markp = new AstCMethodHard{
+                varp->fileline(),
+                new AstVarRef{varp->fileline(), VN_AS(m_genp->user2p(), NodeModule), m_genp,
+                              VAccess::READWRITE},
+                VCMethod::RANDOMIZER_MARK_VAR_HOLDABLE};
+            markp->addPinsp(new AstCExpr{varp->fileline(), AstCExpr::Pure{}, "\"" + smtName + "\"",
+                                         varp->width()});
+            markp->dtypeSetVoid();
+            initp->addStmtsp(markp->makeStmt());
+        }
         if (foreignMode && randMode.usesMode) {
             setRandMode(varp, memberRefp, smtName, randMode, initp);
         }
@@ -1184,7 +1195,9 @@ class ConstraintExprVisitor final : public VNVisitor {
         AstDynArraySel* const atp = new AstDynArraySel{
             nodep->fileline(), randModeAccessp, new AstConst{nodep->fileline(), randMode.index}};
         atp->dtypeSetUInt32();
-        exprp = new AstCond{varp->fileline(), atp, exprp, constFormatp};
+        AstNodeExpr* const gatep = RandModeVars::newSolveBitp(
+            m_memberMap, varp, memberRefp ? nullptr : m_randModeVarp, atp);
+        exprp = new AstCond{varp->fileline(), gatep, exprp, constFormatp};
         exprp->user1(true);  // Mark as formatted
         return exprp;
     }
@@ -3213,6 +3226,22 @@ class SolverSmtLowering final : public V3SolverLowering {
         setRandModep->dtypeSetVoid();
         ftaskp->addStmtsp(setRandModep->makeStmt());
     }
+    // Before each solve, give the generator the rand_mode arrays the object holds
+    void addSetHeldMode(AstNodeFTask* const ftaskp, AstVar* const genp,
+                        AstVar* const randModeVarp) {
+        FileLine* const fl = ftaskp->fileline();
+        AstClass* const rootp = VN_AS(randModeVarp->user2p(), Class);
+        AstVar* const heldVarp = VN_CAST(m_memberMap.findMember(rootp, "__Vheld"), Var);
+        if (!heldVarp) return;
+        AstVar* const staticHeldVarp = VN_AS(m_memberMap.findMember(rootp, "__Vstaticheld"), Var);
+        AstCMethodHard* const setHeldp = new AstCMethodHard{
+            fl, new AstVarRef{fl, VN_AS(genp->user2p(), NodeModule), genp, VAccess::WRITE},
+            VCMethod::RANDOMIZER_SET_HELDMODE,
+            new AstConcat{fl, new AstVarRef{fl, rootp, staticHeldVarp, VAccess::READ},
+                          new AstVarRef{fl, rootp, heldVarp, VAccess::READ}}};
+        setHeldp->dtypeSetVoid();
+        ftaskp->addStmtsp(setHeldp->makeStmt());
+    }
     static void addSetStaticRandMode(AstNodeFTask* const ftaskp, AstVar* const genp,
                                      AstVar* const staticRandModeVarp) {
         FileLine* const fl = ftaskp->fileline();
@@ -3529,7 +3558,8 @@ class SolverSmtLowering final : public V3SolverLowering {
         const RandomizeMode rmode = {.asUQuad = varp->user1()};
         AstDynArraySel* const atp = new AstDynArraySel{fl, arrayp, new AstConst{fl, rmode.index}};
         atp->dtypeSetUInt32();
-        return atp;
+        return RandModeVars::newSolveBitp(m_memberMap, varp, memberRefp ? nullptr : randModeVarp,
+                                          atp);
     }
 
     // The rand_mode bit of one variable access, or a constant when it has none.
@@ -4206,6 +4236,7 @@ public:
             }
             AstTask* const setupAllTaskp
                 = SmtUtil::getCreateConstraintSetupFunc(nodep, m_memberMap);
+            if (randModeVarp) addSetHeldMode(setupAllTaskp, genp, randModeVarp);
             if (!sizeArrayVars.empty() && prepareArraysTaskp->stmtsp()) {
                 AstNodeStmt* const preparep = (new AstTaskRef{fl, prepareArraysTaskp})->makeStmt();
                 // A size-constrained array always has a preceding write_var registration.
@@ -4306,7 +4337,10 @@ public:
 
         // Set rand mode if present (not needed if classGenp exists and was copied)
         AstVar* const randModeVarp = RandModeVars::randModeVarp(classp);
-        if (!classGenp && randModeVarp) addSetRandMode(randomizeFuncp, localGenp, randModeVarp);
+        if (!classGenp && randModeVarp) {
+            addSetRandMode(randomizeFuncp, localGenp, randModeVarp);
+            addSetHeldMode(randomizeFuncp, localGenp, randModeVarp);
+        }
         if (!classGenp) {
             if (AstVar* const sVarp = getStaticRandModeVar(classp)) {
                 addSetStaticRandMode(randomizeFuncp, localGenp, sVarp);

@@ -51,6 +51,8 @@
 
 #include "V3SolverBackend.h"
 
+#include "V3MemberMap.h"
+
 AstVar* RandModeVars::randModeVarp(AstNodeModule* classp) {
     while (classp) {
         if (classp->user2p()) return VN_AS(classp->user2p(), Var);
@@ -73,6 +75,29 @@ AstNodeStmt* RandModeVars::wrapIfMode(const RandomizeMode mode, AstVar* modeVarp
         return new AstIf{fl, atp, stmtp};
     }
     return stmtp;
+}
+
+AstClass* RandModeVars::holdRootp(const AstVar* varp, const AstVar* modeVarp) {
+    const RandomizeMode mode = {.asUQuad = varp->user1()};
+    // The rand_mode arrays of a class family live in its base-most class
+    AstClass* const rootp = modeVarp ? VN_AS(modeVarp->user2p(), Class) : nullptr;
+    if (!mode.holdable || !varp->isClassMember() || !rootp
+        || VN_AS(varp->user2p(), Class)->baseMostClassp() != rootp) {
+        return nullptr;
+    }
+    return rootp;
+}
+
+AstNodeExpr* RandModeVars::newSolveBitp(VMemberMap& memberMap, const AstVar* varp,
+                                        const AstVar* modeVarp, AstNodeExpr* atp) {
+    AstClass* const rootp = holdRootp(varp, modeVarp);
+    if (!rootp) return atp;
+    AstVar* const heldVarp = VN_AS(
+        memberMap.findMember(rootp, varp->lifetime().isStatic() ? "__Vstaticheld" : "__Vheld"),
+        Var);
+    FileLine* const fl = atp->fileline();
+    return new AstLogAnd{fl, atp,
+                         new AstLogNot{fl, new AstVarRef{fl, rootp, heldVarp, VAccess::READ}}};
 }
 
 AstVar* RandModeVars::staticConstraintModeVarp(AstClass* classp) const {

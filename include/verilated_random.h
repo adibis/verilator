@@ -283,6 +283,10 @@ class VlRandomizer VL_NOT_FINAL {
     const VlQueue<CData>* m_randmodep = nullptr;  // rand_mode state;
     const VlQueue<CData>* m_static_randmodep = nullptr;  // Static rand_mode state (shared)
     std::unordered_set<std::string> m_staticVars;  // Names of static rand vars
+    // Bit 0 (instance) and bit 1 (static) set while a randomize() with arguments holds the vars
+    // of that rand_mode array
+    CData m_held = 0;
+    std::unordered_set<std::string> m_holdableVars;  // Names of vars that can be held
     int m_index = 0;  // Internal counter for key generation
     std::set<std::string> m_randcVarNames;  // Names of randc variables for cyclic tracking
     std::map<std::string, std::set<std::string>>
@@ -293,7 +297,10 @@ class VlRandomizer VL_NOT_FINAL {
     bool m_checkOnly = false;  // Set for randomize(null)
     bool isFrozenVar(const std::string& name,
                      const VlRandomVar& var) const;  // true if this var is currently frozen
-    bool hasFrozenVar() const;  // true if any var is currently rand_mode(0)-frozen
+    bool hasFrozenVar() const;  // true if any var is currently rand_mode(0)-frozen or held
+    bool isHeld(const std::string& name) const {
+        return m_held && m_holdableVars.count(name) && ((m_held >> m_staticVars.count(name)) & 1);
+    }
 
     // PRIVATE METHODS
     void randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
@@ -974,6 +981,8 @@ public:
     // mark_var_static().
     void set_static_randmode(const VlQueue<CData>& randmode) { m_static_randmodep = &randmode; }
     void mark_var_static(const char* const name) { m_staticVars.insert(name); }
+    void set_heldmode(CData held) { m_held = held; }
+    void mark_var_holdable(const char* const name) { m_holdableVars.insert(name); }
 #ifdef VL_DEBUG
     void dump() const;
 #endif

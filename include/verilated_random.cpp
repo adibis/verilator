@@ -946,6 +946,7 @@ void VlRandomizer::recordRandcValues() {
 }
 
 bool VlRandomizer::isFrozenVar(const std::string& name, const VlRandomVar& var) const {
+    if (isHeld(name)) return true;
     if (!var.randModeIdxNone()) {
         const VlQueue<CData>* const modep
             = m_staticVars.count(name) ? m_static_randmodep : m_randmodep;
@@ -1692,14 +1693,7 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
                        "Internal: Unable to parse solver's response: repeated variable");
             return false;
         }
-        if (!varr.randModeIdxNone()) {
-            // Static rand vars have their rand_mode in a class-package shared queue,
-            // not the per-instance one.
-            const VlQueue<CData>* const modep
-                = m_staticVars.count(name) ? m_static_randmodep : m_randmodep;
-            if (modep && !modep->at(varr.randModeIdx())) continue;
-        }
-        if (m_disabledVars.count(name)) continue;
+        if (isFrozenVar(name, varr)) continue;
         if (!indices.empty()) {
             std::ostringstream oss;
             oss << varr.name();
