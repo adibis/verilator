@@ -1367,7 +1367,11 @@ class RandomizeVisitor final : public VNVisitor {
             m_dynarrayDtp->dtypep(m_dynarrayDtp);
             v3Global.rootp()->typeTablep()->addTypesp(m_dynarrayDtp);
         }
-        AstVar* const modeVarp = new AstVar{fl, VVarType::MODULETEMP, name, m_dynarrayDtp};
+        // Any process may set a static mode
+        FileLine* const varFlp = new FileLine{fl};
+        varFlp->warnOff(V3ErrorCode::MULTIDRIVEN, true);
+        varFlp->warnOff(V3ErrorCode::MULTIDRIVENPROC, true);
+        AstVar* const modeVarp = new AstVar{varFlp, VVarType::MODULETEMP, name, m_dynarrayDtp};
         modeVarp->lifetime(VLifetime::STATIC_EXPLICIT);
         // Note: user2p is set to classp here. V3Scope will later update varScopep
         // to point to the package scope when the variable is moved by V3Class.
