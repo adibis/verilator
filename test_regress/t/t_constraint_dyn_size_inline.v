@@ -36,6 +36,31 @@ class QueueSample;
   constraint extent { data.size() == 2; }
 endclass
 
+class SizeRead;
+  rand bit [6:0] q[$];
+  rand int unsigned x;
+endclass
+
+class SizeBound;
+  rand bit [6:0] a[];
+endclass
+
+class ReduceHeld;
+  rand bit [6:0] a[];
+  rand bit [6:0] x;
+  constraint c_size {a.size() <= 5;}
+endclass
+
+class SizedOther;
+  rand bit [6:0] b[];
+  rand bit [6:0] q[$];
+  rand int unsigned x;
+  constraint c_size {
+    b.size() == 2;
+    foreach (b[i]) b[i] < 10;
+  }
+endclass
+
 module t;
   initial begin
     automatic Packet pkt = new;
@@ -78,6 +103,62 @@ module t;
       `checkh(ok, 1)
       `checkh(obj.data.size(), 2)
       `checkh(obj.data[0], 7'(iteration + 17))
+    end
+
+    // An array whose rand_mode is off keeps its size and values
+    begin
+      automatic SizeRead obj = new;
+      obj.q = '{7'h11, 7'h22, 7'h33};
+      obj.q.rand_mode(0);
+      ok = obj.randomize() with {x == q.size();};
+      `checkh(ok, 1)
+      `checkh(obj.x, 3)
+      `checkh(obj.q.size(), 3)
+      `checkh(obj.q[2], 7'h33)
+    end
+    begin
+      automatic SizeRead obj = new;
+      obj.q = '{7'h11, 7'h22};
+      ok = obj.randomize(x) with {x == q.size();};
+      `checkh(ok, 1)
+      `checkh(obj.x, 2)
+      `checkh(obj.q.size(), 2)
+    end
+    begin
+      automatic SizeBound obj = new;
+      obj.a = '{7'h59, 7'h13, 7'h1d};
+      obj.a.rand_mode(0);
+      ok = obj.randomize() with {a.size() <= 100;};
+      `checkh(ok, 1)
+      `checkh(obj.a.size(), 3)
+      `checkh(obj.a[1], 7'h13)
+      ok = obj.randomize() with {a.size() == 4;};
+      `checkh(ok, 0)
+      `checkh(obj.a.size(), 3)
+    end
+    begin
+      automatic ReduceHeld obj = new;
+      obj.a = '{7'h59, 7'h13, 7'h1d};
+      obj.a.rand_mode(0);
+      ok = obj.randomize() with {x == a.sum() with (7'(item));};
+      `checkh(ok, 1)
+      `checkh(obj.x, 7'h09)
+      `checkh(obj.a.size(), 3)
+      `checkh(obj.a[0], 7'h59)
+    end
+    begin
+      automatic SizedOther obj = new;
+      obj.q = '{7'h11, 7'h22, 7'h33};
+      obj.q.rand_mode(0);
+      ok = obj.randomize() with {x == q.size();};
+      `checkh(ok, 1)
+      `checkh(obj.x, 3)
+      `checkh(obj.q.size(), 3)
+      `checkh(obj.b.size(), 2)
+      `checkh(obj.b[1] < 10, 1)
+      ok = obj.randomize() with {q.size() == 4;};
+      `checkh(ok, 0)
+      `checkh(obj.q.size(), 3)
     end
 
     $write("*-* All Finished *-*\n");

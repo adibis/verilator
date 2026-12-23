@@ -4326,6 +4326,8 @@ public:
         // Collect the class-wide resize call and the with-block's own resize
         // statements to run after a successful solver call.
         AstNodeStmt* resizeStmtsp = nullptr;
+        // Instance arrays of the object whose size the with block reads
+        VInsertionSet<AstVar*> withSizeArrays;
         if (AstTask* const resizeAllTaskp
             = VN_AS(m_memberMap.findMember(classp, "__Vresize_constrained_arrays"), Task)) {
             resizeStmtsp = (new AstTaskRef{nodep->fileline(), resizeAllTaskp})->makeStmt();
@@ -4372,6 +4374,10 @@ public:
                 AstClass* const varClassp = VN_AS(arrVarp->user2p(), Class);
                 AstVar* const sizeVarp = createOrGetSizeVar(varClassp, arrVarp, fl,
                                                             methodp->findIntDType(), wasCreated);
+                if (VN_IS(rootExprp, VarRef) && arrVarp->isClassMember()
+                    && !arrVarp->lifetime().isStatic()) {
+                    withSizeArrays.insert(arrVarp);
+                }
                 // arrVarp and sizeVarp may live in a base class when the
                 // array is inherited; route VarRefs through their declaring
                 // class so V3Scope can resolve them.
@@ -4418,6 +4424,12 @@ public:
         collectSizeConstrainedArrays(classp, allSizeArrays);
         const bool needsSizePhase = !allSizeArrays.empty();
         AstVar* const retVarp = randomizeFuncp->fvarp();
+        // While its rand_mode is off, an array whose size the with block reads keeps its size
+        for (AstVar* const arrVarp : withSizeArrays) {
+            if (!allSizeArrays.exists(arrVarp)) {
+                addFrozenSizePin(fl, arrVarp, randomizeFuncp, localGenp, randModeVarp);
+            }
+        }
 
         if (needsSizePhase) {
             // Call __VBasicRand and stash its result FIRST, as its own statement,
@@ -4499,41 +4511,7 @@ public:
                     randomizeFuncp->addStmtsp(sizeMethodp->makeStmt());
                 }
 
-                if (isDynArrOfClassTypeRecurse(arrVarp->dtypep())) {
-                    const uint32_t unpackedDims = arrVarp->dtypep()->dimensions(false).second;
-                    if (unpackedDims > 1) {
-                        // A genuinely nested (unpackedDims > 1) dynamic array of
-                        // class-typed elements already hits unrelated, pre-existing
-                        // unsupported-constraint/internal-error paths well before
-                        // reaching a randomize() with {} two-phase solve, so this
-                        // can't currently be exercised from here.
-                        arrVarp->v3warn(  // LCOV_EXCL_LINE
-                            E_UNSUPPORTED,
-                            "Unsupported: Nested array element access in global constraint");
-                    }
-                    continue;
-                }
-                AstCMethodHard* const methodp
-                    = new AstCMethodHard{fl, new AstVarRef{fl, localGenp, VAccess::READWRITE},
-                                         VCMethod::RANDOMIZER_WRITE_VAR};
-                methodp->dtypeSetVoid();
-
-                AstNodeModule* const arrClassp = VN_AS(arrVarp->user2p(), NodeModule);
-                AstVarRef* const varRefp = new AstVarRef{fl, arrClassp, arrVarp, VAccess::WRITE};
-                varRefp->classOrPackagep(arrClassp);
-                methodp->addPinsp(varRefp);
-
-                const uint32_t dimension = arrVarp->dtypep()->dimensions(false).second;
-
-                const size_t width = SmtUtil::arrayElementDTypep(arrVarp->dtypep())->width();
-                methodp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, width});
-                AstNodeExpr* const varnamep = new AstCExpr{
-                    fl, AstCExpr::Pure{}, "\"" + arrVarp->name() + "\"", arrVarp->width()};
-                varnamep->dtypep(arrVarp->dtypep());
-                methodp->addPinsp(varnamep);
-                methodp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, dimension});
-
-                randomizeFuncp->addStmtsp(methodp->makeStmt());
+                addArrayElemRefresh(fl, arrVarp, randomizeFuncp, localGenp);
             }
 
             expandUniqueElementList(capturedClonep->declsp());
@@ -4555,6 +4533,11 @@ public:
             // Pin the sizes so the final solve can't move them
             for (AstVar* const arrVarp : allSizeArrays) {
                 randomizeFuncp->addStmtsp(newPinSizeVariable(fl, arrVarp, localGenp));
+            }
+            for (AstVar* const arrVarp : withSizeArrays) {
+                if (!allSizeArrays.exists(arrVarp)) {
+                    addFrozenSizePin(fl, arrVarp, randomizeFuncp, localGenp, randModeVarp);
+                }
             }
 
             // Final solve: element values with sizes pinned
