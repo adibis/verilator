@@ -1247,6 +1247,26 @@ class RandomizeVisitor final : public VNVisitor {
     const std::unique_ptr<V3SolverLowering> m_solverp;  // Constraint solver lowering
 
     // METHODS
+    // If itemsp reads the size of an array, mark the families of ownerp and of that array as
+    // reading a container size
+    void recordSizeReads(AstNode* itemsp, AstClass* ownerp) {
+        itemsp->foreach([&](const AstCMethodHard* const methodp) {
+            if (methodp->method() != VCMethod::DYN_SIZE
+                && methodp->method() != VCMethod::ASSOC_SIZE) {
+                return;
+            }
+            if (ownerp) m_modeVars.addSizeReadRoot(ownerp->baseMostClassp());
+            const AstVar* varp = nullptr;
+            if (const AstNodeVarRef* const refp = VN_CAST(methodp->fromp(), NodeVarRef)) {
+                varp = refp->varp();
+            } else if (const AstMemberRef* const refp = VN_CAST(methodp->fromp(), MemberRef)) {
+                varp = refp->varp();
+            }
+            if (AstClass* const classp = varp ? VN_CAST(varp->user2p(), Class) : nullptr) {
+                m_modeVars.addSizeReadRoot(classp->baseMostClassp());
+            }
+        });
+    }
     // Check if two nodes are semantically equivalent (not pointer equality):
     static bool isSimilarNode(const AstNodeExpr* withExprp, const AstNodeExpr* argExprp) {
         // VarRef: compare variable pointers
@@ -2880,6 +2900,7 @@ public:
         nodep->foreach([&](AstClass* const classp) {
             if (!classp->user1()) return;
             classp->foreachMember([&](AstClass* const ownerClassp, AstConstraint* const constrp) {
+                recordSizeReads(constrp, ownerClassp);
                 constrp->foreach([&](AstMemberRef* const memberRefp) {
                     AstVar* const varp = memberRefp->varp();
                     if (VN_IS(varp->dtypep()->skipRefp(), ClassRefDType)) return;
@@ -2887,6 +2908,13 @@ public:
                     if (!varp->user3()) varp->user3(true);
                 });
             });
+        });
+
+        // A size read in a randomize() with clause counts for the family of the object
+        nodep->foreach([&](AstNodeFTaskRef* const callp) {
+            if (callp->withp()) {
+                recordSizeReads(callp->withp(), VN_CAST(callp->taskp()->user2p(), Class));
+            }
         });
 
         iterate(nodep);

@@ -171,6 +171,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
+    const RandModeVars& m_modeVars;  // rand_mode/constraint_mode state arrays
     std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
     // First expression found under an inside index
     AstNode* m_firstExpressionInsideIndexp = nullptr;
@@ -2863,11 +2864,23 @@ class ConstraintExprVisitor final : public VNVisitor {
                 // Create solver constraints
                 AstSFormatF* const idxFormatp = new AstSFormatF{
                     fl, "#x%08x", false, new AstVarRef{fl, loopVarp, VAccess::READ}};
+                // With rand_mode off, an element's term is its current value. Not for a static
+                // array or in a family whose solve reads a container size: either can still
+                // change a held array.
+                AstNodeExpr* const elemp
+                    = arrVarp->lifetime().isStatic()
+                              || (m_classp && m_modeVars.readsContainerSize(m_classp))
+                          ? nullptr
+                          : newSel(fl, nodep->fromp()->cloneTreePure(false),
+                                   new AstVarRef{fl, loopVarp, VAccess::READ});
                 iterateChildren(nodep);
                 AstSFormatF* const varNamep
                     = createSolverArrDerefp(fl, nodep->fromp()->unlinkFrBack(), idxFormatp);
 
                 bodyp = newTermAppendp(fl, textVarp, varNamep);
+                if (elemp && !hoistRandModeOverSelectAndMember(varNamep, elemp)) {
+                    VL_DO_DANGLING(elemp->deleteTree(), elemp);
+                }
             }
 
             // Build final expression
@@ -3067,6 +3080,7 @@ public:
                                    AstBegin* inlineInitp, AstVar* genp, AstVar* randModeVarp,
                                    std::set<std::string>& writtenVars,
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
+                                   const RandModeVars& modeVars,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
                                    AstNodeFTask* prepareConstrainedArraysp = nullptr)
@@ -3080,7 +3094,8 @@ public:
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
-        , m_uniqueNames{uniqueNames} {
+        , m_uniqueNames{uniqueNames}
+        , m_modeVars{modeVars} {
         // Pre-pass before SMT lowering: extract conditional disable-soft
         // directives as runtime AstIf statements and append them to the
         // constraint-items chain so they reach the setup task body.  The SMT
@@ -4143,10 +4158,19 @@ public:
                     AstBegin* const holderp = SmtUtil::newItemsHolderp(
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
-                    ConstraintExprVisitor{
-                        classp,        m_memberMap,  holderp->declsp(), nullptr,
-                        genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-                        m_uniqueNames, randomizep,   &sizeArrays,       prepareArraysTaskp};
+                    ConstraintExprVisitor{classp,
+                                          m_memberMap,
+                                          holderp->declsp(),
+                                          nullptr,
+                                          genp,
+                                          randModeVarp,
+                                          m_writtenVars,
+                                          &m_uniqueConstraintId,
+                                          m_uniqueNames,
+                                          m_modeVars,
+                                          randomizep,
+                                          &sizeArrays,
+                                          prepareArraysTaskp};
                     SmtUtil::replaceWithLowered(holderp);
                 }
             });
@@ -4406,7 +4430,7 @@ public:
         ConstraintExprVisitor{
             classp,        m_memberMap,  holderp->declsp(), setupBlockp,
             localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+            m_uniqueNames, m_modeVars,   nullptr,           &allSizeArrays};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
@@ -4549,6 +4573,7 @@ public:
                                   m_writtenVars,
                                   &m_uniqueConstraintId,
                                   m_uniqueNames,
+                                  m_modeVars,
                                   nullptr};
             SmtUtil::replaceWithLowered(capturedClonep);
 
@@ -4596,7 +4621,8 @@ public:
             expandUniqueElementList(holderp->declsp());
             ConstraintExprVisitor{
                 nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
-                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
+                nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, m_modeVars,
+                nullptr};
             SmtUtil::replaceWithLowered(holderp);
         }
         AstCExpr* const solverCallp = new AstCExpr{fl};

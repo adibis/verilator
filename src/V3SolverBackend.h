@@ -30,6 +30,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class V3UniqueNames;
@@ -60,6 +61,8 @@ class RandModeVars final {
     std::unordered_map<AstClass*, AstVar*> m_staticConstraintModeVars;
     // Static rand_mode array per root class
     std::unordered_map<AstClass*, AstVar*> m_staticRandModeVars;
+    // Root classes of the families whose solve may read the size of a container
+    std::unordered_set<const AstClass*> m_sizeReadRoots;
 
 public:
     // METHODS
@@ -68,6 +71,11 @@ public:
     }
     void addStaticRandModeVar(AstClass* classp, AstVar* varp) {
         m_staticRandModeVars.emplace(classp, varp);
+    }
+    void addSizeReadRoot(const AstClass* rootp) { m_sizeReadRoots.emplace(rootp); }
+    // Whether the solve of an object of classp's family may read the size of a container
+    bool readsContainerSize(AstClass* classp) const {
+        return m_sizeReadRoots.count(classp->baseMostClassp());
     }
     // Static constraint_mode array of classp, or of its nearest base class with one
     AstVar* staticConstraintModeVarp(AstClass* classp) const VL_MT_DISABLED;
