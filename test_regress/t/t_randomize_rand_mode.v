@@ -40,8 +40,22 @@ class Base;
 
 endclass
 
+class Ctl;
+  function bit off();
+    return 1'b0;
+  endfunction
+endclass
+
 class Packet extends Base;
   rand int m_two;
+
+  function bit off();
+    return 1'b0;
+  endfunction
+
+  static function bit on();
+    return 1'b1;
+  endfunction
 
   task test2;
     rand_mode(0);
@@ -54,6 +68,16 @@ class Packet extends Base;
     m_two.rand_mode(1);
     `checkh(m_two.rand_mode(), 1);
     verify(0, 1);
+  endtask
+
+  task test3;
+    Ctl ctl = new;
+    this.rand_mode(off());
+    verify(0, 0);
+    rand_mode(on());
+    verify(1, 1);
+    rand_mode(ctl.off());
+    verify(0, 0);
   endtask
 
   task verify(int mode_one, int mode_two);
@@ -91,6 +115,7 @@ module t;
 
     p.test1();
     p.test2();
+    p.test3();
 
     // IEEE: function void object[.random_variable].rand_mode(bit on_off);
     // IEEE: function int object.random_variable.rand_mode();

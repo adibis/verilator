@@ -9360,6 +9360,13 @@ class WidthVisitor final : public VNVisitor {
         AstWith* withp = nullptr;
         if (nodep->name() == "rand_mode" || nodep->name() == "constraint_mode") {
             v3Global.useRandomizeMethods(true);
+            // Width only a call, which needs its function resolved; widthing the other
+            // argument forms would add width warnings
+            for (const AstArg* const argp : nodep->argspList()) {
+                if (VN_IS(argp->exprp(), NodeFTaskRef)) {
+                    userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
+                }
+            }
             nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
             return;  // Handled in V3Randomize
         } else if (nodep->name() == "randomize" || nodep->name() == "srandom"

@@ -48,6 +48,18 @@ class Qux extends Bar;
     bar = new;
   endfunction
 
+  function bit off();
+    return 1'b0;
+  endfunction
+
+  function void test_call;
+    constraint_mode(off());
+    `checkd(cons_x.constraint_mode(), 0);
+    `checkd(cons_y.constraint_mode(), 0);
+    `checkd(cons_z.constraint_mode(), 0);
+    constraint_mode(1);
+  endfunction
+
   function void test;
     logic[1:0] ok = 0;
     cons_x.constraint_mode(1);
@@ -101,6 +113,7 @@ module t;
     automatic Bar bar = qux;
 
     qux.test;
+    qux.test_call;
 
     qux.bar.constraint_mode(1);
     bar.cons_y.constraint_mode(1);
