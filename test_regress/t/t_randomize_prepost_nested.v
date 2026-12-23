@@ -201,7 +201,11 @@ endclass
 
 class FailInner;
   rand bit [14:0] p;
+  int pre_count;
   int post_count;
+  function void pre_randomize;
+    pre_count++;
+  endfunction
   function void post_randomize;
     post_count++;
   endfunction
@@ -220,6 +224,61 @@ class FailOuter;
   endfunction
   function void post_randomize;
     post_count++;
+  endfunction
+endclass
+
+class FailPlain;
+  rand bit [6:0] c;
+  randc bit [3:0] rc;
+  rand bit [14:0] p;
+  constraint bad {
+    c > 100;
+    c < 50;
+  }
+endclass
+
+class FailArr;
+  rand bit [6:0] c;
+  rand FailInner arr[2];
+  constraint bad {
+    c > 100;
+    c < 50;
+  }
+  function new();
+    foreach (arr[i]) arr[i] = new;
+  endfunction
+endclass
+
+class FailMid;
+  rand FailInner arr[2];
+  function new();
+    foreach (arr[i]) arr[i] = new;
+  endfunction
+endclass
+
+class FailHolder;
+  rand bit [6:0] c;
+  rand FailMid mid;
+  constraint bad {
+    c > 100;
+    c < 50;
+  }
+  function new();
+    mid = new;
+  endfunction
+endclass
+
+typedef struct {rand FailInner h;} fail_s_t;
+
+class FailStruct;
+  rand bit [6:0] c;
+  rand fail_s_t s;
+  constraint bad {
+    c > 100;
+    c < 50;
+  }
+  function new();
+    s.h = new;
   endfunction
 endclass
 
@@ -331,6 +390,41 @@ module t;
       `checkd(r, 0);
       `checkd(obj.post_count, 0);
       `checkd(obj.inner.post_count, 0);
+    end
+
+    // Test: a failed randomize() keeps the random variables (IEEE 18.6.3)
+    begin
+      automatic FailPlain obj = new;
+      obj.rc = 4'd9;
+      obj.p = 15'd1234;
+      r = obj.randomize();
+      `checkd(r, 0);
+      `checkd(obj.rc, 9);
+      `checkd(obj.p, 1234);
+    end
+
+    // Test: a failed randomize() calls pre_randomize of rand array elements (IEEE 18.6.2)
+    begin
+      automatic FailArr obj = new;
+      r = obj.randomize();
+      `checkd(r, 0);
+      foreach (obj.arr[i]) `checkd(obj.arr[i].pre_count, 1);
+    end
+
+    // Test: a failed randomize() calls pre_randomize of array elements below a rand handle
+    begin
+      automatic FailHolder obj = new;
+      r = obj.randomize();
+      `checkd(r, 0);
+      foreach (obj.mid.arr[i]) `checkd(obj.mid.arr[i].pre_count, 1);
+    end
+
+    // Test: a failed randomize() calls pre_randomize of a rand struct member (IEEE 18.6.2)
+    begin
+      automatic FailStruct obj = new;
+      r = obj.randomize();
+      `checkd(r, 0);
+      `checkd(obj.s.h.pre_count, 1);
     end
 
     // Test: virtual post_randomize through base handle only on success

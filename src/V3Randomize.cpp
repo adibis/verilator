@@ -1243,6 +1243,7 @@ class RandomizeVisitor final : public VNVisitor {
     // Per-handle-type pre/post virtual wrapper presence
     std::map<AstClass*, std::pair<bool, bool>> m_prePostWrap;
     ActiveSet m_activeClasses;  // Classes currently building randomize()
+    bool m_basicCallsObject = false;  // __VBasicRand being built calls into another object
     RandModeVars m_modeVars;  // Static rand_mode/constraint_mode state vars per class
     const std::unique_ptr<V3SolverLowering> m_solverp;  // Constraint solver lowering
 
@@ -1767,6 +1768,7 @@ class RandomizeVisitor final : public VNVisitor {
             AstMemberDType* const firstMemberp = unionDtp->membersp();
             return newRandStmtsp(fl, exprp, nullptr, outputVarp, offset, firstMemberp);
         } else if (const AstClassRefDType* const classRefDtp = VN_CAST(memberDtp, ClassRefDType)) {
+            m_basicCallsObject = true;
             AstFunc* const memberFuncp
                 = V3Randomize::newRandomizeFunc(m_memberMap, classRefDtp->classp());
             AstMethodCall* const callp = new AstMethodCall{fl, exprp, "randomize"};
@@ -2120,9 +2122,11 @@ class RandomizeVisitor final : public VNVisitor {
         }
         return commonp;
     }
-    void addBasicRandomizeBody(AstFunc* const basicRandomizep, AstClass* const nodep,
+    // Return true if the basic randomization calls into another object
+    bool addBasicRandomizeBody(AstFunc* const basicRandomizep, AstClass* const nodep,
                                AstVar* randModeVarp) {
         UINFO(9, "addBasicRTB " << nodep);
+        VL_RESTORER(m_basicCallsObject);
         FileLine* const fl = nodep->fileline();
         AstVar* const basicFvarp = basicRandomizep->fvarp();
         AstVarRef* const basicFvarRefp = new AstVarRef{fl, basicFvarp, VAccess::WRITE};
@@ -2152,6 +2156,7 @@ class RandomizeVisitor final : public VNVisitor {
                                        "type of the containing class");
                     return;
                 }
+                m_basicCallsObject = true;
                 AstFunc* const memberFuncp
                     = memberVarp->globalConstrained()
                           ? V3Randomize::newRandomizeFunc(m_memberMap, classRefp->classp(),
@@ -2189,6 +2194,7 @@ class RandomizeVisitor final : public VNVisitor {
                     new AstBegin{fl, m_uniqueNames.get("__VrandBlock"), stmtp, false});
             }
         });
+        return m_basicCallsObject;
     }
 
     // Creates a lvalue reference to the randomize mode var. Called by visit(AstNodeFTaskRef*)
@@ -2469,27 +2475,35 @@ class RandomizeVisitor final : public VNVisitor {
 
         AstFunc* const basicRandomizep
             = V3Randomize::newRandomizeFunc(m_memberMap, nodep, BASIC_RANDOMIZE_FUNC_NAME);
-        addBasicRandomizeBody(basicRandomizep, nodep, randModeVarp);
-        // A basicFirst owner basic-randomizes first, then the solver overrides the
-        // constrained leaves, so a globally-constrained leaf (not user3) is still
-        // basic-randomized when its type is randomized standalone.
+        const bool basicCallsObject = addBasicRandomizeBody(basicRandomizep, nodep, randModeVarp);
         AstVarRef* const fvarRefp = new AstVarRef{fl, fvarp, VAccess::WRITE};
-        randomizep->addStmtsp(new AstAssign{
-            fl, fvarRefp, basicFirst ? new AstFuncRef{fl, basicRandomizep} : beginValp});
-
-        // Back-end statements after the solver result; emit them after whichever
-        // assignment below holds the solver call.
-        if (!basicFirst) m_solverp->addAfterClassSolve(nodep, randomizep);
-
         AstVarRef* const fvarRefReadp = fvarRefp->cloneTree(false);
         fvarRefReadp->access(VAccess::READ);
-
-        AstNodeExpr* const secondHalfp
-            = basicFirst ? beginValp : new AstFuncRef{fl, basicRandomizep};
-        randomizep->addStmtsp(new AstAssign{fl, fvarRefp->cloneTree(false),
-                                            new AstAnd{fl, fvarRefReadp, secondHalfp}});
-
-        if (basicFirst) m_solverp->addAfterClassSolve(nodep, randomizep);
+        if (basicFirst) {
+            // A basicFirst owner basic-randomizes first, then the solver overrides the
+            // constrained leaves, so a globally-constrained leaf (not user3) is still
+            // basic-randomized when its type is randomized standalone.
+            randomizep->addStmtsp(
+                new AstAssign{fl, fvarRefp, new AstFuncRef{fl, basicRandomizep}});
+            randomizep->addStmtsp(new AstAssign{fl, fvarRefp->cloneTree(false),
+                                                new AstAnd{fl, fvarRefReadp, beginValp}});
+            m_solverp->addAfterClassSolve(nodep, randomizep);
+        } else {
+            randomizep->addStmtsp(new AstAssign{fl, fvarRefp, beginValp});
+            m_solverp->addAfterClassSolve(nodep, randomizep);
+            AstNodeExpr* const basicCallp = new AstFuncRef{fl, basicRandomizep};
+            // Without constraints the solve cannot fail. __VBasicRand is the only caller of
+            // pre_randomize of handles in rand arrays and structs, directly or through a rand
+            // handle (IEEE 1800-2023 18.6.2).
+            if (VN_IS(beginValp, Const) || basicCallsObject) {
+                randomizep->addStmtsp(new AstAssign{fl, fvarRefp->cloneTree(false),
+                                                    new AstAnd{fl, fvarRefReadp, basicCallp}});
+            } else {
+                // A failed solve keeps the random variables (IEEE 1800-2023 18.6.3)
+                randomizep->addStmtsp(new AstIf{
+                    fl, fvarRefReadp, new AstAssign{fl, fvarRefp->cloneTree(false), basicCallp}});
+            }
+        }
 
         // Call nested post_randomize on rand class-type members (IEEE 18.4.1)
         AstNodeStmt* postp = nullptr;
