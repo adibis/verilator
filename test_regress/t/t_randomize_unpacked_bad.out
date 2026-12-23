@@ -2,4 +2,19 @@
     8 |   randc struct {logic m_x;} s;   
       |         ^~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_randomize_unpacked_bad.v:9:9: Unpacked structs shall not be declared as randc (IEEE 1800-2023 18.4)
+    9 |   randc struct {logic m_x;} s_fixed[2];   
+      |         ^~~~~~
+%Error: t/t_randomize_unpacked_bad.v:10:9: Unpacked structs shall not be declared as randc (IEEE 1800-2023 18.4)
+   10 |   randc struct {logic m_x;} s_dyn[];   
+      |         ^~~~~~
+%Error: t/t_randomize_unpacked_bad.v:11:9: Unpacked structs shall not be declared as randc (IEEE 1800-2023 18.4)
+   11 |   randc struct {logic m_x;} s_queue[$];   
+      |         ^~~~~~
+%Error: t/t_randomize_unpacked_bad.v:12:9: Unpacked structs shall not be declared as randc (IEEE 1800-2023 18.4)
+   12 |   randc struct {logic m_x;} s_assoc[int];   
+      |         ^~~~~~
+%Error: t/t_randomize_unpacked_bad.v:13:11: Unpacked structs shall not be declared as randc (IEEE 1800-2023 18.4)
+   13 |   typedef struct {logic m_x;} s_t;
+      |           ^~~~~~
 %Error: Exiting due to

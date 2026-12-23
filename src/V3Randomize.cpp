@@ -1647,6 +1647,8 @@ class RandomizeVisitor final : public VNVisitor {
         // If a randc, make a VlRandC object to hold the state
         if (!varp->isRandC()) return nullptr;
 
+        AstNodeDType* elemDtp = varp->dtypep()->skipRefp();
+        while (elemDtp->isNonPackedArray()) elemDtp = elemDtp->subDTypep()->skipRefp();
         uint64_t items = 0;
         if (AstEnumDType* const enumDtp
             = VN_CAST(varp->dtypep()->skipRefToEnump(true), EnumDType)) {
@@ -1663,7 +1665,13 @@ class RandomizeVisitor final : public VNVisitor {
                 return nullptr;
             }
             items = 1ULL << basicp->width();
-        } else if (AstStructDType* const dtp = VN_CAST(varp->dtypep()->skipRefp(), StructDType)) {
+        } else if (elemDtp->isIntegralOrPacked()) {
+            // A variable-size container: per-element cycles would have to follow its size
+            varp->v3warn(E_UNSUPPORTED,
+                         "Unsupported: 'randc' on a dynamic array, queue or associative array: "
+                             << varp->prettyNameQ());
+            return nullptr;
+        } else if (AstStructDType* const dtp = VN_CAST(elemDtp, StructDType)) {
             UASSERT_OBJ(!dtp->packed(), dtp, "skipRef should have hidden packed before got here");
             dtp->v3error("Unpacked structs shall not be declared as randc"
                          " (IEEE 1800-2023 18.4)");
