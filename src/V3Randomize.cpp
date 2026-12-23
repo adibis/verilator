@@ -198,6 +198,19 @@ static bool anyOpRandDependent(const AstNode* nodep) {
            || (nodep->op4p() && nodep->op4p()->user1());
 }
 
+// True for an operator that the solver lowers the same way for random and state operands
+static bool isPlainOperator(const AstNode* nodep) {
+    return VN_IS(nodep, Eq) || VN_IS(nodep, EqWild) || VN_IS(nodep, Neq) || VN_IS(nodep, Lt)
+           || VN_IS(nodep, LtS) || VN_IS(nodep, Lte) || VN_IS(nodep, LteS) || VN_IS(nodep, Gt)
+           || VN_IS(nodep, GtS) || VN_IS(nodep, Gte) || VN_IS(nodep, GteS) || VN_IS(nodep, And)
+           || VN_IS(nodep, Or) || VN_IS(nodep, Xor) || VN_IS(nodep, Not) || VN_IS(nodep, LogAnd)
+           || VN_IS(nodep, LogOr) || VN_IS(nodep, LogNot) || VN_IS(nodep, LogIf)
+           || VN_IS(nodep, LogEq) || VN_IS(nodep, Add) || VN_IS(nodep, Sub) || VN_IS(nodep, Mul)
+           || VN_IS(nodep, MulS) || VN_IS(nodep, Negate) || VN_IS(nodep, ShiftL)
+           || VN_IS(nodep, ShiftR) || VN_IS(nodep, ShiftRS) || VN_IS(nodep, Cond)
+           || VN_IS(nodep, Extend) || VN_IS(nodep, ExtendS);
+}
+
 // For a static member of a class that is neither a base nor a derived class of classp,
 // return that class, else nullptr
 static const AstClass* foreignStaticClassp(const AstClass* classp, const AstVar* varp) {
@@ -258,6 +271,10 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
+    bool m_inClone = false;  // Marking a constraint cloned from a rand member object
+    bool m_plainOperand = false;  // Reached from the constraint through plain operators only
+    // Classes that a rand class handle can hold, and their base classes
+    std::unordered_set<const AstClass*> m_heldClasses;
 
     // METHODS
     // Mark all rand variables in IS_RANDOMIZED_GLOBAL classes as globalConstrained
@@ -321,6 +338,44 @@ class RandomizeMarkVisitor final : public VNVisitor {
         if (!declClassp) return false;
         ActiveSet visited;
         return !hierarchyReaches(m_constraintClassp, declClassp, visited);
+    }
+    // True for a reduction over a non-random fixed-size array that the solver can iterate. Its
+    // 'with' reads random variables of this class, and is otherwise made of plain operators,
+    // constants and item.index. Its value reaches the constraint through plain operators only.
+    bool isRandomWithReduction(const AstCMethodHard* nodep) const {
+        const AstWith* const withp = nodep->withp();
+        if (!withp || !m_plainOperand || m_withp || m_inClone) return false;
+        if (m_heldClasses.count(m_constraintClassp)) return false;
+        if (!withp->exprp()->user1() || !VN_IS(nodep->fromp(), VarRef)) return false;
+        const VCMethod method = nodep->method();
+        const bool reduction = method == VCMethod::ARRAY_R_AND || method == VCMethod::ARRAY_R_OR
+                               || method == VCMethod::ARRAY_R_PRODUCT
+                               || method == VCMethod::ARRAY_R_SUM
+                               || method == VCMethod::ARRAY_R_XOR;
+        const AstUnpackArrayDType* const adtypep
+            = VN_CAST(nodep->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+        if (!reduction || !adtypep) return false;
+        if (adtypep->elementsConst() > v3Global.opt.constraintArrayLimit()) return false;
+        // The solver's expansion gives item.index the width of the result
+        const int width = nodep->width();
+        return withp->exprp()->forall([width](const AstNodeExpr* exprp) {
+            // Folding the expanded 'with' can turn '!(a ==? b)' into '!=?', which the solver lacks
+            if (VN_IS(exprp, EqWild)) return false;
+            if (isPlainOperator(exprp) || VN_IS(exprp, Const) || VN_IS(exprp, EnumItemRef)) {
+                return true;
+            }
+            if (const AstLambdaArgRef* const argRefp = VN_CAST(exprp, LambdaArgRef)) {
+                return argRefp->index() && argRefp->width() == width;
+            }
+            return VN_IS(exprp, VarRef) && exprp->user1();
+        });
+    }
+    // Add classp and the classes derived from it
+    void addHeldClassRecurse(const AstClass* classp) {
+        if (!m_heldClasses.emplace(classp).second) return;
+        const auto it = m_allDerivedMap.find(classp);
+        if (it == m_allDerivedMap.end()) return;
+        for (const AstClass* const derivedp : it->second) addHeldClassRecurse(derivedp);
     }
     void markMembers(const AstClass* nodep) {
         for (const AstClass* classp = nodep; classp;
@@ -468,7 +523,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
         targetClassp->addMembersp(cloneConstrp);
         // Immediately iterate to set user1 marks, as a constraint of the target class
         VL_RESTORER(m_classp);
+        VL_RESTORER(m_inClone);
         m_classp = targetClassp;
+        m_inClone = true;
         iterateConst(cloneConstrp);
     }
 
@@ -592,7 +649,11 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstNodeFTaskRef* nodep) override {
         if (nodep->classOrPackagep() && nodep->classOrPackagep()->name() == "std")
             m_stdRandCallp = nodep;
-        iterateChildrenConst(nodep);
+        {
+            VL_RESTORER(m_plainOperand);
+            m_plainOperand = false;
+            iterateChildrenConst(nodep);
+        }
         if (nodep->name() == "rand_mode") {
             AstMethodCall* const methodCallp = VN_CAST(nodep, MethodCall);
             AstNodeExpr* const fromp = methodCallp ? methodCallp->fromp() : nullptr;
@@ -814,13 +875,17 @@ class RandomizeMarkVisitor final : public VNVisitor {
     }
     void visit(AstConstraintExpr* nodep) override {
         VL_RESTORER(m_constraintExprGenp);
+        VL_RESTORER(m_plainOperand);
         m_constraintExprGenp = nodep;
+        m_plainOperand = true;
         iterateChildrenConst(nodep);
     }
     void visit(AstConstraintIf* nodep) override {
         {
             VL_RESTORER(m_constraintExprGenp);
+            VL_RESTORER(m_plainOperand);
             m_constraintExprGenp = nodep;
+            m_plainOperand = true;
             iterateConst(nodep->condp());
         }
         iterateAndNextConstNull(nodep->thensp());
@@ -891,9 +956,22 @@ class RandomizeMarkVisitor final : public VNVisitor {
         iterateChildrenConst(nodep);
         m_inStdWith = false;
     }
+    void visit(AstCMethodHard* nodep) override {
+        {
+            VL_RESTORER(m_plainOperand);
+            m_plainOperand = false;
+            iterateChildrenConst(nodep);
+        }
+        if (!m_constraintExprGenp && !m_inStdWith) return;
+        nodep->user1(anyOpRandDependent(nodep) || isRandomWithReduction(nodep));
+    }
 
     void visit(AstNodeExpr* nodep) override {
-        iterateChildrenConst(nodep);
+        {
+            VL_RESTORER(m_plainOperand);
+            m_plainOperand = m_plainOperand && isPlainOperator(nodep);
+            iterateChildrenConst(nodep);
+        }
         if (!m_constraintExprGenp && !m_inStdWith) return;
         nodep->user1(anyOpRandDependent(nodep));
     }
@@ -913,12 +991,26 @@ class RandomizeMarkVisitor final : public VNVisitor {
 public:
     // CONSTRUCTORS
     explicit RandomizeMarkVisitor(AstNode* nodep) {
-        // Derived classes are needed while marking constraints, so record them first
+        // Derived classes and the classes that rand class handles can hold are needed while
+        // marking constraints, so record them first
+        std::vector<const AstClass*> heldClassps;
         nodep->foreach([&](AstClass* classp) {
             if (const AstClassExtends* const extendsp = classp->extendsp()) {
                 m_allDerivedMap[extendsp->classp()].insert(classp);
             }
+            for (AstNode* const memberp : classp->memberspList()) {
+                const AstVar* const varp = VN_CAST(memberp, Var);
+                if (!varp || !varp->rand().isRandomizable()) continue;
+                if (const AstClass* const heldp = handleClassp(varp)) heldClassps.push_back(heldp);
+            }
         });
+        for (const AstClass* const heldp : heldClassps) addHeldClassRecurse(heldp);
+        for (const AstClass* classp : heldClassps) {
+            while (classp->extendsp()) {
+                classp = classp->extendsp()->classp();
+                m_heldClasses.emplace(classp);
+            }
+        }
         iterateConst(nodep);
         markAllDerived();
         setPackageRefs();

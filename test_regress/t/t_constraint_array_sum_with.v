@@ -182,6 +182,163 @@ class test_xor;
   endfunction
 endclass
 
+// Reductions of non-random arrays whose 'with' reads random variables
+class test_state_sum;
+  rand int x;
+  int na[1];
+
+  constraint c {na.sum() with (x) inside {[1 : 3]};}
+
+  function void verify();
+    int i;
+
+    x = 7;
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x inside {[1 : 3]}, 1);
+  endfunction
+endclass
+
+class test_state_set;
+  rand int x;
+  int na[2];
+
+  constraint c {na.sum() with (x) inside {2, 6};}
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(2 * x inside {2, 6}, 1);
+  endfunction
+endclass
+
+class test_state_cond;
+  rand int x;
+  rand bit y;
+  rand bit z;
+  int na[2];
+
+  constraint c {
+    if (na.sum() with (x) > 2) {y == 1;} else {y == 0;}
+    (na.sum() with (x) == 4) -> z == 1;
+  }
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(y, 2 * x > 2);
+    `checkd(2 * x != 4 || z, 1);
+  endfunction
+endclass
+
+class test_state_product;
+  rand int x;
+  int na[2];
+
+  constraint c {na.product() with (x) == 9;}
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x * x, 9);
+  endfunction
+endclass
+
+class test_state_xor;
+  rand int x;
+  int na[0:1];
+
+  constraint c {na.xor() with (x << item.index) == 'h6;}
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x ^ (x << 1), 'h6);
+  endfunction
+endclass
+
+class test_state_narrow;
+  rand bit [6:0] m;
+  rand int x;
+  int na[3];
+
+  constraint c {
+    na.sum() with (m) == 9;
+    (na.sum() with (x)) >>> 1 == -3;
+  }
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(7'(3 * m), 9);
+    `checkd((3 * x) >>> 1, -3);
+  endfunction
+endclass
+
+class test_state_index;
+  rand bit [6:0] m;
+  int na[0:2];
+
+  constraint c {na.sum() with (item.index == 2 ? int'(m) : 0) == 5;}
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(m, 5);
+  endfunction
+endclass
+
+typedef int int_arr_t[3];
+
+class test_state_typedef;
+  rand int x;
+  int_arr_t na;
+
+  constraint c {na.sum() with (x * item.index) == 9;}
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(3 * x, 9);
+  endfunction
+endclass
+
+typedef enum int {
+  E1 = 1,
+  E2 = 2,
+  E5 = 5
+} enum_t;
+
+class test_state_range;
+  rand enum_t e;
+  int na[3:1];
+
+  constraint c {na.sum() with (int'(e == E5) * item.index) == 6;}
+
+  function void verify();
+    int i;
+
+    e = E1;
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(e, E5);
+  endfunction
+endclass
+
 module t;
   test_sum sum_inst;
   test_product product_inst;
@@ -214,6 +371,45 @@ module t;
     xor_inst = new();
     repeat (20) xor_inst.verify();
     $display("xor test PASSED");
+
+    // Test reductions of non-random arrays
+    begin
+      automatic test_state_sum inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_set inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_cond inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_product inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_xor inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_narrow inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_index inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_typedef inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_range inst = new();
+      repeat (20) inst.verify();
+    end
+    $display("state array tests PASSED");
 
     $write("*-* All Finished *-*\n");
     $finish;
