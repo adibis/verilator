@@ -4267,8 +4267,11 @@ public:
         if (needsSizePhase) return;
         if (AstTask* const resizeAllTaskp
             = VN_AS(m_memberMap.findMember(nodep, "__Vresize_constrained_arrays"), Task)) {
-            AstTaskRef* const resizeTaskRefp = new AstTaskRef{nodep->fileline(), resizeAllTaskp};
-            randomizep->addStmtsp(resizeTaskRefp->makeStmt());
+            FileLine* const fl = nodep->fileline();
+            AstTaskRef* const resizeTaskRefp = new AstTaskRef{fl, resizeAllTaskp};
+            // A failed randomize() keeps the array sizes (IEEE 1800-2023 18.6.3)
+            AstVarRef* const okRefp = new AstVarRef{fl, randomizep->fvarp(), VAccess::READ};
+            randomizep->addStmtsp(new AstIf{fl, okRefp, resizeTaskRefp->makeStmt()});
         }
     }
     void lowerInlineRandomize(AstNodeFTaskRef* nodep, AstClass* classp, AstFunc* randomizeFuncp,
