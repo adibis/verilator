@@ -3387,6 +3387,20 @@ class SolverSmtLowering final : public V3SolverLowering {
         });
     }
 
+    // Random member of the object returned by a call whose arguments do not depend on random
+    // variables; randc is left out, as a dist on it is invalid (IEEE 1800-2023 18.5.3).
+    static bool isCallResultMember(const AstNodeExpr* exprp) {
+        const AstMemberRef* const leafp = VN_CAST(exprp, MemberRef);
+        if (!leafp || !leafp->varp()->rand().isRandomizable() || leafp->varp()->isRandC()) {
+            return false;
+        }
+        const AstNodeExpr* ownerp = leafp->fromp();
+        while (const AstMemberRef* const memberRefp = VN_CAST(ownerp, MemberRef)) {
+            ownerp = memberRefp->fromp();
+        }
+        return VN_IS(ownerp, NodeFTaskRef) && !ownerp->user1();
+    }
+
     // (distExpr >= lo) && (distExpr <= hi); signed comparisons for signed vars
     static AstNodeExpr* newDistRangeMembership(AstDist* distp, const AstInsideRange* irp) {
         FileLine* const fl = distp->fileline();
@@ -3794,6 +3808,25 @@ class SolverSmtLowering final : public V3SolverLowering {
                 AstConstraintExpr* const truep
                     = new AstConstraintExpr{fl, new AstConst{fl, AstConst::BitTrue{}}};
                 constrExprp->replaceWith(truep);
+                VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
+                continue;
+            }
+
+            // The solver has no variable for a member reached through a call result, so the
+            // simulation stops where the dist would be evaluated
+            if (isCallResultMember(distp->exprp())) {
+                // The calls in the dropped expression never run
+                distp->exprp()->purityCheck();
+                AstNodeStmt* const stopsp = new AstDisplay{
+                    fl, VDisplayType::DT_DISPLAY,
+                    "%%Error: Unsupported: 'dist' on a member of a function call result", nullptr,
+                    nullptr};
+                stopsp->addNext(new AstStop{fl, true});
+                for (DistBucket& bucket : buckets) {
+                    VL_DO_DANGLING(pushDeletep(bucket.weightExprp), bucket.weightExprp);
+                }
+                constrExprp->replaceWith(new AstConstraintExpr{
+                    fl, new AstExprStmt{fl, stopsp, new AstConst{fl, AstConst::BitTrue{}}}});
                 VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
                 continue;
             }

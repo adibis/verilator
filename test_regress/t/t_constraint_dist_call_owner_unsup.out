@@ -1,0 +1,3 @@
+%Error: Unsupported: 'dist' on a member of a function call result
+%Error: t/t_constraint_dist_call_owner_unsup.v:22: Verilog $stop
+Aborting...

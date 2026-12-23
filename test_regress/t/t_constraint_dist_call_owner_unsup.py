@@ -9,9 +9,13 @@
 
 import vltest_bootstrap
 
-test.scenarios('simulator')
+test.scenarios('vlt')
 
-# Emitted C++ for call-owner constraints does not yet compile; verilate only
-test.compile(verilator_make_gmake=False)
+if not test.have_solver:
+    test.skip("No constraint solver installed")
+
+test.compile()
+
+test.execute(fails=True, expect_filename=test.golden_filename)
 
 test.passes()
