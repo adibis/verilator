@@ -1246,6 +1246,19 @@ public:
     // May return nullptr on parse failure.
     static AstConst* parseParamLiteral(FileLine* fl, const string& literal);
 };
+class AstConstCast final : public AstNodeExpr {
+    // const'(lhs) in a select position in a constraint, which V3Width replaces by lhs
+    // @astgen op1 := lhsp : AstNodeExpr
+public:
+    AstConstCast(FileLine* fl, AstNodeExpr* lhsp)
+        : ASTGEN_SUPER_ConstCast(fl) {
+        this->lhsp(lhsp);
+    }
+    ASTGEN_MEMBERS_AstConstCast;
+    string emitVerilog() override { V3ERROR_NA_RETURN(""); }
+    string emitC() override { V3ERROR_NA_RETURN(""); }
+    bool cleanOut() const override { V3ERROR_NA_RETURN(true); }
+};
 class AstConstraintRef final : public AstNodeExpr {
     // A reference to a constraint identifier
     // @astgen op1 := fromp : Optional[AstNodeExpr]
@@ -4250,6 +4263,7 @@ class AstSel final : public AstNodeBiop {
     // *Resolved* (tyep checked) multiple bit range extraction. Always const width
     // @astgen alias op1 := fromp
     // @astgen alias op2 := lsbp
+    // @astgen op3 := solverLsbp : Optional[AstNodeExpr]  // In a constraint, lsbp for the solver
     VNumRange m_declRange;  // Range of the 'from' array if isRanged() is set, else invalid
     int m_declElWidth;  // If a packed array, the number of bits per element
     // Selection width (!= this->width() from V3Clean onwards, != this->widthMin() in V3Width)

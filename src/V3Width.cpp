@@ -403,6 +403,7 @@ class WidthVisitor final : public VNVisitor {
     AstProperty* m_propertyp = nullptr;  // Current property
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
+    bool m_inConstraintExpr = false;  // Under a constraint expression, not in a weight or function
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
@@ -1879,12 +1880,15 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstSelBit* nodep) override {
         // Just a quick check as after V3Param these nodes instead are AstSel's
         userIterateAndNext(nodep->fromp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        const bool solverPicks = solverPicksPosition(nodep->bitp());
         userIterateAndNext(nodep->bitp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
         userIterateAndNext(nodep->thsp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        AstNodeExpr* const posp = solverPicks ? nodep->bitp()->cloneTree(false) : nullptr;
         AstNode* const selp = V3Width::widthSelNoIterEdit(nodep);
         if (selp != nodep) {
             VL_DANGLING(nodep);
             userIterate(selp, m_vup);
+            if (posp) addSolverLsb(selp, posp, false);
             return;
         }
         nodep->v3fatalSrc("AstSelBit should disappear after widthSel");
@@ -1904,27 +1908,89 @@ class WidthVisitor final : public VNVisitor {
     }
     void visit(AstSelPlus* nodep) override {
         userIterateAndNext(nodep->fromp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        const bool solverPicks = solverPicksPosition(nodep->bitp());
         userIterateAndNext(nodep->bitp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
         userIterateAndNext(nodep->widthp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        AstNodeExpr* const posp = solverPicks ? nodep->bitp()->cloneTree(false) : nullptr;
         AstNode* const selp = V3Width::widthSelNoIterEdit(nodep);
         if (selp != nodep) {
             nodep = nullptr;
             userIterate(selp, m_vup);
+            if (posp) addSolverLsb(selp, posp, false);
             return;
         }
         nodep->v3fatalSrc("AstSelPlus should disappear after widthSel");
     }
     void visit(AstSelMinus* nodep) override {
         userIterateAndNext(nodep->fromp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        const bool solverPicks = solverPicksPosition(nodep->bitp());
         userIterateAndNext(nodep->bitp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
         userIterateAndNext(nodep->widthp(), WidthVP{CONTEXT_DET, PRELIM}.p());  // FINAL in AstSel
+        AstNodeExpr* const posp = solverPicks ? nodep->bitp()->cloneTree(false) : nullptr;
         AstNode* const selp = V3Width::widthSelNoIterEdit(nodep);
         if (selp != nodep) {
             nodep = nullptr;
             userIterate(selp, m_vup);
+            if (posp) addSolverLsb(selp, posp, true);
             return;
         }
         nodep->v3fatalSrc("AstSelMinus should disappear after widthSel");
+    }
+    // Whether the solver picks a select's position in a constraint: one, not a constant, that
+    // reads variables and members of the object a with clause randomizes, through operators
+    // the solver encodes as the model computes them. A zero divisor reads differently there, a
+    // replication needs widths not known yet, and a constant with x or z bits has no encoding.
+    bool solverPicksPosition(const AstNodeExpr* bitp) const {
+        if (!m_inConstraintExpr || VN_IS(bitp, Const)) return false;
+        return bitp->forall([](const AstNode* np) {
+            if (const AstMemberRef* const refp = VN_CAST(np, MemberRef)) {
+                return VN_IS(refp->fromp(), LambdaArgRef);
+            }
+            if (const AstConst* const constp = VN_CAST(np, Const)) {
+                return !constp->num().isFourState();
+            }
+            const AstNodeExpr* const exprp = VN_CAST(np, NodeExpr);
+            return exprp && !VN_IS(np, Replicate) && !VN_IS(np, Div) && !VN_IS(np, DivS)
+                   && !VN_IS(np, ModDiv) && !VN_IS(np, ModDivS)
+                   && (VN_IS(np, NodeVarRef) || VN_IS(np, LambdaArgRef)
+                       || !exprp->emitSMT().empty());
+        });
+    }
+    // Give a packed select the low bit the solver reads: the position counted from the range's
+    // low end, signed and wide enough not to wrap, out of range as IEEE 1800-2023 11.5.1 says
+    void addSolverLsb(AstNode* selp, AstNodeExpr* posp, bool minus) {
+        AstSel* const packedSelp = VN_CAST(selp, Sel);
+        if (!packedSelp) {
+            VL_DO_DANGLING(pushDeletep(posp), posp);
+            return;
+        }
+        FileLine* const fl = packedSelp->fileline();
+        const VNumRange& range = packedSelp->declRange();
+        const int elWidth = packedSelp->declElWidth();
+        const int lastEl = packedSelp->widthConst() / elWidth - 1;
+        // Index of the element at the select's low end
+        const int32_t base = range.ascending() ? range.hi() - (minus ? 0 : lastEl)
+                                               : range.lo() + (minus ? lastEl : 0);
+        // Every value of the position, signed, then a bit for the base and the element offset
+        const int width = std::max(posp->width() + 1, 32) + 1 + V3Number::log2b(elWidth) + 1;
+        const auto newConstp = [&](int32_t value) {
+            V3Number num{packedSelp, width};
+            num.opExtendS(V3Number{packedSelp, 32, static_cast<uint32_t>(value)}, 32);
+            num.isSigned(true);
+            return new AstConst{fl, num};
+        };
+        AstNodeExpr* lsbp = posp->isSigned()
+                                ? static_cast<AstNodeExpr*>(new AstExtendS{fl, posp, width})
+                                : new AstExtend{fl, posp, width};
+        lsbp = new AstSigned{fl, lsbp};
+        if (range.ascending()) {
+            lsbp = new AstSub{fl, newConstp(base), lsbp};
+        } else if (base) {
+            lsbp = new AstSub{fl, lsbp, newConstp(base)};
+        }
+        if (elWidth != 1) lsbp = new AstMul{fl, lsbp, newConstp(elWidth)};
+        packedSelp->solverLsbp(lsbp);
+        userIterateAndNext(packedSelp->solverLsbp(), WidthVP{SELF, BOTH}.p());
     }
 
     void visit(AstExtend* nodep) override {
@@ -3869,6 +3935,13 @@ class WidthVisitor final : public VNVisitor {
         // Inserted by V3Width only so we know has been resolved
         userIterateAndNext(nodep->lhsp(), WidthVP{nodep->dtypep(), BOTH, STREAM_USE_CAST}.p());
     }
+    void visit(AstConstCast* nodep) override {
+        // The value as it is (IEEE 1800-2023 6.24.1)
+        AstNodeExpr* const lhsp = nodep->lhsp()->unlinkFrBack();
+        nodep->replaceWith(lhsp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        userIterate(lhsp, m_vup);
+    }
     void castSized(AstNode* nodep, AstNode* underp, int width) {
         const AstBasicDType* underDtp = VN_CAST(underp->dtypep(), BasicDType);
         if (!underDtp) underDtp = underp->dtypep()->basicp();
@@ -4240,6 +4313,9 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->rhssp(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstConstraintExpr* nodep) override {
+        // A disable soft matches the text of a soft constraint, so its selects keep their form
+        VL_RESTORER(m_inConstraintExpr);
+        m_inConstraintExpr = !nodep->isSoft();
         userIterateAndNext(nodep->exprp(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstConstraintForeach* nodep) override {
@@ -4251,6 +4327,8 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstConstraintIf* nodep) override {
         userIterateAndNext(nodep->thensp(), nullptr);
         userIterateAndNext(nodep->elsesp(), nullptr);
+        VL_RESTORER(m_inConstraintExpr);
+        m_inConstraintExpr = true;
         iterateCheckBool(nodep, "If", nodep->condp(), BOTH);
     }
     void visit(AstConstraintUnique* nodep) override {
@@ -4260,6 +4338,9 @@ class WidthVisitor final : public VNVisitor {
         userIterate(nodep->rangep(), m_vup);
         assertAtExpr(nodep);
         if (m_vup->prelim()) {  // First stage evaluation
+            // A weight is computed before the solve
+            VL_RESTORER(m_inConstraintExpr);
+            m_inConstraintExpr = false;
             userIterate(nodep->weightp(), WidthVP{SELF, BOTH}.p());
         }
     }
@@ -8871,6 +8952,8 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstNodeFTask* nodep) override {
         VL_RESTORER(m_underCast);
         m_underCast = false;  // A called function's body is outside the cast expression.
+        VL_RESTORER(m_inConstraintExpr);
+        m_inConstraintExpr = false;  // And outside the constraint
         // Grab width from the output variable (if it's a function)
         if (nodep->didWidth()) return;
         if (nodep->doingWidth()) {

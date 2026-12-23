@@ -265,6 +265,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
     // Variables randomize() with arguments does not hold: those a disable soft or a soft dist
     // names, and those selected at a rand position
     std::unordered_set<const AstVar*> m_unholdableVars;
+    // Base-most classes of families whose hold a call can drop: a call with arguments and a
+    // 'with' clause, or setting a rand_mode
+    std::unordered_set<const AstClass*> m_holdDropRoots;
 
     // METHODS
     // Mark all rand variables in IS_RANDOMIZED_GLOBAL classes as globalConstrained
@@ -659,6 +662,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
                         varp->user1(randMode.asUQuad);
                     });
                 }
+                if (valid && nodep->argsp()) {
+                    m_holdDropRoots.emplace(randModeTarget.classp->baseMostClassp());
+                }
             }
             if (!valid) {
                 if (!nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr)) {
@@ -800,6 +806,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 continue;
             }
             classp->user1(IS_RANDOMIZED_INLINE);
+            if (nodep->withp()) m_holdDropRoots.emplace(classp->baseMostClassp());
             AstVar* fromVarp = nullptr;  // If nodep is a method call, this is its receiver
             if (AstMethodCall* methodCallp = VN_CAST(nodep, MethodCall)) {
                 if (AstMemberRef* const memberRefp = VN_CAST(methodCallp->fromp(), MemberRef)) {
@@ -944,6 +951,7 @@ public:
     }
     ~RandomizeMarkVisitor() override = default;
     bool isHoldable(const AstVar* varp) const { return !m_unholdableVars.count(varp); }
+    bool dropsHold(const AstClass* rootp) const { return m_holdDropRoots.count(rootp); }
     // Whether rand handles can lead from an object of the family back into the family
     bool reachesItself(const AstClass* rootp) const {
         ActiveSet visited;
@@ -1663,6 +1671,20 @@ class RandomizeVisitor final : public VNVisitor {
                 randMode.holdable = true;
                 varp->user1(randMode.asUQuad);
             }
+        });
+    }
+    // A call with arguments may leave a variable random although no argument names it: in a
+    // family with both rand_mode arrays, one the call does not hold. A select reads it before
+    // the solve.
+    void markReadAtCall(AstClass* classp, const RandomizeMarkVisitor& marks) {
+        if (classp->user1() != IS_RANDOMIZED_INLINE) return;
+        AstClass* const rootp = classp->baseMostClassp();
+        if (!RandModeVars::randModeVarp(rootp) || !getStaticRandModeVar(rootp)) return;
+        classp->foreachMember([&](AstClass*, AstVar* varp) {
+            RandomizeMode randMode = {.asUQuad = varp->user1()};
+            if (!randMode.usesMode || (randMode.holdable && !marks.dropsHold(rootp))) return;
+            randMode.readAtCall = true;
+            varp->user1(randMode.asUQuad);
         });
     }
     AstVar* holdVarp(AstClass* classp, const char* name) {
@@ -3087,6 +3109,7 @@ public:
                 });
             });
             createHoldVars(classp, marks);
+            markReadAtCall(classp, marks);
         });
 
         iterate(nodep);
@@ -3106,6 +3129,12 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
         const RandomizeMarkVisitor markVisitor{nodep};
         const RandomizeVisitor randomizeVisitor{nodep, markVisitor};
     }
+    // Drop the solver's low bits of selects that no constraint lowering read
+    nodep->foreach([](AstSel* selp) {
+        if (AstNodeExpr* const lsbp = selp->solverLsbp()) {
+            VL_DO_DANGLING(lsbp->unlinkFrBack()->deleteTree(), lsbp);
+        }
+    });
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }
 

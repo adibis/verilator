@@ -50,6 +50,7 @@ union RandomizeMode final {
         bool usesMode : 1;  // Variable/constraint uses rand_mode/constraint_mode
         uint32_t index : 31;  // Index of var/constraint in rand_mode/constraint_mode vector
         uint32_t holdable : 1;  // A randomize() with arguments may hold the variable
+        uint32_t readAtCall : 1;  // A select position reads the variable before the solve
     };
     uint64_t asUQuad;  // Representation as int to be stored in nodep->user*
 };

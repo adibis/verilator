@@ -1843,7 +1843,24 @@ class ConstraintExprVisitor final : public VNVisitor {
         editSMT(nodep, nodep->srcp());
     }
     void visit(AstSel* nodep) override {
+        // The solver picks a position that reads a random variable, so the select reads
+        // V3Width's solverLsbp
+        AstNodeExpr* solverLsbp = nodep->solverLsbp();
+        if (solverLsbp) {
+            solverLsbp->unlinkFrBack();
+            if (!nodep->lsbp()->user1() || !readsSolveVarsOnly(solverLsbp)) {
+                VL_DO_CLEAR(pushDeletep(solverLsbp), solverLsbp = nullptr);
+            }
+        }
         if (editFormat(nodep)) return;
+        if (solverLsbp) {
+            AstSel* const selp = newShiftedSelp(nodep->fileline(), nodep->fromp()->unlinkFrBack(),
+                                                solverLsbp, nodep->widthConst());
+            nodep->replaceWith(selp);
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+            iterate(selp);
+            return;
+        }
         VNRelinker handle;
         FileLine* const fl = nodep->fileline();
         AstNodeExpr* const msbp = new AstSFormatF{
@@ -1855,6 +1872,47 @@ class ConstraintExprVisitor final : public VNVisitor {
         handle.relink(lsbp);
 
         editSMT(nodep, nodep->fromp(), lsbp, msbp);
+    }
+    // Whether exprp reads no member through a handle, such as the caller's in a with clause, no
+    // static of a class that this class does not extend, and no variable a call with arguments
+    // may leave random without naming it: values this solve does not pick
+    bool readsSolveVarsOnly(AstNodeExpr* exprp) const {
+        return exprp->forall([&](const AstNode* np) {
+            if (VN_IS(np, MemberRef)) return false;
+            const AstNodeVarRef* const refp = VN_CAST(np, NodeVarRef);
+            if (!refp) return true;
+            const RandomizeMode randMode = {.asUQuad = refp->varp()->user1()};
+            if (randMode.readAtCall) return false;
+            if (!refp->varp()->lifetime().isStatic()) return true;
+            const AstClass* const declClassp = VN_CAST(refp->varp()->user2p(), Class);
+            return !m_classp || !declClassp || AstClass::isClassExtendedFrom(m_classp, declClassp);
+        });
+    }
+    // 'width' bits of 'fromp' from the signed offset 'lsbp' on, zero outside 'fromp': a right
+    // shift over 'width - 1' zeros below 'fromp', wide enough that neither operand wraps
+    static AstSel* newShiftedSelp(FileLine* fl, AstNodeExpr* fromp, AstNodeExpr* lsbp, int width) {
+        const int padWidth = width - 1;
+        const int extWidth = std::max(fromp->width() + padWidth, lsbp->width()) + 1;
+        if (padWidth) {
+            fromp = new AstConcat{fl, fromp,
+                                  new AstConst{fl, AstConst::WidthedValue{}, padWidth, 0}};
+            fromp->user1(true);
+        }
+        fromp = new AstExtend{fl, fromp, extWidth};
+        fromp->user1(true);
+        lsbp = new AstExtendS{fl, lsbp, extWidth};
+        lsbp->user1(true);
+        if (padWidth) {
+            lsbp = new AstAdd{fl, lsbp,
+                              new AstConst{fl, AstConst::WidthedValue{}, extWidth,
+                                           static_cast<uint32_t>(padWidth)}};
+            lsbp->user1(true);
+        }
+        AstShiftR* const shiftp = new AstShiftR{fl, fromp, lsbp, extWidth};
+        shiftp->user1(true);
+        AstSel* const selp = new AstSel{fl, shiftp, 0, width};
+        selp->user1(true);
+        return selp;
     }
     void visit(AstStructSel* nodep) override {
         if (editFormat(nodep)) return;

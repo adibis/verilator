@@ -1785,10 +1785,68 @@ public:
 };
 
 //######################################################################
+// Remove each const' cast but one in the position of a select in a constraint, which V3Width
+// reads
+
+class LinkParseConstCastVisitor final : public VNVisitor {
+    // STATE
+    bool m_inConstraint = false;  // Under a constraint expression
+    bool m_inPosition = false;  // Under the position of a select in a constraint
+
+    // METHODS
+    void removeCast(AstConstCast* nodep) {
+        nodep->replaceWith(nodep->lhsp()->unlinkFrBack());
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
+
+    // VISITORS
+    void visit(AstConstraintExpr* nodep) override {
+        VL_RESTORER(m_inConstraint);
+        m_inConstraint = true;
+        iterateChildren(nodep);
+    }
+    void visit(AstConstraintIf* nodep) override {
+        {
+            VL_RESTORER(m_inConstraint);
+            m_inConstraint = true;
+            iterateAndNextNull(nodep->condp());
+        }
+        iterateAndNextNull(nodep->thensp());
+        iterateAndNextNull(nodep->elsesp());
+    }
+    void visit(AstNodePreSel* nodep) override {
+        iterateAndNextNull(nodep->fromp());
+        {
+            VL_RESTORER(m_inPosition);
+            m_inPosition = m_inConstraint;
+            iterateAndNextNull(nodep->rhsp());
+        }
+        iterateAndNextNull(nodep->thsp());
+    }
+    void visit(AstDot* nodep) override {
+        // V3LinkDot resolves no cast in the reference a dot reads from
+        AstNode* fromp = nodep->lhsp();
+        while (const AstNodePreSel* const selp = VN_CAST(fromp, NodePreSel)) fromp = selp->fromp();
+        if (AstConstCast* const castp = VN_CAST(fromp, ConstCast)) removeCast(castp);
+        iterateChildren(nodep);
+    }
+    void visit(AstConstCast* nodep) override {
+        iterateChildren(nodep);
+        if (!m_inPosition) removeCast(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildren(nodep); }
+
+public:
+    // CONSTRUCTORS
+    explicit LinkParseConstCastVisitor(AstNetlist* rootp) { iterate(rootp); }
+};
+
+//######################################################################
 // Link class functions
 
 void V3LinkParse::linkParse(AstNetlist* rootp) {
     UINFO(4, __FUNCTION__ << ": ");
+    { LinkParseConstCastVisitor{rootp}; }
     { LinkParseVisitor{rootp}; }  // Destruct before checking
     V3Global::dumpCheckGlobalTree("linkparse", 0, dumpTreeEitherLevel() >= 6);
 }

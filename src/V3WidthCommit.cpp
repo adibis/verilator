@@ -727,6 +727,7 @@ private:
             iterateAndNextNull(nodep->fromp());
             if (!m_contReads) m_underSel = true;
             iterateAndNextNull(nodep->lsbp());
+            iterateAndNextNull(nodep->solverLsbp());
         }
         editDType(nodep);
     }
