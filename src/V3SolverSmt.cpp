@@ -377,6 +377,48 @@ class ConstraintExprVisitor final : public VNVisitor {
         return list + "}";
     }
 
+    // Collect the handles that the guard, or its negation, tests as set by a comparison with
+    // null evaluated before the solve (IEEE 1800-2023 18.5.12)
+    static void collectSetHandles(AstNodeExpr* const condp, const bool negated,
+                                  std::vector<AstNodeExpr*>& handlesp) {
+        if (const AstLogNot* const notp = VN_CAST(condp, LogNot)) {
+            collectSetHandles(notp->lhsp(), !negated, handlesp);
+            return;
+        }
+        AstNodeBiop* const biopp = VN_CAST(condp, NodeBiop);
+        if (!biopp) return;
+        // A true conjunction, or a false disjunction, holds each of its operands
+        if (negated ? VN_IS(biopp, LogOr) : VN_IS(biopp, LogAnd)) {
+            collectSetHandles(biopp->lhsp(), negated, handlesp);
+            collectSetHandles(biopp->rhsp(), negated, handlesp);
+        } else if ((negated ? VN_IS(biopp, Eq) || VN_IS(biopp, EqCase)
+                            : VN_IS(biopp, Neq) || VN_IS(biopp, NeqCase))
+                   && !biopp->user1()) {
+            AstNodeExpr* const handlep = biopp->rhsp()->isNull()   ? biopp->lhsp()
+                                         : biopp->lhsp()->isNull() ? biopp->rhsp()
+                                                                   : nullptr;
+            if (handlep && handlep->isPure()) handlesp.push_back(handlep);
+        }
+    }
+    // Expression true when every handle that the guard (condp, negated if 'negated') tests as set,
+    // and that itemsp uses, is non-null; nullptr when itemsp uses none of them
+    static AstNodeExpr* newGuardTestp(FileLine* const fl, AstNode* const itemsp,
+                                      AstNodeExpr* const condp, const bool negated) {
+        std::vector<AstNodeExpr*> handlesp;
+        collectSetHandles(condp, negated, handlesp);
+        AstNodeExpr* testp = nullptr;
+        for (AstNodeExpr* const handlep : handlesp) {
+            if (!itemsp->existsAndNext(
+                    [handlep](const AstNodeExpr* exprp) { return exprp->sameTree(handlep); })) {
+                continue;
+            }
+            AstNodeExpr* const neqp = new AstNeq{fl, handlep->cloneTreePure(false),
+                                                 new AstConst{fl, AstConst::Null{}}};
+            testp = testp ? new AstLogAnd{fl, testp, neqp} : neqp;
+        }
+        return testp;
+    }
+
     static AstNodeExpr* getFromp(const AstNodeExpr* const nodep) {
         if (const AstDynArraySel* const selp = VN_CAST(nodep, DynArraySel)) return selp->fromp();
         if (const AstQueueSel* const selp = VN_CAST(nodep, QueueSel)) return selp->fromp();
@@ -656,6 +698,28 @@ class ConstraintExprVisitor final : public VNVisitor {
         fmt << ')';
         return new AstSFormatF{fl, fmt.str(), false, exprsp};
     }
+    // The text of a branch, built only while testp holds and vacuous otherwise. It is built by
+    // a statement, not a ?:, so that no lifted temporary reads a null handle.
+    AstNodeExpr* newGuardedTextp(FileLine* const fl, AstNodeExpr* const textp,
+                                 AstNodeExpr* const testp) {
+        AstVar* const textVarp = newTextVarp(textp);
+        AstIf* const ifp = new AstIf{
+            fl, testp, new AstAssign{fl, new AstVarRef{fl, textVarp, VAccess::WRITE}, textp}};
+        return newTextBuildp(fl, textVarp, "#b1", ifp, new AstVarRef{fl, textVarp, VAccess::READ});
+    }
+    // Lower a branch of an if whose guard is condp, or its negation
+    AstNodeExpr* editBranch(FileLine* const fl, AstNode* const itemsp, AstNodeExpr* const condp,
+                            const bool negated) {
+        if (!itemsp) return nullptr;
+        AstNodeExpr* testp = newGuardTestp(fl, itemsp, condp, negated);
+        AstNodeExpr* const textp = editSingle(fl, itemsp);
+        if (!testp) return textp;
+        if (!textp) {
+            VL_DO_DANGLING(testp->deleteTree(), testp);
+            return nullptr;
+        }
+        return newGuardedTextp(fl, textp, testp);
+    }
 
     static AstNodeExpr* newSel(FileLine* fl, AstNodeExpr* arrayp, AstNodeExpr* idxp) {
         // similar to V3WidthSel.cpp
@@ -793,15 +857,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return new AstCond{flp, isEmptyp, new AstConst{flp, AstConst::String{}, identity},
                            appliedp};
     }
-    // The text 'resultp', after 'foreachp' built it in 'varp', starting from 'init'
+    // The text 'resultp', after 'stmtp' built it in 'varp', starting from 'init'
     AstSFormatF* newTextBuildp(FileLine* flp, AstVar* varp, const std::string& init,
-                               AstForeach* foreachp, AstNodeExpr* resultp) {
+                               AstNodeStmt* stmtp, AstNodeExpr* resultp) {
         AstBegin* const blockp
             = new AstBegin{flp, m_uniqueNames.get("__VrandBlock"), nullptr, true};
         blockp->addDeclsp(varp);
         blockp->addStmtsp(new AstAssign{flp, new AstVarRef{flp, varp, VAccess::WRITE},
                                         new AstConst{flp, AstConst::String{}, init}});
-        blockp->addStmtsp(foreachp);
+        blockp->addStmtsp(stmtp);
         return new AstSFormatF{flp, "%s", false, new AstExprStmt{flp, blockp, resultp}};
     }
 
@@ -1801,6 +1865,24 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    void visit(AstLogIf* nodep) override {
+        if (editFormat(nodep)) return;
+        // A consequent that uses a handle the antecedent tests as set is a guarded branch
+        // (IEEE 1800-2023 18.5.5). An implication made from an if has its branch lowered.
+        AstNodeExpr* const rhsp = nodep->rhsp();
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* const testp
+            = rhsp->isString() ? nullptr : newGuardTestp(fl, rhsp, nodep->lhsp(), false);
+        if (testp) {
+            VL_RESTORER(m_conditionp);
+            m_conditionp = nullptr;
+            const int width = rhsp->width();
+            AstNodeExpr* const textp
+                = VN_AS(iterateSubtreeReturnEdits(rhsp->unlinkFrBack()), NodeExpr);
+            nodep->rhsp(newGuardedTextp(fl, wrapWithCond(textp, m_conditionp, width), testp));
+        }
+        editSMT(nodep, nodep->lhsp(), nodep->rhsp());
+    }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());
@@ -2233,8 +2315,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                     "Constraint names of an earlier fold were not taken over");
         AstNodeExpr* newp = nullptr;
         FileLine* const fl = nodep->fileline();
-        AstNodeExpr* const thenp = editSingle(fl, nodep->thensp());
-        AstNodeExpr* const elsep = editSingle(fl, nodep->elsesp());
+        // A guard keeps a null handle it tests unread (IEEE 1800-2023 18.5.12)
+        AstNodeExpr* const thenp = editBranch(fl, nodep->thensp(), nodep->condp(), false);
+        AstNodeExpr* const elsep = editBranch(fl, nodep->elsesp(), nodep->condp(), true);
         if (thenp && elsep) {
             newp = new AstCond{fl, nodep->condp()->unlinkFrBack(), thenp, elsep};
         } else if (thenp) {
