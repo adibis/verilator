@@ -3102,6 +3102,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
+    bool m_memberConstraint = false;  // Lowering a constraint cloned from a rand member object
 
     // METHODS
     AstVar* getStaticRandModeVar(AstClass* const classp) {
@@ -3360,16 +3361,18 @@ class SolverSmtLowering final : public V3SolverLowering {
     // Rewrite a LogIf-of-Dist chain into nested AstConstraintIf. The outermost
     // AstLogIf shell is left for the caller's AstConstraintExpr to free; inner
     // shells are deleted here once their children are transplanted.
-    AstConstraintIf* liftLogIfChainToConstraintIf(AstLogIf* logIfp) {
+    AstConstraintIf* liftLogIfChainToConstraintIf(AstLogIf* logIfp, bool soft) {
         FileLine* const fl = logIfp->fileline();
         AstNodeExpr* const condp = logIfp->lhsp()->unlinkFrBack();
         AstNodeExpr* const rhsp = logIfp->rhsp()->unlinkFrBack();
         AstNodeConstraintItem* thenBodyp;
         if (AstLogIf* const innerLogIfp = VN_CAST(rhsp, LogIf)) {
-            thenBodyp = liftLogIfChainToConstraintIf(innerLogIfp);
+            thenBodyp = liftLogIfChainToConstraintIf(innerLogIfp, soft);
             VL_DO_DANGLING(pushDeletep(innerLogIfp), innerLogIfp);
         } else {
-            thenBodyp = new AstConstraintExpr{fl, rhsp};
+            AstConstraintExpr* const constrExprp = new AstConstraintExpr{fl, rhsp};
+            constrExprp->isSoft(soft);
+            thenBodyp = constrExprp;
         }
         return new AstConstraintIf{fl, condp, thenBodyp, nullptr};
     }
@@ -3774,7 +3777,8 @@ class SolverSmtLowering final : public V3SolverLowering {
                     chainEndp = innerp->rhsp();
                 }
                 if (VN_IS(chainEndp, Dist)) {
-                    AstConstraintIf* const liftedp = liftLogIfChainToConstraintIf(topLogIfp);
+                    AstConstraintIf* const liftedp
+                        = liftLogIfChainToConstraintIf(topLogIfp, constrExprp->isSoft());
                     constrExprp->replaceWith(liftedp);
                     VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
                     lowerDistConstraints(taskp, liftedp->thensp(), randModeVarp, foreachp);
@@ -3790,10 +3794,23 @@ class SolverSmtLowering final : public V3SolverLowering {
             std::vector<DistBucket> buckets = collectDistBuckets(distp);
 
             if (buckets.empty()) {
-                // All weights are zero: dist is vacuously true (unconstrained)
-                AstConstraintExpr* const truep
-                    = new AstConstraintExpr{fl, new AstConst{fl, AstConst::BitTrue{}}};
-                constrExprp->replaceWith(truep);
+                // No value has a nonzero weight: a hard dist on a random value fails
+                // (IEEE 1800-2023 18.5.3), and a soft one is dropped (IEEE 1800-2023 18.5.13).
+                bool holds = constrExprp->isSoft() || !distp->exprp()->user1();
+                // In a foreach, false would also apply to elements that the size solve removes.
+                holds |= foreachp != nullptr;
+                // Through a class handle, false would also apply to a null or inactive member
+                // object, or to one whose constraint is off.
+                holds |= m_memberConstraint
+                         || distp->exprp()->exists([](const AstMemberRef*) { return true; });
+                // collectDistBuckets drops a real weight that truncates to zero, such as 0.5, so a
+                // real weight here can be nonzero.
+                for (const AstDistItem* const ditemp : distp->itemspList()) {
+                    holds |= ditemp->weightp()->isDouble();
+                }
+                AstConstraintExpr* const resultp
+                    = new AstConstraintExpr{fl, new AstConst{fl, AstConst::BitTrue{}, holds}};
+                constrExprp->replaceWith(resultp);
                 VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
                 continue;
             }
@@ -4136,6 +4153,9 @@ public:
 
                 if (constrp->itemsp()) expandUniqueElementList(constrp->itemsp());
                 if (constrp->itemsp()) {
+                    VL_RESTORER(m_memberConstraint);
+                    m_memberConstraint
+                        = constrp->name().find(GLOBAL_CONSTRAINT_SEPARATOR) != std::string::npos;
                     lowerDistConstraints(taskp, constrp->itemsp(), randModeVarp);
                 }
                 VInsertionSet<AstVar*>& sizeArrays = m_sizeConstrainedArrays[classp];

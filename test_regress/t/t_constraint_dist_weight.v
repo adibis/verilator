@@ -47,9 +47,62 @@ class DistAllZeroWeight;
     x dist {
       8'd0 := 0,
       8'd1 := 0,
-      8'd2 := 0
+      8'd2 := 0,
+      [8'd3 : 8'd4] :/ 0
     };
   }
+endclass
+
+class DistAllZeroGuard;
+  rand bit [7:0] x;
+  rand bit [7:0] y;
+  constraint c {
+    y > 8'd3 ->
+    x dist {8'd0 := 0};
+  }
+endclass
+
+class DistAllZeroSoft;
+  rand bit [7:0] x;
+  rand bit [7:0] y;
+  constraint c {
+    soft x dist {8'd0 := 0};
+    soft y > 8'd3 -> x dist {8'd0 := 0};
+    y > 8'd3 -> soft x dist {8'd0 := 0};
+    y == 8'd5;
+  }
+endclass
+
+class DistAllZeroShrink;
+  rand bit [7:0] q[$];
+  constraint c {
+    q.size() == 0;
+    foreach (q[i]) q[i] dist {8'd0 := 0};
+  }
+endclass
+
+class DistAllZeroMember;
+  rand bit [7:0] v;
+  static rand bit [7:0] s;
+  constraint c {
+    v dist {
+      8'd0 := 0
+    };
+  }
+  constraint cs {
+    s dist {
+      8'd0 := 0
+    };
+  }
+endclass
+
+class DistAllZeroOwner;
+  rand DistAllZeroMember m;
+  rand bit [7:0] x;
+  constraint c {x == 8'd3;}
+  function new;
+    m = new;
+  endfunction
 endclass
 
 class DistVarWeight;
@@ -138,11 +191,52 @@ module t;
       `check_range(zw.x, 1, 2);
     end
 
-    // All-zero weights: dist constraint is effectively unconstrained, randomize succeeds
+    // All-zero weights: no value may be chosen, so randomize fails
     azw = new;
-    repeat (20) begin
-      randomize_result = azw.randomize();
+    randomize_result = azw.randomize();
+    `checkd(randomize_result, 0);
+
+    // An implication into an all-zero dist forbids its condition
+    begin
+      DistAllZeroGuard azg;
+      azg = new;
+      repeat (20) begin
+        randomize_result = azg.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(azg.y > 8'd3, 0);
+      end
+    end
+
+    // A soft all-zero dist is dropped
+    begin
+      DistAllZeroSoft azs;
+      azs = new;
+      repeat (20) begin
+        randomize_result = azs.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(azs.y, 5);
+      end
+    end
+
+    // A foreach adds nothing for elements the size constraint removes
+    begin
+      DistAllZeroShrink azq;
+      azq = new;
+      azq.q = '{8'd1, 8'd2};
+      randomize_result = azq.randomize();
       `checkd(randomize_result, 1);
+      `checkd(azq.q.size(), 0);
+    end
+
+    // A member object's constraint that is off does not apply
+    begin
+      DistAllZeroOwner azo;
+      azo = new;
+      azo.m.c.constraint_mode(0);
+      azo.m.cs.constraint_mode(0);
+      randomize_result = azo.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(azo.x, 3);
     end
 
     // Variable := scalar weights: w1=1, w2=3 => expect ~75% for value 255
