@@ -2120,6 +2120,39 @@ class RandomizeVisitor final : public VNVisitor {
         }
         return commonp;
     }
+    // Whether basic randomization of a variable of this type follows class handles
+    static bool hasClassElements(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefp();
+        if (VN_IS(dtypep, ClassRefDType)) return true;
+        if (const AstNodeUOrStructDType* const structp = VN_CAST(dtypep, NodeUOrStructDType)) {
+            for (const AstMemberDType* const memberp : structp->memberspList()) {
+                if (memberp->rand().isRandomizable() && hasClassElements(memberp->subDTypep())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const AstNodeDType* const subp = dtypep->subDTypep();
+        return subp && hasClassElements(subp);
+    }
+    // Stop with an error instead of following a rand class handle that refers to the object
+    // being basic-randomized, as the call would basic-randomize the object again without end
+    static AstIf* newSelfHandleStop(AstClass* const ownerClassp, AstVar* const handleVarp,
+                                    AstNodeStmt* const elsep) {
+        FileLine* const fl = handleVarp->fileline();
+        AstDisplay* const errorp = new AstDisplay{
+            fl, VDisplayType::DT_WRITE,
+            "%%Error: Unsupported: randomize() of an object whose rand class handle refers to "
+            "it\n",
+            nullptr, nullptr};
+        AstIf* const ifp = new AstIf{
+            fl,
+            new AstEq{fl, new AstVarRef{fl, ownerClassp, handleVarp, VAccess::READ},
+                      new AstThisRef{fl, VN_AS(handleVarp->dtypep()->skipRefp(), ClassRefDType)}},
+            errorp, elsep};
+        ifp->addThensp(new AstStop{fl, true});
+        return ifp;
+    }
     void addBasicRandomizeBody(AstFunc* const basicRandomizep, AstClass* const nodep,
                                AstVar* randModeVarp) {
         UINFO(9, "addBasicRTB " << nodep);
@@ -2130,6 +2163,9 @@ class RandomizeVisitor final : public VNVisitor {
         basicRandomizep->addStmtsp(new AstAssign{fl, basicFvarRefp, beginBasicValp});
         AstNodeFTask* const newp = VN_AS(m_memberMap.findMember(nodep, "new"), NodeFTask);
         UASSERT_OBJ(newp, nodep, "No new() in class");
+        // Whether a statement added so far may run user code, such as another object's
+        // pre_randomize(), between two basic randomizations of this object
+        bool userCodeBefore = false;
         nodep->foreachMember([&](AstClass* classp, AstVar* memberVarp) {
             if (!memberVarp->rand().isRandomizable()) return;
             const RandomizeMode randMode = {.asUQuad = memberVarp->user1()};
@@ -2172,12 +2208,18 @@ class RandomizeVisitor final : public VNVisitor {
                 callp->dtypeFrom(memberFuncp);
                 AstVarRef* const basicFvarRefReadp = basicFvarRefp->cloneTree(false);
                 basicFvarRefReadp->access(VAccess::READ);
+                AstNodeStmt* assignp = new AstAssign{fl, basicFvarRefp->cloneTree(false),
+                                                     new AstAnd{fl, basicFvarRefReadp, callp}};
+                // Following the handle to this object would repeat this function unchanged
+                if (memberVarp->globalConstrained() && !userCodeBefore
+                    && AstClass::isClassExtendedFrom(nodep, classRefp->classp())) {
+                    assignp = newSelfHandleStop(classp, memberVarp, assignp);
+                }
                 AstIf* const assignIfNotNullp = new AstIf{
                     fl,
                     new AstNeq{fl, new AstVarRef{fl, classp, memberVarp, VAccess::READ},
                                new AstConst{fl, AstConst::Null{}}},
-                    new AstAssign{fl, basicFvarRefp->cloneTree(false),
-                                  new AstAnd{fl, basicFvarRefReadp, callp}}};
+                    assignp};
                 basicRandomizep->addStmtsp(wrapIfRandMode(nodep, memberVarp, assignIfNotNullp));
             } else {
                 AstVar* const randcVarp = newRandcVarsp(memberVarp, nodep);
@@ -2188,6 +2230,7 @@ class RandomizeVisitor final : public VNVisitor {
                 basicRandomizep->addStmtsp(
                     new AstBegin{fl, m_uniqueNames.get("__VrandBlock"), stmtp, false});
             }
+            if (hasClassElements(dtypep)) userCodeBefore = true;
         });
     }
 

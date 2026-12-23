@@ -1,0 +1,3 @@
+%Error: Unsupported: randomize() of an object whose rand class handle refers to it
+%Error: t/t_randomize_self_handle_unsup.v:68: Verilog $stop
+Aborting...
