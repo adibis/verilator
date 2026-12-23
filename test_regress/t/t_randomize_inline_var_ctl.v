@@ -4,6 +4,11 @@
 // SPDX-FileCopyrightText: 2024 Antmicro
 // SPDX-License-Identifier: CC0-1.0
 
+// verilog_format: off
+`define stop $stop
+`define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+// verilog_format: on
+
 class Foo;
   rand int zero;
   int two;
@@ -68,6 +73,31 @@ endclass
 
 class Boo extends Bar;
   rand int five;
+endclass
+
+typedef class Pair;
+
+class PairVia;
+  static Pair via;
+  static Pair next;
+endclass
+
+class Pair;
+  rand int x;
+  rand int y;
+  int modes[$];  // 2 * x.rand_mode() + y.rand_mode() as each call sees them
+
+  function void pre_randomize;
+    modes.push_back(2 * x.rand_mode() + y.rand_mode());
+  endfunction
+
+  function void post_randomize;
+    PairVia::via = PairVia::next;
+  endfunction
+
+  function int randomize_both;
+    return randomize(x) + randomize(y);
+  endfunction
 endclass
 
 module t;
@@ -149,6 +179,51 @@ module t;
       if (qux.baz.four != 30000) ok[2] = 1;
     end
     if (ok != 'b111) $stop;
+
+    begin
+      automatic Pair p = new;
+      automatic Pair q = new;
+      automatic int n;
+      // Each call randomizes only the variables it lists
+      n = p.randomize(x) + p.randomize(y);
+      `checkd(n, 2);
+      `checkd(p.modes[0], 2);
+      `checkd(p.modes[1], 1);
+      `checkd(p.randomize_both(), 2);
+      `checkd(p.modes[2], 2);
+      `checkd(p.modes[3], 1);
+      // Code after the call sees the modes of the user
+      if (p.randomize(x) != 0) `checkd(p.y.rand_mode(), 1);
+      n = 1;
+      case (n)
+        p.randomize(x): n = p.y.rand_mode();
+        default: n = -1;
+      endcase
+      `checkd(n, 1);
+      n = 0;
+      while (n < 3 && p.randomize(y) != 0) n++;
+      `checkd(p.x.rand_mode(), 1);
+      // The modes are restored in the object the call randomized
+      p.x.rand_mode(1);
+      q.x.rand_mode(0);
+      PairVia::via = p;
+      PairVia::next = q;
+      n = PairVia::via.randomize(y);
+      `checkd(n, 1);
+      `checkd(p.x.rand_mode(), 1);
+      `checkd(q.x.rand_mode(), 0);
+      `checkd(q.y.rand_mode(), 1);
+      // A call in a unique if condition runs once
+      p.modes.delete();
+      n = 0;
+      unique if (n == 5) n = 1;
+      else if (p.randomize(x) != 0) n = 2;
+      `checkd(n, 2);
+      `checkd(p.modes.size(), 1);
+      // The modes are restored after a call in a sampled value function
+      n = $sampled(p.randomize(x));
+      `checkd(p.y.rand_mode(), 1);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;
