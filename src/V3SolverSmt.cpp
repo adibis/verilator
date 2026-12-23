@@ -38,6 +38,7 @@
 //  AstConstraint::user3p() -> AstTask*. Pointer to resize procedure
 //  AstConstraintForeach::user3p() -> AstNodeStmt*. Dist bucket preamble stmts (foreach case)
 //  AstVar::user4p()        -> AstVar*.  Size variable for constrained queues
+//  AstConstraintExpr::user4p() -> AstNodeExpr*. State guards of a hoisted soft constraint
 //
 //*************************************************************************
 
@@ -138,6 +139,15 @@ public:
         }
         VL_DO_DANGLING(holderp->unlinkFrBack()->deleteTree(), holderp);
     }
+    // A constraint expression wider than one bit holds when it is nonzero
+    static AstNodeExpr* wrapConstraintBool(AstNodeExpr* exprp) {
+        if (exprp->width() <= 1) return exprp;
+        FileLine* const fl = exprp->fileline();
+        const V3Number numZero{fl, exprp->width(), 0};
+        AstNodeExpr* const neqp = new AstNeq{fl, exprp, new AstConst{fl, numZero}};
+        neqp->user1(true);  // Mark as rand-dependent for SMT path
+        return neqp;
+    }
 };
 
 //######################################################################
@@ -148,6 +158,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // AstVar::user3() -> bool. Handled in constraints
     // AstNodeExpr::user1()    -> bool. Depending on a randomized variable
     // AstMemberRef::user2p()  -> AstNodeModule*. Pointer to containing module
+    // AstConstraintExpr::user4p() -> AstNodeExpr*. State guards of a hoisted soft constraint
     // VNuser3InUse m_inuser3; (Allocated for use in RandomizeVisitor)
 
     AstClass* const m_classp;  // Class being processed
@@ -2545,19 +2556,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         // IEEE 1800-2023 18.5.1: A bare expression used as a constraint is
         // implicitly treated as "expr != 0" when wider than 1 bit.
         // Must wrap before iterateChildren, which converts to SMT format.
-        {
-            AstNodeExpr* const exprp = nodep->exprp();
-            if (exprp->width() > 1) {
-                FileLine* const fl = exprp->fileline();
-                const V3Number numZero{fl, exprp->width(), 0};
-                AstNodeExpr* const neqp
-                    = new AstNeq{fl, exprp->unlinkFrBack(), new AstConst{fl, numZero}};
-                neqp->user1(true);  // Mark as rand-dependent for SMT path
-                nodep->exprp(neqp);
-            }
-        }
+        nodep->exprp(SmtUtil::wrapConstraintBool(nodep->exprp()->unlinkFrBack()));
         iterateChildren(nodep);
         if (m_wantSingle) {
+            UASSERT_OBJ(!nodep->user4p(), nodep, "Hoisted soft constraint inside a fold");
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
             return;
@@ -2596,7 +2598,12 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         callp->addPinsp(
             new AstCExpr{nodep->fileline(), AstCExpr::Pure{}, "\"" + prettyText + "\""});
-        nodep->replaceWith(callp->makeStmt());
+        AstNodeStmt* stmtp = callp->makeStmt();
+        // A hoisted soft is created only while its state guards hold (IEEE 1800-2023 18.5.12)
+        if (AstNodeExpr* const condp = VN_AS(nodep->user4p(), NodeExpr)) {
+            stmtp = new AstIf{nodep->fileline(), condp, stmtp};
+        }
+        nodep->replaceWith(stmtp);
         VL_DO_DANGLING(nodep->deleteTree(), nodep);
     }
     void visit(AstDynArraySel* nodep) override { visitElementSel(nodep); }
@@ -3170,6 +3177,76 @@ class SolverSmtLowering final : public V3SolverLowering {
                 VL_DO_DANGLING(uniquep->deleteTree(), uniquep);
             }
         }
+    }
+    // A constraint if lowers to one hard constraint. Each soft under it moves after the
+    // outermost if, in order. Guards on random variables become part of the soft; the other
+    // guards decide before the solve whether it is created (IEEE 1800-2023 18.5.12, 18.5.13).
+    // A true is left in its place, so the if keeps its shape.
+    // Guard condition of each enclosing if, and whether the soft is in its else branch
+    using SoftGuards = std::vector<std::pair<AstNodeExpr*, bool>>;
+    static void hoistGuardedSofts(AstNode* itemsp) {
+        // Moving a soft past a disable soft would change which softs it drops, so a block that
+        // has one keeps its lowering
+        if (itemsp && itemsp->existsAndNext([](const AstConstraintExpr* constrp) {
+                return constrp->isDisableSoft();
+            })) {
+            return;
+        }
+        SoftGuards guards;
+        AstNode* lastp = nullptr;
+        hoistGuardedSofts(itemsp, guards, lastp);
+    }
+    static void hoistGuardedSofts(AstNode* itemsp, SoftGuards& guards, AstNode*& lastp) {
+        for (AstNode* const itemp : VNList<AstNode>{itemsp}) {
+            if (AstConstraintIf* const ifp = VN_CAST(itemp, ConstraintIf)) {
+                // A copied guard would evaluate its calls, random values and side effects again
+                if (ifp->condp()->exists([](AstNode* nodep) {
+                        return !nodep->isPure() || VN_IS(nodep, NodeFTaskRef) || VN_IS(nodep, Rand)
+                               || VN_IS(nodep, RandRNG);
+                    })) {
+                    continue;
+                }
+                if (guards.empty()) lastp = ifp;
+                guards.emplace_back(ifp->condp(), false);
+                hoistGuardedSofts(ifp->thensp(), guards, lastp);
+                guards.back().second = true;
+                hoistGuardedSofts(ifp->elsesp(), guards, lastp);
+                guards.pop_back();
+            } else if (const AstConstraintForeach* const foreachp
+                       = VN_CAST(itemp, ConstraintForeach)) {
+                if (guards.empty()) hoistGuardedSofts(foreachp->bodyp(), guards, lastp);
+            } else if (AstConstraintExpr* const softp = VN_CAST(itemp, ConstraintExpr)) {
+                // A dist keeps its own lowering
+                if (guards.empty() || !softp->isSoft() || endsInDist(softp->exprp())) continue;
+                FileLine* const fl = softp->fileline();
+                softp->replaceWith(
+                    new AstConstraintExpr{fl, new AstConst{fl, AstConst::BitTrue{}}});
+                AstNodeExpr* exprp = SmtUtil::wrapConstraintBool(softp->exprp()->unlinkFrBack());
+                AstNodeExpr* stateCondp = nullptr;  // Guards known before the solve
+                for (auto it = guards.rbegin(); it != guards.rend(); ++it) {
+                    AstNodeExpr* condp = it->first->cloneTreePure(false);
+                    if (!condp->user1()) {
+                        if (it->second) condp = new AstLogNot{fl, condp};
+                        stateCondp = stateCondp ? new AstLogAnd{fl, condp, stateCondp} : condp;
+                        continue;
+                    }
+                    AstNodeExpr* const truep = new AstConst{fl, AstConst::BitTrue{}};
+                    exprp = it->second ? new AstCond{fl, condp, truep, exprp}
+                                       : new AstCond{fl, condp, exprp, truep};
+                    exprp->dtypeSetBit();
+                    exprp->user1(true);
+                }
+                softp->exprp(exprp);
+                softp->user4p(stateCondp);
+                lastp->addNextHere(softp);
+                lastp = softp;
+            }
+        }
+    }
+    // Whether a dist ends the implication chain of a constraint expression
+    static bool endsInDist(const AstNodeExpr* exprp) {
+        while (const AstLogIf* const logIfp = VN_CAST(exprp, LogIf)) exprp = logIfp->rhsp();
+        return VN_IS(exprp, Dist);
     }
     void createRandomGenerator(AstClass* const classp) {
         if (classp->user3p()) return;
@@ -4135,6 +4212,7 @@ public:
                 }
 
                 if (constrp->itemsp()) expandUniqueElementList(constrp->itemsp());
+                hoistGuardedSofts(constrp->itemsp());
                 if (constrp->itemsp()) {
                     lowerDistConstraints(taskp, constrp->itemsp(), randModeVarp);
                 }
@@ -4403,6 +4481,7 @@ public:
         // class-level size-constrained arrays.
         VInsertionSet<AstVar*> allSizeArrays;
         expandUniqueElementList(holderp->declsp());
+        hoistGuardedSofts(holderp->declsp());
         ConstraintExprVisitor{
             classp,        m_memberMap,  holderp->declsp(), setupBlockp,
             localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
@@ -4537,6 +4616,7 @@ public:
             }
 
             expandUniqueElementList(capturedClonep->declsp());
+            hoistGuardedSofts(capturedClonep->declsp());
             AstBegin* const elementSetupBlockp
                 = new AstBegin{fl, "__Vsetup_constraints", capturedClonep, true};
             randomizeFuncp->addStmtsp(elementSetupBlockp);
@@ -4594,6 +4674,7 @@ public:
         randomizeFuncp->addStmtsp(setupBlockp);
         {
             expandUniqueElementList(holderp->declsp());
+            hoistGuardedSofts(holderp->declsp());
             ConstraintExprVisitor{
                 nullptr, m_memberMap,   holderp->declsp(),     setupBlockp,   stdrandp,
                 nullptr, m_writtenVars, &m_uniqueConstraintId, m_uniqueNames, nullptr};
