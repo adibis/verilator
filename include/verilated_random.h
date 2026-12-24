@@ -82,7 +82,7 @@ public:
         , m_dimension{dimension}
         , m_randModeIdx{randModeIdx} {}
     virtual ~VlRandomVar() = default;
-    std::string name() const { return m_name; }
+    const std::string& name() const { return m_name; }
     int width() const { return m_width; }
     int dimension() const { return m_dimension; }
     virtual void* datap(int /*idx*/) const { return m_datap; }
@@ -107,14 +107,14 @@ public:
     mutable std::map<std::string, int> count_cache;
     void clearCountCache() const { count_cache.clear(); }
     int countMatchingElements(const ArrayInfoMap& arr_vars, const std::string& base_name) const {
-        if (VL_LIKELY(count_cache.find(base_name) != count_cache.end()))
-            return count_cache[base_name];
+        const auto it = count_cache.find(base_name);
+        if (VL_LIKELY(it != count_cache.end())) return it->second;
         int count = 0;
         for (int index = 0; arr_vars.find(elementKey(base_name, index)) != arr_vars.end();
              ++index) {
             ++count;
         }
-        count_cache[base_name] = count;
+        count_cache.emplace(base_name, count);
         return count;
     }
     bool hasMatchingElements(const ArrayInfoMap& arr_vars, const std::string& base_name) const {
