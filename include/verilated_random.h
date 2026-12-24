@@ -150,11 +150,16 @@ public:
         VL_FATAL_MT(__FILE__, __LINE__, "randomize", "indexed_name not found in m_arr_vars");
         return nullptr;  // LCOV_EXCL_BR_LINE
     }
+    // The digits go out in one write, as a stream insertion per digit costs a sentry each
     void emitHexs(std::ostream& s, const std::vector<IData>& indices, const size_t bit_width,
                   size_t idx) const {
+        assert(bit_width <= 32);  // emitSelect splits wider keys into 32-bit words
+        char digits[8];
+        size_t n = 0;
         for (int j = bit_width - 4; j >= 0; j -= 4) {
-            s << "0123456789abcdef"[(indices[idx] >> j) & 0xf];
+            digits[n++] = "0123456789abcdef"[(indices[idx] >> j) & 0xf];
         }
+        s.write(digits, n);
     }
     void emitSelect(std::ostream& s, const std::vector<IData>& indices,
                     const std::vector<size_t>& idxWidths) const {
