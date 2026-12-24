@@ -1202,14 +1202,18 @@ bool VlRandomizer::unigen2(VlRNG& rngr, VlSolverSession& sess,
 }
 
 void VlRandomizer::writeBackWitness(const Witness& witness) {
+    // set() needs current array info, and a witness from the cached batch
+    // skips the solver, so nothing else sets it. Writing values back does not
+    // change the element table, so one snapshot serves every array var.
+    std::shared_ptr<const ArrayInfoMap> arrVarsp;
     for (const auto& varEntry : witness) {
         const auto& varp = m_vars.at(varEntry.first);
+        if (varp->dimension() > 0) {
+            if (!arrVarsp) arrVarsp = std::make_shared<const ArrayInfoMap>(m_arr_vars);
+            varp->setArrayInfo(arrVarsp);
+        }
         for (const auto& elemEntry : varEntry.second) {
             if (varp->dimension() > 0) {
-                // set() needs current array info, and a witness from the
-                // cached batch skips the solver, so nothing else sets it.
-                auto arrVarsp = std::make_shared<const ArrayInfoMap>(m_arr_vars);
-                varp->setArrayInfo(arrVarsp);
                 std::ostringstream idxStream;
                 idxStream << "#x" << std::hex << std::setw(8) << std::setfill('0')
                           << elemEntry.first;
