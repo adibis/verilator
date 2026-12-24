@@ -521,19 +521,27 @@ static VlSolverStatus readStatus(std::istream& is) {
 // Read one complete paren-balanced s-expression, which may span lines
 static bool readSExpr(std::istream& is, std::string& outr) {
     outr.clear();
+    // Replies can be megabytes, so read the buffer directly rather than through
+    // istream::get(), which builds a sentry per character; stream state is set
+    // as get() would set it
+    if (VL_UNLIKELY(!is.good())) {
+        is.setstate(std::ios_base::failbit);
+        return false;
+    }
+    std::streambuf* const sbp = is.rdbuf();
     std::string pre;
     int depth = 0;
     bool inString = false;
-    char c = 0;
-    while (is.get(c)) {
+    for (int ci = sbp->sbumpc(); ci != std::streambuf::traits_type::eof(); ci = sbp->sbumpc()) {
+        const char c = std::streambuf::traits_type::to_char_type(ci);
         if (depth == 0) {
             if (c == '(') {
-                if (!pre.empty()) break;
+                if (!pre.empty()) return false;
                 outr += c;
                 depth = 1;
             } else if (c == '\n') {
                 if (pre == "success") pre.clear();
-                if (!pre.empty()) break;
+                if (!pre.empty()) return false;
             } else if (c != ' ' && c != '\t' && c != '\r') {
                 pre += c;
             }
@@ -551,6 +559,7 @@ static bool readSExpr(std::istream& is, std::string& outr) {
             if (--depth == 0) return true;
         }
     }
+    is.setstate(std::ios_base::eofbit | std::ios_base::failbit);
     return false;
 }
 
