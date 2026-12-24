@@ -723,7 +723,8 @@ static std::string readUntilBalanced(std::istream& stream) {
                 --parenCount;
             }
         }
-        result += token + " ";
+        result += token;
+        result += ' ';
         if (parenCount == 0) break;
     }
     return result;
