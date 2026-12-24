@@ -101,8 +101,24 @@ public:
     virtual void emitConcreteValue(std::ostream& s) const;
     virtual int totalWidth() const;
     mutable std::shared_ptr<const ArrayInfoMap> m_arrVarsRefp;
+    // Each element's table entry, by element number; filled on first use
+    mutable std::vector<const ArrayInfo*> m_elementps;
     void setArrayInfo(const std::shared_ptr<const ArrayInfoMap>& arrVarsRefp) const {
         m_arrVarsRefp = arrVarsRefp;
+        m_elementps.clear();
+    }
+    // Elements are keyed 0..N-1 without gaps, so they are found once per table rather than
+    // by building a key and searching on every use, which dominates large arrays
+    const ArrayInfo* elementp(int j) const {
+        if (m_elementps.empty()) {
+            for (int i = 0;; ++i) {
+                const auto it = m_arrVarsRefp->find(elementKey(m_name, i));
+                if (it == m_arrVarsRefp->end()) break;
+                m_elementps.push_back(it->second.get());
+            }
+        }
+        if (VL_UNLIKELY(static_cast<size_t>(j) >= m_elementps.size())) return nullptr;
+        return m_elementps[j];
     }
     mutable std::map<std::string, int> count_cache;
     void clearCountCache() const { count_cache.clear(); }
@@ -144,9 +160,8 @@ public:
         : VlRandomVar{name, width, datap, dimension, randModeIdx}
         , m_fallbackIdxWidths{idxWidths} {}
     void* datap(int idx) const override {
-        const std::string indexed_name = elementKey(name(), idx);
-        const auto it = m_arrVarsRefp->find(indexed_name);
-        if (VL_LIKELY(it != m_arrVarsRefp->end())) return it->second->m_datap;
+        const ArrayInfo* const infop = elementp(idx);
+        if (VL_LIKELY(infop)) return infop->m_datap;
         VL_FATAL_MT(__FILE__, __LINE__, "randomize", "indexed_name not found in m_arr_vars");
         return nullptr;  // LCOV_EXCL_BR_LINE
     }
@@ -181,12 +196,9 @@ public:
     void emitGetValue(std::ostream& s) const override {
         const int elementCounts = countMatchingElements(*m_arrVarsRefp, name());
         for (int i = 0; i < elementCounts; ++i) {
-            const std::string indexed_name = elementKey(name(), i);
-            const auto it = m_arrVarsRefp->find(indexed_name);
-            if (it != m_arrVarsRefp->end()) {
-                const std::vector<IData>& indices = it->second->m_indices;
-                const std::vector<size_t>& idxWidths = it->second->m_idxWidths;
-                emitSelect(s, indices, idxWidths);
+            const ArrayInfo* const infop = elementp(i);
+            if (infop) {
+                emitSelect(s, infop->m_indices, infop->m_idxWidths);
             } else {
                 VL_FATAL_MT(__FILE__, __LINE__, "randomize",
                             "indexed_name not found in m_arr_vars");
@@ -227,29 +239,25 @@ public:
         return width() * elementCounts;
     }
     void emitElement(std::ostream& s, int j) const override {
-        const std::string indexed_name = elementKey(name(), j);
-        const auto it = m_arrVarsRefp->find(indexed_name);
+        const ArrayInfo* const infop = elementp(j);
         // Callers take j from totalWidth(), which counts these same keys, so the element
         // should always be there
-        if (VL_UNCOVERABLE(it == m_arrVarsRefp->end())) {
+        if (VL_UNCOVERABLE(!infop)) {
             // LCOV_EXCL_START
             VL_FATAL_MT(__FILE__, __LINE__, "randomize", "indexed_name not found in m_arr_vars");
             return;
             // LCOV_EXCL_STOP
         }
         s << ' ';
-        emitSelect(s, it->second->m_indices, it->second->m_idxWidths);
+        emitSelect(s, infop->m_indices, infop->m_idxWidths);
     }  // LCOV_EXCL_BR_LINE
     void emitExtract(std::ostream& s, int i) const override {
         const int j = i / width();
         i = i % width();
         s << " ((_ extract " << i << ' ' << i << ')';
-        const std::string indexed_name = elementKey(name(), j);
-        const auto it = m_arrVarsRefp->find(indexed_name);
-        if (it != m_arrVarsRefp->end()) {
-            const std::vector<IData>& indices = it->second->m_indices;
-            const std::vector<size_t>& idxWidths = it->second->m_idxWidths;
-            emitSelect(s, indices, idxWidths);
+        const ArrayInfo* const infop = elementp(j);
+        if (infop) {
+            emitSelect(s, infop->m_indices, infop->m_idxWidths);
         } else {
             VL_FATAL_MT(__FILE__, __LINE__, "randomize", "indexed_name not found in m_arr_vars");
         }
