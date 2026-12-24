@@ -889,7 +889,8 @@ void VlRandomizer::randomConstraint(std::ostream& os, VlRNG& rngr, int bits,
         if (varBits > 2) os << " (bvxor";
         for (const auto& varp : vars) {  // LCOV_EXCL_BR_LINE - reservoir-sampling below
                                          // always forces its last pick before exhausting vars
-            for (int j = 0; j < varp->totalWidth(); j++, varBitsLeft--) {
+            const int width = varp->totalWidth();
+            for (int j = 0; j < width; j++, varBitsLeft--) {
                 const bool doEmit = (VL_RANDOM_RNG_I(rngr) % varBitsLeft) < varBitsWant;
                 if (doEmit) {
                     varp->emitExtract(os, j);
@@ -1323,7 +1324,8 @@ void VlRandomizer::unigenXors(std::iostream& solver, VlRNG& rngr, int bits) {
         // 0 xor 0 == 0, 0 xor 1 == 1, so the seed cannot change the result.
         solver << " (bvxor #b0";
         for (const auto& var : m_vars) {
-            for (int j = 0; j < var.second->totalWidth(); ++j) {
+            const int width = var.second->totalWidth();
+            for (int j = 0; j < width; ++j) {
                 if (VL_RANDOM_RNG_I(rngr) & 1) var.second->emitExtract(solver, j);
             }
         }
