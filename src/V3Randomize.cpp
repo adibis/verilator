@@ -1236,6 +1236,7 @@ class RandomizeVisitor final : public VNVisitor {
     std::unordered_map<AstNodeModule*, AstVar*> m_stdMap;  // Map from module/class to AST Var
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
+    bool m_inSampled = false;  // Under a sampled value function, which evaluates a copy elsewhere
     AstDynArrayDType* m_dynarrayDtp = nullptr;  // Dynamic array type (for rand mode)
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
     std::map<std::string, AstCDType*> m_randcDtypes;  // RandC data type deduplication
@@ -2433,8 +2434,10 @@ class RandomizeVisitor final : public VNVisitor {
     void visit(AstClass* nodep) override {
         VL_RESTORER(m_modp);
         VL_RESTORER(m_randCaseNum);
+        VL_RESTORER(m_inSampled);
         m_modp = nodep;
         m_randCaseNum = 0;
+        m_inSampled = false;
         m_solverp->startClass(nodep);
 
         iterateChildren(nodep);
@@ -2750,6 +2753,44 @@ class RandomizeVisitor final : public VNVisitor {
             UINFOTREE(9, randomizeFuncp, "", "std::rnd-func");
             return;
         }
+        AstMethodCall* const callp = VN_CAST(nodep, MethodCall);
+        if (m_inSampled && callp && nodep->argsp() && !VN_IS(nodep->argsp()->exprp(), Const)) {
+            // A sampled value function evaluates a copy of its argument elsewhere, so the call
+            // moves into a function, which sets and restores the modes around it for each caller
+            FileLine* const fl = nodep->fileline();
+            AstFunc* const funcp
+                = new AstFunc{fl, m_modeUniqueNames.get("__Vrandargs"), nodep->dtypep()};
+            AstVar* const objVarp
+                = new AstVar{fl, VVarType::MEMBER, "__Vobj", callp->fromp()->dtypep()};
+            objVarp->direction(VDirection::INPUT);
+            objVarp->funcLocal(true);
+            objVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+            funcp->addDeclsp(objVarp);
+            for (AstArg* const argp : nodep->argspList()) {
+                AstNodeExpr* const prefixp = sliceToCommonPrefix(argp->exprp(), nodep);
+                UASSERT_OBJ(prefixp, argp, "Argument not under the object");
+                prefixp->replaceWith(new AstVarRef{fl, objVarp, VAccess::READ});
+                VL_DO_DANGLING(pushDeletep(prefixp), prefixp);
+            }
+            AstNodeExpr* const objp = callp->fromp()->unlinkFrBack();
+            callp->fromp(new AstVarRef{fl, objVarp, VAccess::READ});
+            AstFuncRef* const refp = new AstFuncRef{fl, funcp, new AstArg{fl, "", objp}};
+            refp->dtypeFrom(nodep);
+            nodep->replaceWith(refp);
+            // A null object, as a copy may see, makes no call
+            funcp->addStmtsp(new AstIf{
+                fl,
+                new AstNeq{fl, new AstVarRef{fl, objVarp, VAccess::READ},
+                           new AstConst{fl, AstConst::Null{}}},
+                new AstAssign{fl, new AstVarRef{fl, funcp->fvarp(), VAccess::WRITE}, nodep},
+                new AstAssign{fl, new AstVarRef{fl, funcp->fvarp(), VAccess::WRITE},
+                              new AstConst{fl, 0}}});
+            m_modp->addStmtsp(funcp);
+            VL_RESTORER(m_inSampled);
+            m_inSampled = false;
+            iterate(funcp);
+            return;
+        }
         handleRandomizeArgs(nodep);
 
         AstWith* const withp = nodep->withp();
@@ -2860,6 +2901,15 @@ class RandomizeVisitor final : public VNVisitor {
     void visit(AstNodeStmt* nodep) override {
         VL_RESTORER(m_stmtp);
         m_stmtp = nodep;
+        iterateChildren(nodep);
+    }
+    void visit(AstNodeExpr* nodep) override {
+        VL_RESTORER(m_inSampled);
+        if (VN_IS(nodep, Falling) || VN_IS(nodep, Fell) || VN_IS(nodep, Future)
+            || VN_IS(nodep, Past) || VN_IS(nodep, Rising) || VN_IS(nodep, Rose)
+            || VN_IS(nodep, Stable) || VN_IS(nodep, Steady)) {
+            m_inSampled = true;
+        }
         iterateChildren(nodep);
     }
     void visit(AstNode* nodep) override { iterateChildren(nodep); }
