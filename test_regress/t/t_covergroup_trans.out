@@ -21,6 +21,14 @@ t.cg_alt.cx_two.<one,auto_0> [cross]: 1
 t.cg_alt.cx_two.<one,auto_1> [cross]: 0
 t.cg_alt.cx_two.<seq,auto_0> [cross]: 1
 t.cg_alt.cx_two.<seq,auto_1> [cross]: 0
+t.cg_alt_array.cp_array.one: 1
+t.cg_alt_array.cp_array.seq: 1
+t.cg_alt_array.cp_b.auto_0: 2
+t.cg_alt_array.cp_b.auto_1: 0
+t.cg_alt_array.cx_array.<one,auto_0> [cross]: 1
+t.cg_alt_array.cx_array.<one,auto_1> [cross]: 0
+t.cg_alt_array.cx_array.<seq,auto_0> [cross]: 1
+t.cg_alt_array.cx_array.<seq,auto_1> [cross]: 0
 t.cg_array.cp_mix.tr: 1
 t.cg_array.cp_mix.vals[0]: 1
 t.cg_array.cp_mix.vals[1]: 0

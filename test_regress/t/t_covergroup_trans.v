@@ -95,6 +95,17 @@ module t;
   endgroup
   cg_alt cg_alt_inst = new;
 
+  // So does a cross of an array of transition bins
+  covergroup cg_alt_array with function sample (bit [2:0] v, bit b);
+    cp_array: coverpoint v {
+      bins seq[] = (0 => 1);
+      bins one = {1};
+    }
+    cp_b: coverpoint b;
+    cx_array: cross cp_array, cp_b;
+  endgroup
+  cg_alt_array cg_alt_array_inst = new;
+
   // Sequences of more than 64 values, which the runtime matches from tables of their values
   covergroup cg_long with function sample (bit [1:0] v, bit en);
     cp_long: coverpoint v iff (en) {
@@ -259,6 +270,11 @@ module t;
 
     // cg_alt: samples 0, 1, 2, 3
     for (int i = 0; i < 4; ++i) cg_alt_inst.sample(3'(i), 1'b0);
+
+    // cg_alt_array: 0 then 1 hits seq and one, both of which the cross sees
+    cg_alt_array_inst.sample(3'd0, 1'b0);
+    cg_alt_array_inst.sample(3'd1, 1'b0);
+    `checkr(cg_alt_array_inst.cx_array.get_inst_coverage(), 50.0);
 
     // cg_long: samples 0, 1, 0, ..., each followed by a disabled sample, which neither breaks
     // nor advances a sequence

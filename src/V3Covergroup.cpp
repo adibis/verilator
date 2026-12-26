@@ -1313,7 +1313,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             bins.push_back(std::move(ivs));
             return true;
         }
-        if (cbinp->isArray()) return appendArrayBinCrossSlots(cbinp, exprp, bins, slotCount);
+        // An array of transition bins is one bin, as a non-array bin is
+        if (cbinp->isArray() && !cbinp->transp()) {
+            return appendArrayBinCrossSlots(cbinp, exprp, bins, slotCount);
+        }
         // Non-array bin: one slot covering the union of its intervals.
         ++slotCount;
         std::vector<std::pair<uint64_t, uint64_t>> ivs;
