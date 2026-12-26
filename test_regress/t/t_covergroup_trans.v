@@ -6,8 +6,9 @@
 
 // Test transition bins: simple 2-value, 3-value sequences, array bins,
 // multi-value items in transition steps, the first sample, sequences
-// completing together, overlapping matches, long sequences, and values
-// resolved to the coverpoint's type.
+// removed by ignored or illegal ones, sequences completing together,
+// overlapping matches, long sequences, and values resolved to the
+// coverpoint's type.
 
 // verilog_format: off
 `define stop $stop
@@ -77,6 +78,22 @@ module t;
     }
   endgroup
   cg_first cg_first_inst = new;
+
+  // A sequence that cannot match without matching an ignored or illegal sequence is removed, and
+  // a bin left without sequences leaves the coverage (IEEE 1800-2023 19.5.5, 19.5.6)
+  covergroup cg_excl with function sample (bit [2:0] v, bit [2:0] w);
+    cp_ignore: coverpoint v {
+      bins removed = (1 => 2 => 3 => 4);
+      bins partly = (1 => 2 => 3 => 5), (6 => 7);
+      ignore_bins ig = (2 => 3);
+    }
+    cp_illegal: coverpoint w {
+      bins removed = (1 => 2 => 3 => 4);
+      bins kept = (5 => 6);
+      illegal_bins il = (2 => 3);
+    }
+  endgroup
+  cg_excl cg_excl_inst = new;
 
   // A transition bin counts a sample once however many of its sequences complete there, so a
   // cross also sees the other bins the value hits
@@ -256,6 +273,13 @@ module t;
     cg_first_inst.sample(3'd2, 1'b1);  // stay
     cg_first_inst.sample(3'd0, 1'b1);
     cg_first_inst.sample(3'd1, 1'b1);  // rise, in both coverpoints
+
+    // cg_excl: v samples 1, 2, 3, 5, 6, 7, where only 6 => 7 hits partly; w samples 5, 6, ...
+    begin
+      automatic bit [2:0] vs[6] = '{1, 2, 3, 5, 6, 7};
+      foreach (vs[i]) cg_excl_inst.sample(vs[i], 3'(5 + i % 2));
+    end
+    `checkr(cg_excl_inst.get_inst_coverage(), 100.0);
 
     // cg_alt: samples 0, 1, 2, 3
     for (int i = 0; i < 4; ++i) cg_alt_inst.sample(3'(i), 1'b0);

@@ -25,6 +25,10 @@ t.cg_array.cp_mix.tr: 1
 t.cg_array.cp_mix.vals[0]: 1
 t.cg_array.cp_mix.vals[1]: 0
 t.cg_array.cp_mix.vals[2]: 0
+t.cg_excl.cp_ignore.ig [ignore]: 1
+t.cg_excl.cp_ignore.partly: 1
+t.cg_excl.cp_illegal.il [illegal]: 0
+t.cg_excl.cp_illegal.kept: 3
 t.cg_first.cp_first.bad [illegal]: 0
 t.cg_first.cp_first.rise: 1
 t.cg_first.cp_first.stay: 2

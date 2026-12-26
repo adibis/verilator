@@ -253,7 +253,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // NODE STATE
     // Entire netlist:
     //  AstCoverTransSet::user1() -> int.  Whether the sequence can match, once known: 1 if so, 2
-    //                                     if not (see transitionPossible)
+    //                                     if not (see transitionPossible), 3 if removed (see
+    //                                     removeExcludedTransitions)
     //  AstCoverpoint::user2()   -> bool.  Had a bins declaration ignored, so no automatic bins
     const VNUser1InUse m_inuser1;
     const VNUser2InUse m_inuser2;
@@ -553,6 +554,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             checkBinNames(cpp);
             checkConstructedBins(cpp);
             if (!cpp->exprp()->dtypep()->skipRefp()->isIntegralOrPacked()) continue;
+            removeExcludedTransitions(cpp);
             // Bins without values leave the report (IEEE 1800-2023 19.11.1), exclusions or not.
             // Constructed bins get their values when the covergroup is constructed.
             if (!coverpointHasStateExclusions(cpp) && !coverpointHasEmptyBins(cpp)
@@ -2741,6 +2743,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             binp->v3error("Transition requires at least two values");
             return;
         }
+        if (transSetp->user1() == 3) return;  // Removed, see removeExcludedTransitions
         // Each value costs the generated matching a state bit and a comparison per sample, so
         // the runtime matches a longer sequence, from a table of its values
         static constexpr size_t GENERATED_MAX_VALUES = 64;
@@ -2896,6 +2899,67 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         setp->user1(possible ? 1 : 2);
         return possible;
+    }
+    // True if each value of a transition item lies in a value of another item, both resolved for
+    // the coverpoint (IEEE 1800-2023 19.5.7)
+    static bool transitionItemWithin(const AstCoverTransItem* itemp,
+                                     const AstCoverTransItem* outerp, AstNodeExpr* exprp) {
+        for (AstNode* const valuep : itemp->valuespList()) {
+            bool within = false;
+            for (AstNode* const outerValuep : outerp->valuespList()) {
+                const int width
+                    = std::max(resolveWidth(valuep, exprp), resolveWidth(outerValuep, exprp));
+                CrossValueRange range{valuep, width};
+                CrossValueRange outer{outerValuep, width};
+                within = resolveValue(valuep, exprp, true, false, range)
+                         && resolveValue(outerValuep, exprp, true, false, outer)
+                         && !crossRangeEmpty(range) && !crossRangeEmpty(outer)
+                         && !crossValueLess(range.lo, outer.lo)
+                         && !crossValueLess(outer.hi, range.hi);
+                if (within) break;
+            }
+            if (!within) return false;
+        }
+        return true;
+    }
+    // True if a transition sequence cannot match without matching another: from some item on,
+    // each of its values lies in the other's item at the same offset
+    static bool transitionContains(const AstCoverTransSet* setp, const AstCoverTransSet* innerp,
+                                   AstNodeExpr* exprp) {
+        std::vector<const AstCoverTransItem*> items;
+        for (const AstCoverTransItem* const itemp : setp->itemspList()) items.push_back(itemp);
+        std::vector<const AstCoverTransItem*> innerItems;
+        for (const AstCoverTransItem* const itemp : innerp->itemspList()) {
+            innerItems.push_back(itemp);
+        }
+        for (size_t first = 0; first + innerItems.size() <= items.size(); ++first) {
+            bool contains = true;
+            for (size_t i = 0; contains && i < innerItems.size(); ++i) {
+                contains = transitionItemWithin(items[first + i], innerItems[i], exprp);
+            }
+            if (contains) return true;
+        }
+        return false;
+    }
+    // Remove each sequence of a Normal transition bin that cannot match without matching a
+    // sequence of an ignore or illegal transition bin (IEEE 1800-2023 19.5.5, 19.5.6), as one
+    // that cannot match.  The rule relates every such pair of sequences, so all are compared.
+    static void removeExcludedTransitions(const AstCoverpoint* coverpointp) {
+        AstNodeExpr* const exprp = coverpointp->exprp();
+        for (const AstNode* const exclNodep : coverpointp->binspList()) {
+            const AstCoverBin* const exclp = VN_AS(exclNodep, CoverBin);
+            if (exclp->binsType().binIsNormal()) continue;
+            for (AstCoverTransSet* const exclSetp : exclp->transpList()) {
+                if (!transitionPossible(exclSetp, exprp)) continue;
+                for (const AstNode* const nodep : coverpointp->binspList()) {
+                    const AstCoverBin* const binp = VN_AS(nodep, CoverBin);
+                    if (!binp->binsType().binIsNormal()) continue;
+                    for (AstCoverTransSet* const setp : binp->transpList()) {
+                        if (transitionContains(setp, exclSetp, exprp)) setp->user1(3);
+                    }
+                }
+            }
+        }
     }
 
     static std::vector<AstNode*> crossBinValues(const CrossBinValues& bin, AstNodeExpr* exprp) {
