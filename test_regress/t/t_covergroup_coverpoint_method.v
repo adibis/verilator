@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: 2025 Wilson Snyder
 // SPDX-License-Identifier: CC0-1.0
 
-// Test get_inst_coverage() of coverpoints and crosses (IEEE 1800-2023 19.8, 19.11)
+// Test the methods of coverpoints and crosses (IEEE 1800-2023 19.8, 19.11)
 
 // verilog_format: off
 `define stop $stop
@@ -80,6 +80,67 @@ module t (
     if (!cv1.x.get_inst_coverage) `stop;
     if (!cv1.get_inst_coverage) `stop;
     if (!cv1.get_coverage) `stop;
+  end
+
+  // get_coverage() of a coverpoint or cross, over the instances (IEEE 1800-2023 19.11.3), and
+  // its start() and stop(), and those of the covergroup (19.8)
+  covergroup cg_methods with function sample (bit [1:0] v, bit w);
+    cp: coverpoint v {
+      bins low = {[0 : 1]};
+      bins high = {[2 : 3]};
+    }
+    cw: coverpoint w;
+    x: cross cp, cw;
+  endgroup
+  cg_methods methods1 = new;
+  cg_methods methods2 = new;
+  initial begin
+    methods2.cp.option.weight = 3;
+    methods1.sample(0, 0);
+    methods1.sample(2, 0);
+    methods2.sample(2, 0);
+    // The average of the instances, weighted by the item's option.weight in each
+    `checkp(methods1.cp.get_coverage(), "62.50");  // (100 + 3 * 50) / 4
+    `checkp(methods2.x.get_coverage(), "37.50");  // (50 + 25) / 2
+    // An instance that is gone still counts
+    methods2 = null;
+    `checkp(methods1.cp.get_coverage(), "62.50");
+    // A stopped item does not sample, nor does a cross of it
+    methods1.cw.stop();
+    methods1.sample(1, 1);
+    `checkp(methods1.cw.get_inst_coverage(), "50.00");
+    `checkp(methods1.x.get_inst_coverage(), "50.00");
+    methods1.cw.start();
+    methods1.x.stop();
+    methods1.sample(1, 1);
+    `checkp(methods1.cw.get_inst_coverage(), "100.00");
+    `checkp(methods1.x.get_inst_coverage(), "50.00");
+    methods1.x.start();
+    methods1.sample(1, 1);
+    `checkp(methods1.x.get_inst_coverage(), "75.00");
+    // A stopped covergroup does not sample
+    methods1.stop();
+    methods1.sample(3, 1);
+    `checkp(methods1.x.get_inst_coverage(), "75.00");
+    methods1.start();
+    methods1.sample(3, 1);
+    `checkp(methods1.x.get_inst_coverage(), "100.00");
+  end
+
+  // With type_option.merge_instances, the coverage of the union of the instances' bins
+  covergroup cg_merged_item with function sample (bit [1:0] v);
+    type_option.merge_instances = 1;
+    cp: coverpoint v {
+      bins low = {[0 : 1]};
+      bins high = {[2 : 3]};
+    }
+  endgroup
+  cg_merged_item merged_item1 = new;
+  cg_merged_item merged_item2 = new;
+  initial begin
+    merged_item1.sample(0);
+    merged_item2.sample(2);
+    `checkp(merged_item1.cp.get_coverage(), "100.00");
   end
 
   // An item without bins, none having a value of the coverpoint, does not count: 0, or 100 if

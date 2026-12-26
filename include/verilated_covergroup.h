@@ -764,6 +764,8 @@ class VlCovergroupType final {
     uint32_t m_createdInsts = 0;  // Instances ever created; never decremented
     uint32_t m_nextInstId = 0;  // Monotonic; slots are reused, ids never are
     VlCovRetiredAvg m_retired;  // Contribution of every instance that has died
+    // Contribution of each item of every instance that has died, by "covergroup.item" name
+    std::unordered_map<std::string, VlCovRetiredAvg> m_retiredItems;
     // The bins of every instance that has died, kept only if the type may merge its instances
     VlCovMergedItems m_mergedRetired;
     bool m_mayMerge = false;  // type_option.merge_instances is, or may become, true
@@ -803,6 +805,11 @@ public:
     /// is the item's get_coverage() with type_option.merge_instances (IEEE 1800-2023 19.11.3),
     /// in 0..100.  The bins of the instances that have died count if the type may merge them.
     double mergedCoverage(const std::string& name) const;
+    /// Type coverage of the item 'name', as returned by its get_coverage(), in 0..100 (IEEE
+    /// 1800-2023 19.11.3).  Unless mergeInstances, the average of the item's coverage in every
+    /// instance, weighted by its option.weight there; else mergedCoverage().  typeWeight is
+    /// its type_option.weight, which decides the result when no instance contributes.
+    double itemCoverage(const std::string& name, int32_t typeWeight, bool mergeInstances) const;
 
     // ---- introspection ----
     // Test and debug only; generated code never calls these, and SV reaches them
@@ -854,6 +861,10 @@ public:
     /// Type coverage of a covergroup type (get_coverage()); see
     /// VlCovergroupType::coverage().  typeWeight is its type_option.weight, and
     /// mergeInstances its type_option.merge_instances.
+    /// Type coverage of the item 'name' of a covergroup type (its get_coverage()); see
+    /// VlCovergroupType::itemCoverage()
+    double itemCoverage(const char* typeName, const char* name, IData typeWeight,
+                        bool mergeInstances);
     double typeCoverage(const char* typeName, IData typeWeight, bool mergeInstances,
                         VlFileLineDebug fileline);
 

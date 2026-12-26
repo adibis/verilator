@@ -4,8 +4,8 @@
 // SPDX-FileCopyrightText: 2026 Wilson Snyder
 // SPDX-License-Identifier: CC0-1.0
 
-// Test the methods and options of coverpoints and crosses but get_inst_coverage() without
-// arguments (IEEE 1800-2023 19.8, 19.10)
+// Test the options of coverpoints and crosses, and the arguments of their coverage methods
+// (IEEE 1800-2023 19.8, 19.10)
 
 module t;
   int a;
@@ -23,10 +23,8 @@ module t;
   cg cg_i = new;
 
   initial begin
-    r = cg_i.cp_a.get_coverage();
-    cg_i.cp_a.start();
-    cg_i.x.stop();
     $display("%0d", cg_i.x.type_option.weight);
     r = cg_i.x.get_inst_coverage(covered, total);
+    r = cg_i.cp_a.get_coverage(covered, total);
   end
 endmodule

@@ -52,6 +52,7 @@ class CovergroupAssignValidVisitor final : public VNVisitorConst {
     std::map<const AstVar*, const AstNodeFTask*>
         m_constructors;  // Implicit instance -> constructor
     std::set<const AstVar*> m_mergeableTypeOptions;  // See mergeableTypeOptions()
+    std::set<const AstNodeFTask*> m_stopsCalled;  // See stopsCalled()
     const AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     bool m_collecting = true;  // Still collecting constructors, rather than validating
     bool m_valid = true;  // All assignments seen so far are valid
@@ -112,6 +113,10 @@ class CovergroupAssignValidVisitor final : public VNVisitorConst {
         }
         iterateChildrenConst(nodep);
     }
+    void visit(AstNodeFTaskRef* nodep) override {
+        if (m_collecting && nodep->name() == "stop") m_stopsCalled.insert(nodep->taskp());
+        iterateChildrenConst(nodep);
+    }
     void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
 
 public:
@@ -125,6 +130,9 @@ public:
     // type_option variables through which SystemVerilog may set type_option.merge_instances, so
     // that covergroups are tested with optionVar(true)
     const std::set<const AstVar*>& mergeableTypeOptions() const { return m_mergeableTypeOptions; }
+    // The methods named stop() that are called, so that only a covergroup whose stop() is
+    // called has its sampling gated
+    const std::set<const AstNodeFTask*>& stopsCalled() const { return m_stopsCalled; }
 };
 
 //######################################################################
@@ -279,6 +287,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     bool m_cgMergeInstances = false;  // The covergroup's type_option.merge_instances, a constant
     // The covergroup's type_option.merge_instances is, or SystemVerilog may make it, true
     bool m_cgMayMerge = false;
+    // see CovergroupAssignValidVisitor::stopsCalled()
+    const std::set<const AstNodeFTask*>& m_stopsCalled;
     // type_option members through which SystemVerilog may set type_option.merge_instances,
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
@@ -301,6 +311,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 
     std::set<std::string> m_crossedCpNames;  // Coverpoints referenced by a cross
     std::map<std::string, AstVar*> m_cpVarMap;  // Coverpoint name -> its VlCoverpoint member
+    // Coverpoint or cross -> its name in the coverage registry, as its init() gives it
+    std::unordered_map<const AstNodeFuncCovItem*, std::string> m_itemHiers;
     struct BinRuns final {
         std::vector<BinRun> runs;  // Runs of an array or automatic bins declaration, in order
         uint32_t count = 0;  // Bins across all runs
@@ -598,15 +610,18 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // before any of them is created.  Emitted first, ahead of both generate loops.
         generateInstanceAttach();
 
-        // For each coverpoint, generate sampling code, and its get_inst_coverage()
+        // For each coverpoint, generate sampling code, and its get_inst_coverage() and
+        // get_coverage()
         for (AstCoverpoint* cpp : m_coverpoints) {
             generateCoverpointCode(cpp);
             generateItemCoverage(cpp, m_cpVarMap.at(cpp->name()));
+            generateItemTypeCoverage(cpp, cpp->optionsp());
         }
 
-        // For each cross, generate sampling code, and its get_inst_coverage()
+        // For each cross, generate sampling code, and its get_inst_coverage() and get_coverage()
         for (AstCoverCross* crossp : m_coverCrosses) {
             generateItemCoverage(crossp, generateCrossCode(crossp));
+            generateItemTypeCoverage(crossp, crossp->optionsp());
         }
         // Every cross has been built, so runtime points only need their exclusions from here.
         for (AstCoverpoint* const cpp : m_coverpoints) {
@@ -622,6 +637,20 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // with the coverage database is handled per coverpoint/cross by their runtime
         // registerBins() calls (emitted in generateCoverpoint/generateCross).
         generateCoverageComputationCode();
+
+        // If the covergroup's stop() is called, sample() samples only while it runs
+        AstFunc* const stopp = VN_AS(m_memberMap.findMember(m_covergroupp, "stop"), Func);
+        if (m_stopsCalled.count(stopp)) {
+            FileLine* const fl = m_covergroupp->fileline();
+            AstIf* const ifp = new AstIf{
+                fl, newRunning(fl, "__Vcg_stopped", stopp,
+                               VN_AS(m_memberMap.findMember(m_covergroupp, "start"), Func))};
+            // Function-local variables, in the declarations, stay ahead of the guard
+            if (AstNodeStmt* const stmtsp = m_sampleFuncp->stmtsp()) {
+                ifp->addThensp(stmtsp->unlinkFrBackWithNext());
+            }
+            m_sampleFuncp->addStmtsp(ifp);
+        }
     }
 
     static constexpr size_t VALUE_LIST_ENTRIES = 256;  // Metadata entries per constructor call
@@ -971,6 +1000,39 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return name;
     }
 
+    // The method 'member' of coverpoint or cross 'itemp', which V3Width added if called (IEEE
+    // 1800-2023 19.8), or null
+    AstFunc* itemMethodp(const AstNodeFuncCovItem* itemp, const string& member) {
+        return VN_CAST(m_memberMap.findMember(m_covergroupp, itemp->name() + "__DOT__" + member),
+                       Func);
+    }
+
+    // Whether sampling runs (IEEE 1800-2023 19.8): not a new member 'name', which 'stopp' sets,
+    // and the constructor and 'startp', if any, clear
+    AstNodeExpr* newRunning(FileLine* fl, const string& name, AstFunc* stopp, AstFunc* startp) {
+        AstVar* const stoppedVarp = new AstVar{fl, VVarType::MEMBER, name, VFlagBitPacked{}, 1};
+        m_covergroupp->addMembersp(stoppedVarp);
+        const auto setStopped = [&](AstNodeFTask* ftaskp, bool stopped) {
+            ftaskp->addStmtsp(new AstAssign{fl, new AstVarRef{fl, stoppedVarp, VAccess::WRITE},
+                                            new AstConst{fl, AstConst::BitTrue{}, stopped}});
+        };
+        setStopped(m_constructorp, false);
+        setStopped(stopp, true);
+        if (startp) setStopped(startp, false);
+        return new AstLogNot{fl, new AstVarRef{fl, stoppedVarp, VAccess::READ}};
+    }
+
+    // 'condp', under which the item 'itemp' samples (null: always), and, if its stop() is
+    // called, that it runs
+    AstNodeExpr* andRunning(const AstNodeFuncCovItem* itemp, AstNodeExpr* condp) {
+        AstFunc* const stopp = itemMethodp(itemp, "stop");
+        if (!stopp) return condp;
+        AstNodeExpr* const runningp
+            = newRunning(itemp->fileline(), "__Vstopped_" + sanitizeGeneratedName(itemp->name()),
+                         stopp, itemMethodp(itemp, "start"));
+        return condp ? new AstLogAnd{itemp->fileline(), condp, runningp} : runningp;
+    }
+
     // Capture an iff guard in a function-local temporary so it is evaluated once per sample()
     AstVarRef* captureIffToTemp(AstNodeExpr* iffp, const string& tempName) {
         FileLine* const fl = iffp->fileline();
@@ -1026,11 +1088,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // Create implicit automatic bins if no regular bins exist
         createImplicitAutoBins(coverpointp, exprp, autoBinMax);
 
-        // A false iff guard disables sampling of the coverpoint (IEEE 1800-2023 19.5), so
-        // neither is its expression evaluated, nor are its bins or transition state updated
+        // A false iff guard disables sampling of the coverpoint (IEEE 1800-2023 19.5), as does
+        // stop() (19.8), so neither is its expression evaluated, nor are its bins or transition
+        // state updated
         VL_RESTORER(m_cpGuardp);
-        if (AstNodeExpr* const iffp = coverpointp->iffp()) {
-            m_cpGuardp = new AstIf{iffp->fileline(), iffp->unlinkFrBack()};
+        AstNodeExpr* const iffp = coverpointp->iffp();
+        if (AstNodeExpr* const enablep
+            = andRunning(coverpointp, iffp ? iffp->unlinkFrBack() : nullptr)) {
+            m_cpGuardp = new AstIf{enablep->fileline(), enablep};
         }
 
         AstVar* const valueVarp = new AstVar{
@@ -2522,6 +2587,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                       cnum(fl, static_cast<uint32_t>(idx))})
                 ->makeStmt());
         for (AstNodeStmt* const nsp : namerStmts) m_constructorp->addStmtsp(nsp);
+        m_itemHiers.emplace(coverpointp, hier);
         if (dynamic) {
             m_constructorp->addStmtsp(
                 itemCall(fl, cpVarp, VCMethod::COVERGROUP_VALUE_TYPE,
@@ -3952,6 +4018,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const std::vector<AstCoverCrossBin*> bins
             = dynamic ? generateRuntimeCrossBins(crossp, cxVarp, cpVars, dimensions)
                       : generateCrossBins(crossp, cxVarp, layout);
+        m_itemHiers.emplace(crossp, hier);
         if (v3Global.opt.coverage()) {
             const std::string page
                 = VIdProtect::protectIf("v_covergroup/" + m_covergroupName, prot);
@@ -3980,8 +4047,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                              fl, bins,
                              itemCall(fl, cxVarp, VCMethod::COVERGROUP_SAMPLE_IFFS,
                                       {ctext(fl, "__Vcx_iffs")})));
-        if (AstNodeExpr* const iffp = crossp->iffp()) {
-            m_sampleFuncp->addStmtsp(new AstIf{fl, iffp->cloneTree(false), samplep});
+        AstNodeExpr* const iffp = crossp->iffp();
+        if (AstNodeExpr* const enablep
+            = andRunning(crossp, iffp ? iffp->cloneTree(false) : nullptr)) {
+            m_sampleFuncp->addStmtsp(new AstIf{fl, enablep, samplep});
         } else {
             m_sampleFuncp->addStmtsp(samplep);
         }
@@ -4192,13 +4261,18 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                           typeCoverageCall(typeFl)});
     }
 
-    // The registry call computing the covergroup's type coverage, per its type options
-    AstCMethodHard* typeCoverageCall(FileLine* fl) {
+    // The registry call 'method' about the covergroup's type, with the type's name passed
+    AstCMethodHard* registryCall(FileLine* fl, VCMethod method) {
         AstCExpr* const registryp = ctext(fl, "vlSymsp->_vm_contextp__->covergroupRegistryp()");
         registryp->dtypeSetVoid();  // Opaque receiver; only ever the 'fromp' of the call below
-        AstCMethodHard* const callp
-            = new AstCMethodHard{fl, registryp, VCMethod::COVERGROUP_TYPE_COVERAGE};
+        AstCMethodHard* const callp = new AstCMethodHard{fl, registryp, method};
         callp->addPinsp(ctext(fl, quoted(covergroupProtectedName())));
+        return callp;
+    }
+
+    // The registry call computing the covergroup's type coverage, per its type options
+    AstCMethodHard* typeCoverageCall(FileLine* fl) {
+        AstCMethodHard* const callp = registryCall(fl, VCMethod::COVERGROUP_TYPE_COVERAGE);
         callp->addPinsp(newOptionSel(fl, optionVar(true), "weight", VAccess::READ));
         callp->addPinsp(newOptionSel(fl, optionVar(true), "merge_instances", VAccess::READ));
         callp->addPinsp(fileLineDebug(m_covergroupp->fileline()));
@@ -4244,6 +4318,31 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             mergedp->dtypeSetDouble();
         }
         generateInstCoverage(funcp, instp, mergedp);
+    }
+
+    // The get_coverage() of a coverpoint or cross, which V3Width added if called (IEEE 1800-2023
+    // 19.8): the item's coverage over the instances of the covergroup type (19.11.3)
+    void generateItemTypeCoverage(const AstNodeFuncCovItem* itemp, AstNode* optionsp) {
+        AstFunc* const funcp = itemMethodp(itemp, "get_coverage");
+        const auto hierIt = m_itemHiers.find(itemp);
+        if (!funcp || hierIt == m_itemHiers.end()) return;  // Not called, or an ignored cross
+        FileLine* const fl = funcp->fileline();
+        uint32_t typeWeight = 1;
+        for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
+            const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            // V3Width left type_option.weight a non-negative constant
+            if (optp->optType() == VCoverOptionType::WEIGHT && optp->typeOption()) {
+                typeWeight = VN_AS(optp->valuep(), Const)->toUInt();
+            }
+        }
+        AstCMethodHard* const callp = registryCall(fl, VCMethod::COVERGROUP_ITEM_COVERAGE);
+        callp->addPinsp(ctext(fl, quoted(hierIt->second)));
+        callp->addPinsp(cnum(fl, typeWeight));
+        callp->addPinsp(newOptionSel(fl, optionVar(true), "merge_instances", VAccess::READ));
+        callp->usePtr(true);
+        callp->dtypeSetDouble();
+        funcp->addStmtsp(
+            new AstAssign{fl, new AstVarRef{fl, funcp->fvarp(), VAccess::WRITE}, callp});
     }
 
     // VISITORS
@@ -4488,6 +4587,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         for (AstCoverCross* const crossp : m_coverCrosses) {
             VL_DO_DANGLING(pushDeletep(crossp->unlinkFrBack()), crossp);
         }
+        m_itemHiers.clear();  // Keyed by the items just deleted
         // Options not lowered: the covergroup was not processed
         for (AstCgOptionAssign* const optp : m_cgOptions) {
             VL_DO_DANGLING(pushDeletep(optp->unlinkFrBack()), optp);
@@ -4806,8 +4906,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 public:
     // CONSTRUCTORS
     FunctionalCoverageVisitor(AstNetlist* nodep,
-                              const std::set<const AstVar*>& mergeableTypeOptions)
-        : m_mergeableTypeOptions{mergeableTypeOptions} {
+                              const std::set<const AstVar*>& mergeableTypeOptions,
+                              const std::set<const AstNodeFTask*>& stopsCalled)
+        : m_stopsCalled{stopsCalled}
+        , m_mergeableTypeOptions{mergeableTypeOptions} {
         iterate(nodep);
     }
     ~FunctionalCoverageVisitor() override {
@@ -4824,7 +4926,8 @@ void V3Covergroup::covergroup(AstNetlist* nodep) {
     const CovergroupAssignValidVisitor validVisitor{nodep};
     if (!validVisitor.valid()) V3Error::abortIfErrors();
     {  // Destruct before checking
-        FunctionalCoverageVisitor{nodep, validVisitor.mergeableTypeOptions()};
+        FunctionalCoverageVisitor{nodep, validVisitor.mergeableTypeOptions(),
+                                  validVisitor.stopsCalled()};
     }
     V3Global::dumpCheckGlobalTree("coveragefunc", 0, dumpTreeEitherLevel() >= 3);
 }
