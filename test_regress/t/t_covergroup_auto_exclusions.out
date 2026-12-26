@@ -53,6 +53,13 @@ t.cg_real_open.cp.low: 1
 t.cg_real_point.cp.low: 1
 t.cg_real_point.cp.middle: 1
 t.cg_real_point.cp.three: 1
+t.cg_real_removed.cp.arr[0]: 1
+t.cg_real_removed.cp.bad [illegal]: 0
+t.cg_real_removed.cp.halves [ignore]: 0
+t.cg_real_removed.cp.ignored [ignore]: 0
+t.cg_real_removed.cp.one: 1
+t.cg_real_removed.cp.open [ignore]: 0
+t.cg_real_removed.cp.others [default]: 1
 t.cg_real_values.cp.high: 1
 t.cg_real_values.cp.ignored [ignore]: 1
 t.cg_real_values.cp.low: 1

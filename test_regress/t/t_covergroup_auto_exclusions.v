@@ -276,6 +276,24 @@ module t;
     }
   endgroup
 
+  // A real bin left with no values by the ignore and illegal bins does not count (IEEE 1800-2023
+  // 19.5.5, 19.11.1)
+  covergroup cg_real_removed with function sample (real value);
+    cp: coverpoint value {
+      bins one = {1.0};
+      bins gone = {5.0};
+      bins split = {[20.0 : 22.0]};  // Within [19.5:21.0] and [21.0:23.0]
+      bins far = {[60.0 : 80.0]};
+      bins nine = {9.0};
+      bins arr[] = {2.0, 5.0};  // arr[1] holds only 5.0
+      bins others = default;
+      ignore_bins ignored = {5.0};
+      ignore_bins halves = {[19.5 : 21.0], [21.0 : 23.0]};
+      ignore_bins open = {[50.0 : $]};
+      illegal_bins bad = {9.0};
+    }
+  endgroup
+
   cg_partition partition_cov = new;
   cg_explicit explicit_cov = new;
   cg_cross cross_cov = new;
@@ -297,6 +315,7 @@ module t;
   cg_real_point real_point_cov = new;
   cg_real_open real_open_cov = new;
   cg_many_values many_values_cov = new;
+  cg_real_removed real_removed_cov = new;
 
   always @(posedge clk) begin
     if (cyc == 0) begin
@@ -378,6 +397,10 @@ module t;
       many_values_cov.sample(599);
       many_values_cov.sample(1);
       `checkr(many_values_cov.get_inst_coverage(), 100.0);
+      real_removed_cov.sample(1.0);
+      real_removed_cov.sample(2.0);
+      real_removed_cov.sample(3.0);
+      `checkr(real_removed_cov.get_inst_coverage(), 100.0);
     end
     if (cyc < 8) begin
       if (cyc == 0 || cyc == 1 || cyc == 5 || cyc == 6) partition_cov.sample(3'(cyc));

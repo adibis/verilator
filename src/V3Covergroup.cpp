@@ -1099,6 +1099,71 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return false;
     }
 
+    // The values of a value or range of a bin of a real coverpoint, as a closed interval, a '$'
+    // bound unbounded.  False for a value not a constant, reported elsewhere.
+    static bool realValueRange(const AstNode* valuep, std::pair<double, double>& interval) {
+        constexpr double INF = std::numeric_limits<double>::infinity();
+        if (const AstInsideRange* const irp = VN_CAST(valuep, InsideRange)) {
+            const AstConst* const lop = VN_CAST(irp->lhsp(), Const);
+            const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
+            if ((!lop && !VN_IS(irp->lhsp(), Unbounded))
+                || (!hip && !VN_IS(irp->rhsp(), Unbounded))) {
+                return false;
+            }
+            interval = {lop ? realValue(lop) : -INF, hip ? realValue(hip) : INF};
+            return true;
+        }
+        const AstConst* const constp = VN_CAST(valuep, Const);
+        if (!constp) return false;
+        interval = {realValue(constp), realValue(constp)};
+        return true;
+    }
+
+    // The values of the ignore and illegal bins of a real coverpoint, as closed intervals,
+    // merged where they overlap
+    static std::vector<std::pair<double, double>> realExcluded(const AstCoverpoint* coverpointp) {
+        std::vector<std::pair<double, double>> intervals;
+        for (const AstNode* const nodep : coverpointp->binspList()) {
+            const AstCoverBin* const binp = VN_AS(nodep, CoverBin);
+            if (binp->binsType().binIsNormal()) continue;
+            for (const AstNode* const valuep : binp->rangespList()) {
+                std::pair<double, double> interval;
+                if (realValueRange(valuep, interval)) intervals.push_back(interval);
+            }
+        }
+        std::sort(intervals.begin(), intervals.end());
+        std::vector<std::pair<double, double>> merged;
+        for (const std::pair<double, double>& interval : intervals) {
+            if (!merged.empty() && interval.first <= merged.back().second) {
+                merged.back().second = std::max(merged.back().second, interval.second);
+            } else {
+                merged.push_back(interval);
+            }
+        }
+        return merged;
+    }
+
+    // True if the excluded values of a real coverpoint hold every value of a bin value or range
+    static bool realValueExcluded(const std::vector<std::pair<double, double>>& excluded,
+                                  const AstNode* valuep) {
+        std::pair<double, double> value;
+        return realValueRange(valuep, value)
+               && std::any_of(excluded.begin(), excluded.end(),
+                              [&](const std::pair<double, double>& interval) {
+                                  return interval.first <= value.first
+                                         && value.second <= interval.second;
+                              });
+    }
+
+    // True if the excluded values of a real coverpoint hold every value of a bin
+    static bool realBinExcluded(const std::vector<std::pair<double, double>>& excluded,
+                                const AstCoverBin* binp) {
+        for (const AstNode* const valuep : binp->rangespList()) {
+            if (!realValueExcluded(excluded, valuep)) return false;
+        }
+        return true;
+    }
+
     static bool coverpointHasConstructedBins(const AstCoverpoint* coverpointp) {
         for (const AstNode* const nodep : coverpointp->binspList()) {
             if (isConstructedBins(VN_AS(nodep, CoverBin))) return true;
@@ -2358,6 +2423,12 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         std::vector<AstCoverBin*> sizedBins;
         std::vector<std::tuple<AstCoverBin*, uint32_t, AstNodeExpr*>> metadata;
         std::vector<const BinRun*> runMetadata;
+        // The values a real coverpoint's ignore and illegal bins remove from its other bins
+        // (IEEE 1800-2023 19.5.5, 19.5.6)
+        const std::vector<std::pair<double, double>> realExcludedValues
+            = exprp->dtypep()->skipRefp()->isIntegralOrPacked()
+                  ? std::vector<std::pair<double, double>>{}
+                  : realExcluded(coverpointp);
         uint64_t idx = 0;  // Runtime index of the next bin; 32-bit once checked below
         for (AstNode* const binp : coverpointp->binspList()) {
             AstCoverBin* const cbinp = VN_AS(binp, CoverBin);
@@ -2446,8 +2517,25 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                     m_droppedBins[coverpointp].push_back(cbinp->name());
                     continue;
                 }
+                // A bin of only removed values is no bin (19.11.1); the others keep their names
+                std::vector<std::string> names;
+                if (cbinp->binsType().binIsNormal()
+                    && std::any_of(values.begin(), values.end(), [&](const AstNodeExpr* valuep) {
+                           return realValueExcluded(realExcludedValues, valuep);
+                       })) {
+                    std::vector<AstNodeExpr*> kept;
+                    for (size_t i = 0; i < values.size(); ++i) {
+                        if (realValueExcluded(realExcludedValues, values[i])) {
+                            VL_DO_DANGLING(pushDeletep(values[i]), values[i]);
+                        } else {
+                            kept.push_back(values[i]);
+                            names.push_back(std::to_string(i));
+                        }
+                    }
+                    values = kept;
+                }
                 namerStmts.push_back(makeNamer(cpVarp, cbinp, static_cast<int64_t>(values.size()),
-                                               static_cast<uint32_t>(idx), values));
+                                               static_cast<uint32_t>(idx), values, names));
                 for (AstNodeExpr* valuep : values) {
                     // The cross selections of this covergroup still read the value.
                     m_detachedValues.push_back(valuep);
@@ -2456,6 +2544,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                                   buildValueCondition(cbinp, exprp, valuep));
                     ++idx;
                 }
+            } else if (!realExcludedValues.empty() && cbinp->binsType().binIsNormal()
+                       && realBinExcluded(realExcludedValues, cbinp)) {
+                // A bin of only removed values is no bin (IEEE 1800-2023 19.11.1)
+                m_droppedBins[coverpointp].push_back(cbinp->name());
             } else {
                 namerStmts.push_back(makeNamer(cpVarp, cbinp, -1, static_cast<uint32_t>(idx)));
                 // buildBinCondition is null for values in error or unsupported; the bin still
@@ -2577,12 +2669,17 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return constp;
     }
 
-    // A real copy of a real or integral range bound, for comparing with a real coverpoint.
-    static AstConst* newRealConst(AstConst* constp) {
-        if (constp->num().isDouble()) return constp->cloneTree(false);
+    // The value of a real or integral constant, as a real
+    static double realValue(const AstConst* constp) {
+        if (constp->num().isDouble()) return constp->num().toDouble();
         V3Number real{&constp->num(), 64};
         real.opIToRD(constp->num(), constp->isSigned());
-        return new AstConst{constp->fileline(), real};
+        return real.toDouble();
+    }
+
+    // A real copy of a real or integral range bound, for comparing with a real coverpoint.
+    static AstConst* newRealConst(AstConst* constp) {
+        return new AstConst{constp->fileline(), AstConst::RealDouble{}, realValue(constp)};
     }
 
     // Clone a constant node, widening to targetWidth if needed (zero-extend).
