@@ -3446,6 +3446,8 @@ class SolverSmtLowering final : public V3SolverLowering {
                     weightExprp = new AstMul{fl, weightExprp, rangeSizep};
                 }
             }
+            // Constant weights are folded here, so their cumulative sums can be folded too
+            if (VN_IS(ditemp->weightp(), Const)) weightExprp = V3Const::constifyEdit(weightExprp);
             buckets.push_back({ditemp->rangep(), weightExprp});
         }
         return buckets;
@@ -3850,9 +3852,13 @@ class SolverSmtLowering final : public V3SolverLowering {
                 if (!runningSump) {
                     runningSump = buckets[i].weightExprp->cloneTreePure(false);
                 } else {
-                    runningSump = new AstAdd{fl, runningSump,
-                                             buckets[i].weightExprp->cloneTreePure(false)};
+                    AstNodeExpr* const weightp = buckets[i].weightExprp->cloneTreePure(false);
+                    const bool constant = VN_IS(runningSump, Const) && VN_IS(weightp, Const);
+                    runningSump = new AstAdd{fl, runningSump, weightp};
                     runningSump->dtypeSetUInt64();
+                    // Fold each running sum of constants as it is built; copying the earlier sums
+                    // gives a quadratic tree
+                    if (constant) runningSump = V3Const::constifyEdit(runningSump);
                 }
                 cumSums.push_back(runningSump->cloneTreePure(true));
             }
