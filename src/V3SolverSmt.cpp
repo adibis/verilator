@@ -1843,8 +1843,32 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         editSMT(nodep, nodep->fromp(), lsbp, msbp);
     }
+    // Select the member in the arms of a ?: of structs: (c ? a : b).m is c ? a.m : b.m, as
+    // constraint expressions have no side effects. Returns the ?:, or nullptr if there is none
+    AstCond* selectMemberInCond(AstStructSel* nodep) {
+        if (AstStructSel* const fromSelp = VN_CAST(nodep->fromp(), StructSel)) {
+            selectMemberInCond(fromSelp);
+        }
+        AstCond* const condp = VN_CAST(nodep->fromp(), Cond);
+        if (!condp) return nullptr;
+        for (AstNodeExpr* const armp : {condp->thenp(), condp->elsep()}) {
+            VNRelinker relinker;
+            armp->unlinkFrBack(&relinker);
+            AstStructSel* const selp = new AstStructSel{nodep->fileline(), armp, nodep->memberp()};
+            selp->user1(armp->user1());
+            relinker.relink(selp);
+        }
+        condp->dtypeFrom(nodep);
+        nodep->replaceWith(condp->unlinkFrBack());
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        return condp;
+    }
     void visit(AstStructSel* nodep) override {
         if (editFormat(nodep)) return;
+        if (AstCond* const condp = selectMemberInCond(nodep)) {
+            iterate(condp);
+            return;
+        }
         const bool outermost = !m_deferRandModeHoist;
         AstNodeExpr* const origp = outermost ? nodep->cloneTree(false) : nullptr;
         VL_RESTORER(m_structSel);

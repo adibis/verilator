@@ -32,6 +32,42 @@ class FuncConstraintTest;
   endfunction
 endclass
 
+typedef struct {rand bit [7:0] y;} func_in_t;
+typedef struct {rand func_in_t in;} func_out_t;
+
+// Struct arguments picked by a condition, computed before the solve or solved
+class FuncCondArgTest;
+  rand func_in_t a, b, c;
+  rand func_in_t arr[2];
+  rand func_out_t p, q;
+  rand bit [7:0] z, zn, za, zp;
+  rand bit [7:0] zr, zrn, zra, zrp;
+  bit s1, s2;
+  rand bit r1, r2;
+
+  function bit [7:0] get_y(func_in_t v);
+    return v.y;
+  endfunction
+
+  function bit [7:0] get_in_y(func_out_t v);
+    return v.in.y;
+  endfunction
+
+  constraint cond_con {
+    z == get_y(s1 ? a : b);
+    zn == get_y(s1 ? a : (s2 ? b : c));
+    za == get_y(s1 ? arr[0] : arr[1]);
+    zp == get_in_y(s1 ? p : q);
+  }
+
+  constraint rand_cond_con {
+    zr == get_y(r1 ? a : b);
+    zrn == get_y(r1 ? a : (s2 ? b : c));
+    zra == get_y(r1 ? arr[0] : arr[1]);
+    zrp == get_in_y(r2 ? p : q);
+  }
+endclass
+
 module t;
   FuncConstraintTest fct;
   int rand_ok;
@@ -50,6 +86,24 @@ module t;
       min_val = fct.get_min_value(fct.mask);
       max_val = fct.get_max_value(fct.mask);
       `check_range(fct.value, min_val, max_val)
+    end
+
+    begin
+      automatic FuncCondArgTest fca = new;
+      for (int i = 0; i < 8; ++i) begin
+        fca.s1 = i[0];
+        fca.s2 = i[1];
+        rand_ok = fca.randomize();
+        `checkd(rand_ok, 1)
+        `checkd(fca.z, fca.s1 ? fca.a.y : fca.b.y)
+        `checkd(fca.zn, fca.s1 ? fca.a.y : fca.s2 ? fca.b.y : fca.c.y)
+        `checkd(fca.za, fca.s1 ? fca.arr[0].y : fca.arr[1].y)
+        `checkd(fca.zp, fca.s1 ? fca.p.in.y : fca.q.in.y)
+        `checkd(fca.zr, fca.r1 ? fca.a.y : fca.b.y)
+        `checkd(fca.zrn, fca.r1 ? fca.a.y : fca.s2 ? fca.b.y : fca.c.y)
+        `checkd(fca.zra, fca.r1 ? fca.arr[0].y : fca.arr[1].y)
+        `checkd(fca.zrp, fca.r2 ? fca.p.in.y : fca.q.in.y)
+      end
     end
 
     $write("*-* All Finished *-*\n");
