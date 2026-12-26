@@ -1685,7 +1685,8 @@ class RandomizeVisitor final : public VNVisitor {
         return newp;
     }
     AstNodeStmt* createArrayForeachLoop(FileLine* const fl, AstNodeDType* const dtypep,
-                                        AstNodeExpr* exprp, AstVar* const outputVarp) {
+                                        AstNodeExpr* exprp, AstVar* const outputVarp,
+                                        AstVar* const stdrandp = nullptr) {
         AstNodeDType* tempDTypep = dtypep;
         AstVar* randLoopIndxp = nullptr;
         auto createLoopIndex = [&](AstNodeDType* tempDTypep) {
@@ -1732,7 +1733,9 @@ class RandomizeVisitor final : public VNVisitor {
         AstNodeExpr* const arrayp = exprp->cloneTree(false);
         arrayp->foreach([](AstVarRef* refp) { refp->access(VAccess::READ); });
         AstForeachHeader* const headerp = new AstForeachHeader{fl, arrayp, randLoopIndxp};
-        AstNodeStmt* const randStmtsp = newRandStmtsp(fl, tempElementp, nullptr, outputVarp);
+        AstNodeStmt* const randStmtsp
+            = stdrandp ? newStdBasicStmtsp(fl, stdrandp, outputVarp, tempElementp)
+                       : newRandStmtsp(fl, tempElementp, nullptr, outputVarp);
         // TODO: we should just not clone in 'newRandStmtsp' if not necessary
         if (!tempElementp->backp()) VL_DO_DANGLING(pushDeletep(tempElementp), tempElementp);
         return new AstForeach{fl, headerp, randStmtsp};
@@ -1816,6 +1819,39 @@ class RandomizeVisitor final : public VNVisitor {
             });
             return wrapIfRandMode(VN_AS(m_modp, Class), varp, assignp);
         }
+    }
+    // Statements randomizing exprp, an std::randomize() argument or a part of one, without
+    // constraints, and clearing fvarp if that fails. The runtime randomizes integral values
+    // and arrays of them, so an unpacked struct, also as an array element, is randomized by its
+    // rand members, as on the class path (IEEE 1800-2023 18.4).
+    AstNodeStmt* newStdBasicStmtsp(FileLine* const fl, AstVar* const stdrandp, AstVar* const fvarp,
+                                   AstNodeExpr* const exprp) {
+        AstNodeDType* const dtypep = exprp->dtypep()->skipRefp();
+        AstNodeDType* elemDtypep = dtypep;
+        while (elemDtypep->isNonPackedArray()) elemDtypep = elemDtypep->subDTypep()->skipRefp();
+        const AstStructDType* const structp = VN_CAST(elemDtypep, StructDType);
+        if (structp && !structp->packed()) {
+            if (elemDtypep != dtypep) {
+                return createArrayForeachLoop(fl, dtypep, exprp, fvarp, stdrandp);
+            }
+            AstNodeStmt* stmtsp = nullptr;
+            for (AstMemberDType* const memberp : structp->memberspList()) {
+                if (!memberp->rand().isRandomizable()) continue;
+                AstStructSel* const selp = new AstStructSel{fl, exprp->cloneTree(false), memberp};
+                stmtsp
+                    = AstNode::addNextNull(stmtsp, newStdBasicStmtsp(fl, stdrandp, fvarp, selp));
+                if (!selp->backp()) VL_DO_DANGLING(selp->deleteTree(), selp);
+            }
+            return stmtsp;
+        }
+        AstCMethodHard* const callp
+            = new AstCMethodHard{fl, new AstVarRef{fl, stdrandp, VAccess::READWRITE},
+                                 VCMethod::RANDOMIZER_BASIC_STD_RANDOMIZATION, exprp};
+        const size_t width = exprp->width();
+        callp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, width});
+        callp->dtypeSetBit();
+        return new AstAssign{fl, new AstVarRef{fl, fvarp, VAccess::WRITE},
+                             new AstAnd{fl, new AstVarRef{fl, fvarp, VAccess::READ}, callp}};
     }
     AstNodeExpr* newRandValue(FileLine* const fl, AstVar* const randcVarp,
                               AstNodeDType* const dtypep) {
@@ -2660,10 +2696,6 @@ class RandomizeVisitor final : public VNVisitor {
             AstNodeStmt* basicStmtsp = nullptr;
             for (const AstArg* const argp : nodep->argspList()) {
                 AstNodeExpr* const exprp = argp->exprp();
-                AstCMethodHard* const basicMethodp = new AstCMethodHard{
-                    nodep->fileline(),
-                    new AstVarRef{nodep->fileline(), stdrandp, VAccess::READWRITE},
-                    VCMethod::RANDOMIZER_BASIC_STD_RANDOMIZATION};
                 AstVar* const refvarp
                     = new AstVar{exprp->fileline(), VVarType::MEMBER,
                                  "__Varg"s + std::to_string(++argn), exprp->dtypep()};
@@ -2702,23 +2734,12 @@ class RandomizeVisitor final : public VNVisitor {
                                       new AstVarRef{fl, prevVarp, VAccess::READ}});
                 }
 
-                const size_t width = exprp->width();
-                basicMethodp->addPinsp(
-                    new AstVarRef{exprp->fileline(), refvarp, VAccess::READWRITE});
-
-                basicMethodp->addPinsp(
-                    new AstConst{nodep->fileline(), AstConst::Unsized64{}, width});
-                basicMethodp->dtypeSetBit();
-
+                AstVarRef* const argRefp
+                    = new AstVarRef{exprp->fileline(), refvarp, VAccess::READWRITE};
                 basicStmtsp = AstNode::addNextNull(
-                    basicStmtsp,
-                    new AstAssign{
-                        nodep->fileline(),
-                        new AstVarRef{nodep->fileline(), randomizeFuncp->fvarp(), VAccess::WRITE},
-                        new AstAnd{nodep->fileline(),
-                                   new AstVarRef{nodep->fileline(), randomizeFuncp->fvarp(),
-                                                 VAccess::READ},
-                                   basicMethodp}});
+                    basicStmtsp, newStdBasicStmtsp(nodep->fileline(), stdrandp,
+                                                   randomizeFuncp->fvarp(), argRefp));
+                if (!argRefp->backp()) VL_DO_DANGLING(argRefp->deleteTree(), argRefp);
             }
             if (basicStmtsp) randomizeFuncp->addStmtsp(basicStmtsp);
             if (withp) {
