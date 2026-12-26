@@ -23,13 +23,13 @@ module t (
   // Sequence operand of 'or' (consecutive repetition).
   cover sequence ((a [* 1: 3]) or 1'b0);
 
-  // Ranged cycle delay before a multi-cycle sequence.
-  cover sequence (a ##[1:2] (b ##1 c));
+  // Ranged cycle delay before a sequence of variable length.
+  cover sequence (a ##[1:2] (b ##[1:2] c));
 
-  // All range widths require a Boolean endpoint and cannot feed a sequence suffix.
-  cover sequence (a ##[1:300] (b ##1 c));
-  cover sequence ((a ##[1:300] b) ##1 c);
-  cover sequence ((a ##[1:2] b) ##1 c);
+  // Ranges beside another part of variable length, or before a repetition.
+  cover sequence (a ##[1:300] (b ##[1:2] c));
+  cover sequence ((a ##[1:300] b) ##[1:2] c);
+  cover sequence ((a ##[1:2] b) ##[1:2] c);
   cover sequence (a ##[1:2] b [*2]);
 
   // Goto repetition coalesces multiple live attempts into one NFA state.
@@ -46,5 +46,8 @@ module t (
   cover sequence (first_match (a ##1 (b ##[1:2] c)));
   cover sequence (first_match (a ##[1:2] (b ##1 c)));
   cover sequence (first_match ((a [* 1: 2]) ##[1:$] b));
+
+  // A ranged delay under a throughout guard.
+  cover sequence (c throughout ((a ##[1:2] b) ##1 c));
 
 endmodule

@@ -122,6 +122,29 @@ module t;
     `checkd(hit_delay_first_match, 3);
   end
 
+  // Ranged delays count every match where one part of the sequence varies in length. With ra at
+  // 60 and 61, rb at 62 and 63, and rc at 63 to 65, the attempt at 61 matches on two ticks.
+  wire ra = cyc == 60 || cyc == 61;
+  wire rb = cyc == 62 || cyc == 63;
+  wire rc = cyc >= 63 && cyc <= 65;
+  int hit_range_prefix = 0;
+  int hit_range_after_sequence = 0;
+  int hit_range_before_sequence = 0;
+  int hit_range_zero_prefix = 0;
+  int hit_range_wide_prefix = 0;
+  cover sequence ((ra ##[1:2] rb) ##1 rc) hit_range_prefix++;
+  cover sequence ((ra ##1 rb) ##[1:2] rc) hit_range_after_sequence++;
+  cover sequence (ra ##[1:2] (rb ##1 rc)) hit_range_before_sequence++;
+  cover sequence ((ra ##[0:2] rb) ##1 rc) hit_range_zero_prefix++;
+  cover sequence ((ra ##[1:4] rb) ##2 rc) hit_range_wide_prefix++;
+  final begin
+    `checkd(hit_range_prefix, 3);  // 60 at 63, 61 at 63 and 64
+    `checkd(hit_range_after_sequence, 2);  // 61 at 63 and 64
+    `checkd(hit_range_before_sequence, 3);  // 60 at 63, 61 at 63 and 64
+    `checkd(hit_range_zero_prefix, 3);  // 60 at 63, 61 at 63 and 64
+    `checkd(hit_range_wide_prefix, 4);  // 60 and 61 each at 64 and 65
+  end
+
   // Form 5: consecutive repetition, counted per end-of-match
   cover sequence (a [* 1]) hit_consrep_1++;
   cover sequence (a [* 1: 1]) hit_consrep_equal_range++;

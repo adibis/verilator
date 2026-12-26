@@ -7,16 +7,16 @@
    24 |   cover sequence ((a [* 1: 3]) or 1'b0);
       |                                ^~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:27:21: Ignoring unsupported: cover sequence with this ranged cycle delay
-   27 |   cover sequence (a ##[1:2] (b ##1 c));
+   27 |   cover sequence (a ##[1:2] (b ##[1:2] c));
       |                     ^~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:30:21: Ignoring unsupported: cover sequence with this ranged cycle delay
-   30 |   cover sequence (a ##[1:300] (b ##1 c));
+   30 |   cover sequence (a ##[1:300] (b ##[1:2] c));
       |                     ^~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:31:22: Ignoring unsupported: cover sequence with this ranged cycle delay
-   31 |   cover sequence ((a ##[1:300] b) ##1 c);
+   31 |   cover sequence ((a ##[1:300] b) ##[1:2] c);
       |                      ^~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:32:22: Ignoring unsupported: cover sequence with this ranged cycle delay
-   32 |   cover sequence ((a ##[1:2] b) ##1 c);
+   32 |   cover sequence ((a ##[1:2] b) ##[1:2] c);
       |                      ^~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:33:21: Ignoring unsupported: cover sequence with this ranged cycle delay
    33 |   cover sequence (a ##[1:2] b [*2]);
@@ -48,4 +48,7 @@
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:48:19: Ignoring unsupported: cover sequence with first_match of this sequence
    48 |   cover sequence (first_match ((a [* 1: 2]) ##[1:$] b));
       |                   ^~~~~~~~~~~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:51:36: Ignoring unsupported: cover sequence with this ranged cycle delay
+   51 |   cover sequence (c throughout ((a ##[1:2] b) ##1 c));
+      |                                    ^~
 %Error: Exiting due to

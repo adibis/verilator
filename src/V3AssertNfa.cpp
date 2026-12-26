@@ -361,6 +361,9 @@ class SvaNfaBuilder final {
     // Unsupported endpoint topology must reject, not ignore, or the wait hangs
     bool m_isSeqEvent = false;
     bool m_inSequencePrefix = false;  // Prefix composition does not preserve every endpoint
+    // Cover sequence directive with one part of variable length and no throughout: an attempt
+    // reaches each end on one path, so the counted paths are its matches (IEEE 1800-2023 16.14.3)
+    bool m_coverSeqUnambiguous = false;
     // Building a body leaf, where a boolean disjunction must be able to reject (see buildOrMerge)
     bool m_wantBoolLeaf = false;
 
@@ -672,14 +675,14 @@ class SvaNfaBuilder final {
         const bool multiCycleRhs = rhsExprp->isMultiCycleSva();
         const AstNodeExpr* const preExprp = sexprp->preExprp();
         // Prefix and nested-sequence composition can lose endpoints or their multiplicity
-        // required by cover sequence (IEEE 1800-2023 16.14.3), regardless of the range width.
-        if (m_isCoverSeq
+        // required by cover sequence (IEEE 1800-2023 16.14.3), unless one path reaches each end.
+        if (m_isCoverSeq && !m_coverSeqUnambiguous
             && (multiCycleRhs || m_inSequencePrefix
                 || (preExprp && preExprp->isMultiCycleSva()))) {
             warnEndpointUnsupported(flp, "this ranged cycle delay");
             return false;
         }
-        if (m_inSequencePrefix) {
+        if (m_inSequencePrefix && !m_coverSeqUnambiguous) {
             flp->v3warn(E_UNSUPPORTED,
                         "Unsupported: Bounded ranged cycle delay in a sequence prefix");
             return false;
@@ -756,6 +759,10 @@ class SvaNfaBuilder final {
                 if (isTopLevelStep && !pre.termVertexp->m_isUnbounded && !m_inUnboundedScope) {
                     // Do not mark liveness sources: first boolean check is deferred.
                     edgep->m_rejectOnFail = true;
+                }
+                // The first tick of a range in the prefix is an end too
+                for (SvaStateVertex* const midp : pre.midSources) {
+                    guardedLink(midp, condVtxp, sampledClone(pre.finalCondp));
                 }
                 freeUnlinkedCondp(pre.finalCondp);
                 currentp = condVtxp;
@@ -1851,6 +1858,9 @@ public:
     }
 
     BuildResult build(AstNodeExpr* exprp) {
+        // Under a throughout guard registers hold one thread, losing counts
+        m_coverSeqUnambiguous = m_isCoverSeq && !m_isSeqEvent && lengthRange(exprp).first >= 0
+                                && !exprp->exists([](const AstSThroughout*) { return true; });
         m_graph.m_startVertexp = scopedCreateVertex();
         VL_RESTORER(m_wantBoolLeaf);
         m_wantBoolLeaf = true;
