@@ -1,0 +1,11 @@
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:37:37: Unsupported: rand member or method of an array item that may be an object being randomized, in randomize() with
+   37 |       sum == elems.sum() with (item.p);
+      |                                     ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:38:35: Unsupported: rand member or method of an array item that may be an object being randomized, in randomize() with
+   38 |       sum == elems.sum(e) with (e.twice());
+      |                                   ^~~~~
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:42:62: Unsupported: rand member or method of an array item that may be an object being randomized, in randomize() with
+   42 |     return a.randomize() with {sum == elems.sum() with (item.p);};
+      |                                                              ^
+%Error: Exiting due to

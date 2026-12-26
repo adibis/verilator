@@ -32,6 +32,30 @@ class Summed;
   int q[$] = '{1, 4, 2, 7};
 endclass
 
+// Elements to fold by a member and by a method of each.
+class Elem;
+  int p;
+  function int twice();
+    return p * 2;
+  endfunction
+endclass
+
+// An array of handles to fold with an array-method 'with', from inside a randomize 'with'.
+class Held;
+  rand bit [31:0] other;
+  rand bit [31:0] doubled;
+  rand bit [31:0] kept;
+  int k = 4;
+  Elem elems[2];
+  Held peers[$];
+  function new();
+    elems[0] = new();
+    elems[0].p = 3;
+    elems[1] = new();
+    elems[1].p = 5;
+  endfunction
+endclass
+
 class Seq;
   Payload item;  // class member deliberately named 'item'
 
@@ -107,6 +131,25 @@ class Seq;
     `checkd(ok, 1)
     `checkh(t.other, 32'd14)
   endfunction
+
+  // The inner iterator is an element handle, so its member and method read the element.
+  function void check_nested_iterator_member();
+    Held t = new();
+    Held peer = new();
+    int ok;
+    // A member that is not rand reads its value, also of the randomized object itself
+    t.peers.push_back(peer);
+    t.peers.push_back(t);
+    ok = t.randomize() with {
+      other == elems.sum() with (item.p);
+      doubled == elems.sum(e) with (e.twice());
+      kept == peers.sum() with (item.k);
+    };
+    `checkd(ok, 1)
+    `checkh(t.other, 32'd8)
+    `checkh(t.doubled, 32'd16)
+    `checkh(t.kept, 32'd8)
+  endfunction
 endclass
 
 module t;
@@ -118,6 +161,7 @@ module t;
     s.check_array_method_iterator();
     s.check_target_member();
     s.check_nested_iterator();
+    s.check_nested_iterator_member();
     $write("*-* All Finished *-*\n");
     $finish;
   end

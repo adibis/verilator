@@ -952,6 +952,9 @@ class CaptureVisitor final : public VNVisitor {
     std::map<const AstVar*, AstVar*> m_varCloneMap;  // Map original var nodes to their clones
     std::set<AstNode*> m_ignore;  // Nodes to ignore for capturing
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
+    // Item names of the enclosing array methods' 'with's, true for those that may be objects
+    // being randomized
+    std::unordered_map<std::string, bool> m_withItems;
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
     const bool m_randomizesThis;  // True for randomize() in class method
 
@@ -983,7 +986,31 @@ class CaptureVisitor final : public VNVisitor {
 
     template <typename T_Node>
     bool isReferenceToInnerMember(T_Node nodep) {
-        return VN_IS(nodep->fromp(), LambdaArgRef);
+        const AstLambdaArgRef* const argRefp = VN_CAST(nodep->fromp(), LambdaArgRef);
+        return argRefp && !m_withItems.count(argRefp->name());
+    }
+    // Whether an object of classp may be one being randomized: the target object, or one of a
+    // rand class handle of it
+    bool mayBeRandomized(const AstClass* classp) const {
+        if (AstClass::isClassRelated(classp, m_targetp)) return true;
+        return m_targetp->existsMember([](const AstClass*, const AstVar* varp) {
+            if (!varp->isRand()) return false;
+            for (const AstNodeDType* dtypep = varp->dtypep()->skipRefp(); dtypep;
+                 dtypep = dtypep->subDTypep() ? dtypep->subDTypep()->skipRefp() : nullptr) {
+                if (VN_IS(dtypep, ClassRefDType)) return true;
+            }
+            return false;
+        });
+    }
+    // A rand member of an item that may be an object being randomized is not read as a value,
+    // nor is a method of it
+    template <typename T_Node>
+    void checkRandItemSel(T_Node nodep) {
+        const AstLambdaArgRef* const argRefp = VN_CAST(nodep->fromp(), LambdaArgRef);
+        const auto it = argRefp ? m_withItems.find(argRefp->name()) : m_withItems.end();
+        if (it == m_withItems.end() || !it->second) return;
+        nodep->v3warn(E_UNSUPPORTED, "Unsupported: rand member or method of an array item that "
+                                     "may be an object being randomized, in randomize() with");
     }
 
     AstVar* importThisp(FileLine* fl) {
@@ -1087,6 +1114,18 @@ class CaptureVisitor final : public VNVisitor {
         }
         iterateChildren(nodep);
     }
+    void visit(AstCMethodHard* nodep) override {
+        // The item of an array method is an element, not the randomized object
+        VL_RESTORER_COPY(m_withItems);
+        if (const AstWith* const withp = nodep->withp()) {
+            const AstClassRefDType* const itemDTypep
+                = VN_CAST(withp->valueArgRefp()->dtypep()->skipRefp(), ClassRefDType);
+            m_withItems[withp->valueArgRefp()->name()]
+                = itemDTypep && mayBeRandomized(itemDTypep->classp());
+        }
+        iterateChildren(nodep);
+        nodep->user1(anyOpRandDependent(nodep));
+    }
     void visit(AstNodeVarRef* nodep) override {
         if (m_ignore.count(nodep)) return;
         m_ignore.emplace(nodep);
@@ -1131,6 +1170,7 @@ class CaptureVisitor final : public VNVisitor {
         iterateChildren(nodep);
     }
     void visit(AstMemberRef* nodep) override {
+        if (nodep->varp()->isRand()) checkRandItemSel(nodep);
         if (!isReferenceToInnerMember(nodep)) {
             iterateChildren(nodep);
             // Selecting from an object that is no longer random-dependent after capture
@@ -1146,6 +1186,7 @@ class CaptureVisitor final : public VNVisitor {
         m_ignore.emplace(varRefp);
     }
     void visit(AstMethodCall* nodep) override {
+        checkRandItemSel(nodep);
         if (!isReferenceToInnerMember(nodep) || m_ignore.count(nodep)) {
             iterateChildren(nodep);
             return;
