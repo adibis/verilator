@@ -70,6 +70,16 @@ class Boo extends Bar;
   rand int five;
 endclass
 
+// Naming a static non-rand variable in randomize() makes it random for that call only
+class StaticArg;
+  rand int six;
+  static int seven = 7;
+  constraint c_six {six inside {[1 : 100]};}
+  function int randomize_seven();
+    return randomize(seven);
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Boo boo = new;
@@ -149,6 +159,23 @@ module t;
       if (qux.baz.four != 30000) ok[2] = 1;
     end
     if (ok != 'b111) $stop;
+
+    begin
+      automatic StaticArg sa = new;
+      if (sa.six.rand_mode() != 1) $stop;
+      for (int i = 0; i < 20; i++) begin
+        if (sa.randomize() != 1) $stop;
+        if (!(sa.six inside {[1 : 100]})) $stop;
+        if (StaticArg::seven != 7) $stop;
+      end
+      ok = '0;
+      for (int i = 0; i < 20; i++) begin
+        if (sa.randomize_seven() != 1) $stop;
+        if (StaticArg::seven != 7) ok[0] = 1;
+      end
+      if (!ok[0]) $stop;
+      if (sa.six.rand_mode() != 1) $stop;
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;

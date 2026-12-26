@@ -2135,11 +2135,14 @@ class RandomizeVisitor final : public VNVisitor {
             const RandomizeMode randMode = {.asUQuad = memberVarp->user1()};
             if (randMode.usesMode
                 && !memberVarp->rand().isRand()) {  // Not randomizable by default
-                AstDynArraySel* const setp = new AstDynArraySel{
-                    nodep->fileline(),
-                    new AstVarRef{fl, VN_AS(randModeVarp->user2p(), NodeModule), randModeVarp,
-                                  VAccess::WRITE},
-                    new AstConst{nodep->fileline(), randMode.index}};
+                AstVar* const modeVarp = memberVarp->lifetime().isStatic()
+                                             ? getStaticRandModeVar(nodep)
+                                             : randModeVarp;
+                AstDynArraySel* const setp
+                    = new AstDynArraySel{nodep->fileline(),
+                                         new AstVarRef{fl, VN_AS(modeVarp->user2p(), NodeModule),
+                                                       modeVarp, VAccess::WRITE},
+                                         new AstConst{nodep->fileline(), randMode.index}};
                 setp->dtypeSetUInt32();
                 newp->addStmtsp(new AstAssign{fl, setp, new AstConst{fl, 0}});
             }
