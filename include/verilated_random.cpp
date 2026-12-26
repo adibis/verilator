@@ -24,6 +24,8 @@
 #include "verilated_random.h"
 
 #include <cassert>
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -1231,10 +1233,16 @@ int VlRandomizer::bsat(VlSolverSession& sess, size_t bound, std::vector<Witness>
     // element) order once and read results back positionally.
     std::vector<std::pair<std::string, int>>& order = m_ug2.bsatOrder;
     order.clear();
+    // The variable of each entry, so that no entry searches m_vars by name
+    std::vector<const VlRandomVar*> orderVars;
     for (const auto& var : m_vars) {
         const int elementCount = var.second->totalWidth() / var.second->width();
-        for (int j = 0; j < elementCount; ++j) order.emplace_back(var.first, j);
+        for (int j = 0; j < elementCount; ++j) {
+            order.emplace_back(var.first, j);
+            orderVars.push_back(var.second.get());
+        }
     }
+    std::string reply;
 
     int assumeNum = 0;
     while (witnesses.size() < bound) {
@@ -1265,38 +1273,74 @@ int VlRandomizer::bsat(VlSolverSession& sess, size_t bound, std::vector<Witness>
         }
 
         solver << "(get-value (";
-        for (const auto& entry : order) m_vars.at(entry.first)->emitElement(solver, entry.second);
+        for (size_t k = 0; k < order.size(); ++k) {
+            orderVars[k]->emitElement(solver, order[k].second);
+        }
         solver << "))\n";
 
         // Read the whole balanced reply first, so a malformed one cannot desync the pipe
-        std::string reply;
         if (VL_UNLIKELY(!sess.readSExpr(reply))) return -1;
-        std::istringstream is{reply};
-        char c = 0;
-        is >> c;  // readSExpr only returns a reply that opens with '('
+        // Scan the reply in place: each pair is '(' term value ')', where the term is a
+        // balanced "(select ...)" or the bare variable name, and the value is kept as it
+        // stands between the term and the pair's ')'
+        const char* p = reply.c_str() + 1;  // readSExpr only returns a reply that opens with '('
+        const auto skipSpace = [&p]() {
+            while (std::isspace(static_cast<unsigned char>(*p))) ++p;
+        };
         Witness witness;
-        for (const auto& entry : order) {
-            if (VL_UNLIKELY(!(is >> c) || c != '(')) return -1;  // LCOV_EXCL_BR_LINE
-            std::string exprHead;
-            is >> exprHead;  // bare var name, or literally "(select" if an array element
-            const bool isSelect = exprHead == "(select";
-            if (isSelect) readUntilBalanced(is);
-            if (VL_UNLIKELY(!isSelect && exprHead != entry.first)) return -1;
-            std::string value;
-            std::getline(is, value, ')');
+        std::map<int, std::string>* elemsp = nullptr;
+        const VlRandomVar* elemsVarp = nullptr;
+        for (size_t k = 0; k < order.size(); ++k) {
+            skipSpace();
+            if (VL_UNLIKELY(*p != '(')) return -1;  // LCOV_EXCL_BR_LINE
+            ++p;
+            skipSpace();
+            if (std::strncmp(p, "(select", 7) == 0
+                && std::isspace(static_cast<unsigned char>(p[7]))) {
+                // The reply is balanced, so the term's ')' comes before its end
+                int depth = 0;
+                do {
+                    if (*p == '(') {
+                        ++depth;
+                    } else if (*p == ')') {
+                        --depth;
+                    }
+                    ++p;
+                } while (depth > 0);
+            } else {
+                const char* const namep = p;
+                while (*p && !std::isspace(static_cast<unsigned char>(*p))) ++p;
+                if (VL_UNLIKELY(order[k].first.compare(0, std::string::npos, namep, p - namep)
+                                != 0)) {
+                    return -1;
+                }
+            }
+            const char* const valuep = p;
+            while (*p != ')') ++p;  // The reply is balanced, so a ')' comes before its end
+            std::string value{valuep, static_cast<size_t>(p - valuep)};
+            ++p;
             // The batch outlives this call, so reject a bad value before it is cached
             if (VL_UNLIKELY(!validSMTNum(value))) return -1;
-            witness[entry.first][entry.second] = value;
+            if (orderVars[k] != elemsVarp) {
+                elemsVarp = orderVars[k];
+                // Variables come in m_vars order, so each is added at the end
+                const auto it
+                    = witness.emplace_hint(witness.end(), order[k].first, Witness::mapped_type{});
+                elemsp = &it->second;
+            }
+            elemsp->emplace_hint(elemsp->end(), order[k].second, std::move(value));
         }  // LCOV_EXCL_BR_LINE
-        if (VL_UNLIKELY(!(is >> c) || c != ')')) return -1;  // LCOV_EXCL_BR_LINE
+        skipSpace();
+        if (VL_UNLIKELY(*p != ')')) return -1;  // LCOV_EXCL_BR_LINE
 
         // Forbid this exact assignment so the next
         // (check-sat) is forced to find a genuinely different witness.
         solver << "(assert (not (and";
         for (const auto& varEntry : witness) {
+            const VlRandomVar& varr = *m_vars.at(varEntry.first);
             for (const auto& elemEntry : varEntry.second) {
                 solver << " (=";
-                m_vars.at(varEntry.first)->emitElement(solver, elemEntry.first);
+                varr.emitElement(solver, elemEntry.first);
                 solver << ' ' << elemEntry.second << ")";
             }
         }
