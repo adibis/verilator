@@ -1314,12 +1314,16 @@ class AstCoverTransItem final : public AstNode {
     const VTransRepType m_repType;
 
 public:
-    AstCoverTransItem(FileLine* fl, AstNode* valuesp, VTransRepType repType = VTransRepType::NONE)
+    AstCoverTransItem(FileLine* fl, AstNode* valuesp, VTransRepType repType = VTransRepType::NONE,
+                      AstNodeExpr* repMinp = nullptr, AstNodeExpr* repMaxp = nullptr)
         : ASTGEN_SUPER_CoverTransItem(fl)
         , m_repType{repType} {
         addValuesp(valuesp);
+        this->repMinp(repMinp);
+        this->repMaxp(repMaxp);
     }
     ASTGEN_MEMBERS_AstCoverTransItem;
+    VTransRepType repType() const { return m_repType; }
     void dump(std::ostream& str) const override;
     void dumpJson(std::ostream& str) const override;
 };

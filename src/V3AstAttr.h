@@ -1520,6 +1520,11 @@ public:
             = {"\"none\"", "\"consec\"", "\"goto\"", "\"noncons\""};
         return names[m_e];
     }
+    // The operator, written before the counts and ']'
+    const char* verilogKwd() const {
+        static constexpr const char* const names[] = {"", "[*", "[->", "[="};
+        return names[m_e];
+    }
 };
 
 //######################################################################

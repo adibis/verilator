@@ -27,50 +27,32 @@
 %Warning-COVERIGN: t/t_covergroup_unsup.v:127:57: Unsupported: covergroup value range '[...]'
   127 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
       |                                                         ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:130:23: Unsupported: '[*]' in cover transition
-  130 |     { bins bts2 = ( 3 [*5] ) ; }
-      |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:131:23: Unsupported: '[*]' in cover transition
-  131 |     { bins bts2 = ( 3 [*5:6] ) ; }
-      |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:132:23: Unsupported: '[->' in cover transition
-  132 |     { bins bts2 = ( 3 [->5] ) ; }
-      |                       ^~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:133:23: Unsupported: '[->' in cover transition
-  133 |     { bins bts2 = ( 3 [->5:6] ) ; }
-      |                       ^~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:134:23: Unsupported: '[=]' in cover transition
-  134 |     { bins bts2 = ( 3 [=5] ) ; }
-      |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:135:23: Unsupported: '[=]' in cover transition
-  135 |     { bins bts2 = ( 3 [=5:6] ) ; }
-      |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:141:12: Unsupported: 'bins' array (non-auto)
-  141 |     { bins nonAuto[4]; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:135:12: Unsupported: 'bins' array (non-auto)
+  135 |     { bins nonAuto[4]; }
       |            ^~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:152:7: Unsupported: 'wildcard' transition list in cover bin
-  152 |     { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:146:7: Unsupported: 'wildcard' transition list in cover bin
+  146 |     { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:153:7: Unsupported: 'wildcard' transition list in cover bin
-  153 |     { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:147:7: Unsupported: 'wildcard' transition list in cover bin
+  147 |     { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:155:42: Unsupported: 'sequence' in default cover bin
-  155 |     { illegal_bins lib_def_seq = default sequence; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:149:42: Unsupported: 'sequence' in default cover bin
+  149 |     { illegal_bins lib_def_seq = default sequence; }
       |                                          ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:157:24: Unsupported: 'bins' explicit array size (treated as '[]')
-  157 |     { bins trans_sized[2] = ( 1 => 2 ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:151:24: Unsupported: 'bins' explicit array size (treated as '[]')
+  151 |     { bins trans_sized[2] = ( 1 => 2 ); }
       |                        ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:160:7: Unsupported: 'wildcard' transition list in cover bin
-  160 |     { wildcard bins wb_long_trans = (
+%Warning-COVERIGN: t/t_covergroup_unsup.v:154:7: Unsupported: 'wildcard' transition list in cover bin
+  154 |     { wildcard bins wb_long_trans = (
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:171:20: Unsupported: 'with' in coverage select expression
-  171 |       bins bin_e = with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:165:20: Unsupported: 'with' in coverage select expression
+  165 |       bins bin_e = with (a);
       |                    ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:172:24: Unsupported: 'with' in coverage select expression
-  172 |       bins bin_not_e = ! with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:166:24: Unsupported: 'with' in coverage select expression
+  166 |       bins bin_not_e = ! with (a);
       |                        ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:176:25: Unsupported: 'with' in coverage select expression
-  176 |       bins bin_e_with = with (a) with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:170:25: Unsupported: 'with' in coverage select expression
+  170 |       bins bin_e_with = with (a) with (a);
       |                         ^~~~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:98:18: Ignoring unsupported coverage cross option: 'comment'
    98 |     cross a, b { option.comment = "cross"; option.weight = 12; option.per_instance = 1; }
@@ -90,44 +72,44 @@
 %Warning-COVERIGN: t/t_covergroup_unsup.v:120:32: Unsupported: 'with' in cover bin outside a coverpoint; bin 'bwaw' ignored
   120 |     { wildcard bins bwaw = {a} with ( b ); }
       |                                ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:143:35: Unsupported: 'with' in cover bin outside a coverpoint; bin 'ib_with' ignored
-  143 |     { ignore_bins ib_with = {1,2} with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:137:35: Unsupported: 'with' in cover bin outside a coverpoint; bin 'ib_with' ignored
+  137 |     { ignore_bins ib_with = {1,2} with ( b ); }
       |                                   ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:144:37: Unsupported: 'with' in cover bin outside a coverpoint; bin 'lib_with' ignored
-  144 |     { illegal_bins lib_with = {1,2} with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:138:37: Unsupported: 'with' in cover bin outside a coverpoint; bin 'lib_with' ignored
+  138 |     { illegal_bins lib_with = {1,2} with ( b ); }
       |                                     ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:146:29: Unsupported: 'with' in cover bin outside a coverpoint; bin 'ib_cp' ignored
-  146 |     { ignore_bins ib_cp = a with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:140:29: Unsupported: 'with' in cover bin outside a coverpoint; bin 'ib_cp' ignored
+  140 |     { ignore_bins ib_cp = a with ( b ); }
       |                             ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:147:31: Unsupported: 'with' in cover bin outside a coverpoint; bin 'lib_cp' ignored
-  147 |     { illegal_bins lib_cp = a with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:141:31: Unsupported: 'with' in cover bin outside a coverpoint; bin 'lib_cp' ignored
+  141 |     { illegal_bins lib_cp = a with ( b ); }
       |                               ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:149:45: Unsupported: 'with' in cover bin outside a coverpoint; bin 'wib_with' ignored
-  149 |     { wildcard ignore_bins wib_with = {1,2} with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:143:45: Unsupported: 'with' in cover bin outside a coverpoint; bin 'wib_with' ignored
+  143 |     { wildcard ignore_bins wib_with = {1,2} with ( b ); }
       |                                             ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:150:47: Unsupported: 'with' in cover bin outside a coverpoint; bin 'wlib_with' ignored
-  150 |     { wildcard illegal_bins wlib_with = {1,2} with ( b ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:144:47: Unsupported: 'with' in cover bin outside a coverpoint; bin 'wlib_with' ignored
+  144 |     { wildcard illegal_bins wlib_with = {1,2} with ( b ); }
       |                                               ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:171:7: Unsupported: explicit coverage cross bins
-  171 |       bins bin_e = with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:165:7: Unsupported: explicit coverage cross bins
+  165 |       bins bin_e = with (a);
       |       ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:172:7: Unsupported: explicit coverage cross bins
-  172 |       bins bin_not_e = ! with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:166:7: Unsupported: explicit coverage cross bins
+  166 |       bins bin_not_e = ! with (a);
       |       ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:174:47: Unsupported: 'binsof' in coverage select expression
-  174 |       bins bin_multiple_fields = binsof(a) && binsof(p.inner_packet.field);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:168:47: Unsupported: 'binsof' in coverage select expression
+  168 |       bins bin_multiple_fields = binsof(a) && binsof(p.inner_packet.field);
       |                                               ^~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:174:7: Unsupported: explicit coverage cross bins
-  174 |       bins bin_multiple_fields = binsof(a) && binsof(p.inner_packet.field);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:168:7: Unsupported: explicit coverage cross bins
+  168 |       bins bin_multiple_fields = binsof(a) && binsof(p.inner_packet.field);
       |       ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:175:29: Unsupported: 'binsof' in coverage select expression
-  175 |       bins bin_with_unsup = binsof(p.inner_packet.field) with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:169:29: Unsupported: 'binsof' in coverage select expression
+  169 |       bins bin_with_unsup = binsof(p.inner_packet.field) with (a);
       |                             ^~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:175:7: Unsupported: explicit coverage cross bins
-  175 |       bins bin_with_unsup = binsof(p.inner_packet.field) with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:169:7: Unsupported: explicit coverage cross bins
+  169 |       bins bin_with_unsup = binsof(p.inner_packet.field) with (a);
       |       ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:176:7: Unsupported: explicit coverage cross bins
-  176 |       bins bin_e_with = with (a) with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:170:7: Unsupported: explicit coverage cross bins
+  170 |       bins bin_e_with = with (a) with (a);
       |       ^~~~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:47:5: Ignoring unsupported: 'type_option.distribute_first'; 'with' filters apply before values are distributed to bins
                                               : ... note: In instance 't'
@@ -171,7 +153,7 @@
                                                 : ... note: In instance 't'
   101 |     cross a, b {
       |           ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:170:11: Unsupported: cross of 'a' which is not a coverpoint (implicit coverpoint)
+%Warning-COVERIGN: t/t_covergroup_unsup.v:164:11: Unsupported: cross of 'a' which is not a coverpoint (implicit coverpoint)
                                                 : ... note: In instance 't'
-  170 |     cross a, b {
+  164 |     cross a, b {
       |           ^

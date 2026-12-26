@@ -6,8 +6,8 @@
 
 // Test transition bins: simple 2-value, 3-value sequences, array bins,
 // multi-value items in transition steps, the first sample, sequences
-// completing together, overlapping matches, long sequences, and values
-// resolved to the coverpoint's type.
+// completing together, overlapping matches, long sequences, values
+// resolved to the coverpoint's type, and repetitions.
 
 // verilog_format: off
 `define stop $stop
@@ -45,8 +45,8 @@ module t;
     }
     // Repetition-type bins: goto ([->N]) and non-consecutive ([=N]) repetition
     cp_reptype: coverpoint state {
-      bins goto_bin = (0 => 1 [-> 2]);  // goto repetition - currently matched as simple (0=>1)
-      bins noncons_bin = (2 [=1] => 3);  // non-consecutive repetition - currently matched as simple (2=>3)
+      bins goto_bin = (0 => 1 [-> 1]);  // goto repetition: 0, then at its first 1
+      bins noncons_bin = (2 [= 1] => 3);  // non-consecutive repetition: one 2, then a 3
     }
   endgroup
 
@@ -229,6 +229,83 @@ module t;
   endgroup
   cg_overlap cg_overlap_inst = new;
 
+  localparam int THREE = 3;  // A repetition count
+  // The repetitions of the IEEE 1800-2023 19.5.2 example.  With option.at_least = n, a coverpoint
+  // is covered from the sample of its bin's nth count.
+  covergroup cg_rep with function sample (int v);
+    b2_1: coverpoint v {
+      bins b = (2 [-> 3: 5]);
+    }  // 3 to 5 nonconsecutive 2's
+    b2_2: coverpoint v {
+      option.at_least = 2;
+      bins b = (2 [-> 3: 5]);
+    }
+    b2_3: coverpoint v {
+      option.at_least = 3;
+      bins b = (2 [-> 3: 5]);
+    }
+    b3_1: coverpoint v {
+      bins b = (3 [-> 3: 5]);
+    }
+    b3_2: coverpoint v {
+      option.at_least = 2;
+      bins b = (3 [-> 3: 5]);
+    }
+    b3_3: coverpoint v {
+      option.at_least = 3;
+      bins b = (3 [-> 3: 5]);
+    }
+    b3_4: coverpoint v {
+      option.at_least = 4;
+      bins b = (3 [-> 3: 5]);
+    }
+    b5_1: coverpoint v {
+      bins b = (5 [* THREE]);
+    }  // 3 consecutive 5's
+    b5_2: coverpoint v {
+      option.at_least = 2;
+      bins b = (5 [* 3]);
+    }
+    b5_3: coverpoint v {
+      option.at_least = 3;
+      bins b = (5 [* 3]);
+    }
+    b5_4: coverpoint v {
+      option.at_least = 4;
+      bins b = (5 [* 3]);
+    }
+    b5_5: coverpoint v {
+      option.at_least = 5;
+      bins b = (5 [* 3]);
+    }
+    // 1, 4 to 6 goto nonconsecutive 3's, then immediately 1
+    b6_1: coverpoint v {
+      bins b = (1 => 3 [-> 4: 6] => 1);
+    }
+    b6_2: coverpoint v {
+      option.at_least = 2;
+      bins b = (1 => 3 [-> 4: 6] => 1);
+    }
+    // 1, 3 to 6 nonconsecutive 2's, then sometime later 5, counted at the first 5 after them
+    b7_1: coverpoint v {
+      bins b = (1 => 2 [= 3: 6] => 5);
+    }
+    b7_2: coverpoint v {
+      option.at_least = 2;
+      bins b = (1 => 2 [= 3: 6] => 5);
+    }
+    // A nonconsecutive repetition ending a sequence also ends it at each value after its last
+    // occurrence before another
+    trail: coverpoint v {
+      bins b = (3 [= 2]);
+    }
+    // Consecutive repetitions of a range, completing together at the 2
+    consec: coverpoint v {
+      bins b = (3 [* 1: 2] => 2);
+    }
+  endgroup
+  cg_rep cg_rep_inst = new;
+
   initial begin
     // Drive sequence 0->1->2->3->4 which hits all bins
     state = 0;
@@ -344,6 +421,31 @@ module t;
     begin
       automatic bit [1:0] samples[8] = '{1, 2, 1, 2, 1, 1, 1, 2};
       foreach (samples[i]) cg_overlap_inst.sample(samples[i]);
+    end
+
+    // cg_rep: the example's samples, counting b2 on the 8th and 10th, b3 on the 6th, 9th and
+    // 11th, b5 on the 15th to 18th, b6 on the 12th, and b7 on the 13th
+    begin
+      automatic int samples[18] = '{1, 4, 3, 2, 3, 3, 2, 2, 3, 2, 3, 1, 5, 5, 5, 5, 5, 5};
+      foreach (samples[i]) begin
+        cg_rep_inst.sample(samples[i]);
+        `checkr(cg_rep_inst.b2_1.get_inst_coverage(), i >= 7 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b2_2.get_inst_coverage(), i >= 9 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b2_3.get_inst_coverage(), 0.0);
+        `checkr(cg_rep_inst.b3_1.get_inst_coverage(), i >= 5 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b3_2.get_inst_coverage(), i >= 8 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b3_3.get_inst_coverage(), i >= 10 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b3_4.get_inst_coverage(), 0.0);
+        `checkr(cg_rep_inst.b5_1.get_inst_coverage(), i >= 14 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b5_2.get_inst_coverage(), i >= 15 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b5_3.get_inst_coverage(), i >= 16 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b5_4.get_inst_coverage(), i >= 17 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b5_5.get_inst_coverage(), 0.0);
+        `checkr(cg_rep_inst.b6_1.get_inst_coverage(), i >= 11 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b6_2.get_inst_coverage(), 0.0);
+        `checkr(cg_rep_inst.b7_1.get_inst_coverage(), i >= 12 ? 100.0 : 0.0);
+        `checkr(cg_rep_inst.b7_2.get_inst_coverage(), 0.0);
+      end
     end
 
     $write("*-* All Finished *-*\n");
