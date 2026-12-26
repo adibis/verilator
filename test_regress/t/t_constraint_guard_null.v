@@ -28,6 +28,8 @@ class Guards;
   int mode = 2;
   rand bit [6:0] x[15];
   rand bit [2:0] y;
+  rand bit [6:0] d[3];
+  rand bit [6:0] df[3];
   function bit [6:0] valOf(Item i);
     return i.val;
   endfunction
@@ -67,6 +69,19 @@ class Guards;
       }
     }
   }
+  // A guard keeps the dist weights of a null handle it tests unread
+  constraint c_dist_if {if (h != null) d[0] dist {1 := h.val, 2 := 1};}
+  constraint c_dist_implication {h != null -> d[1] dist {1 := h.val, [2:3] :/ 1};}
+  constraint c_dist_else {
+    if (h == null) {
+      d[2] == 5;
+    } else {
+      d[2] dist {1 := h.val, 2 := 1};
+    }
+  }
+  constraint c_dist_foreach {
+    foreach (items[i]) if (items[i] != null) df[i] dist {1 := items[i].val, 2 := 1};
+  }
 endclass
 
 module t;
@@ -79,6 +94,9 @@ module t;
     `checkd(randomize_result, 1);
     `checkd(c.x[8] > 99, 1'b1);
     `checkd(c.x[13], 3);
+    `checkd(c.d[2], 5);
+    `checkd(c.df[0] inside {1, 2}, 1'b1);
+    `checkd(c.df[2] inside {1, 2}, 1'b1);
     c.h = new(37);
     repeat (20) begin
       randomize_result = c.randomize();
@@ -93,6 +111,9 @@ module t;
       `checkd(c.x[10], 37);
       `checkd(c.x[12], 37);
       `checkd(c.x[13], 37);
+      `checkd(c.d[0] inside {1, 2}, 1'b1);
+      `checkd(c.d[1] inside {[1:3]}, 1'b1);
+      `checkd(c.d[2] inside {1, 2}, 1'b1);
     end
     c.h.next = new(45);
     c.g = new(44);

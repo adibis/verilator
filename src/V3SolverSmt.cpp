@@ -144,6 +144,7 @@ public:
 // Visitor that turns constraints into template strings for solvers
 
 class ConstraintExprVisitor final : public VNVisitor {
+    friend class SolverSmtLowering;
     // NODE STATE
     // AstVar::user3() -> bool. Handled in constraints
     // AstNodeExpr::user1()    -> bool. Depending on a randomized variable
@@ -3182,6 +3183,8 @@ public:
 class SolverSmtLowering final : public V3SolverLowering {
     // STATE
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
+    // Guards enclosing the dist being lowered, each with whether its else branch holds the dist
+    std::vector<std::pair<AstNodeExpr*, bool>> m_distGuards;
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
@@ -3833,10 +3836,13 @@ class SolverSmtLowering final : public V3SolverLowering {
         for (AstNodeConstraintItem* const itemp : VNList<AstNodeConstraintItem>{constrItemsp}) {
             // dist can appear inside an if/else or foreach constraint.
             if (AstConstraintIf* const cifp = VN_CAST(itemp, ConstraintIf)) {
+                m_distGuards.emplace_back(cifp->condp(), false);
                 lowerDistConstraints(taskp, cifp->thensp(), randModeVarp, foreachp);
+                m_distGuards.back().second = true;
                 if (cifp->elsesp()) {
                     lowerDistConstraints(taskp, cifp->elsesp(), randModeVarp, foreachp);
                 }
+                m_distGuards.pop_back();
                 continue;
             }
             if (AstConstraintForeach* const cfep = VN_CAST(itemp, ConstraintForeach)) {
@@ -3860,7 +3866,9 @@ class SolverSmtLowering final : public V3SolverLowering {
                     AstConstraintIf* const liftedp = liftLogIfChainToConstraintIf(topLogIfp);
                     constrExprp->replaceWith(liftedp);
                     VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
+                    m_distGuards.emplace_back(liftedp->condp(), false);
                     lowerDistConstraints(taskp, liftedp->thensp(), randModeVarp, foreachp);
+                    m_distGuards.pop_back();
                     continue;
                 }
             }
@@ -3905,8 +3913,16 @@ class SolverSmtLowering final : public V3SolverLowering {
             totalVarp->funcLocal(true);
             totalVarp->isInternal(true);
             taskp->addDeclsp(totalVarp);
-            addStmt(
-                new AstAssign{fl, new AstVarRef{fl, totalVarp, VAccess::WRITE}, totalWeightExprp});
+            // A guard keeps a null handle it tests unread by the weights (IEEE 1800-2023 18.5.12)
+            AstNodeExpr* guardTestp = nullptr;
+            for (const std::pair<AstNodeExpr*, bool>& guard : m_distGuards) {
+                if (AstNodeExpr* const testp = ConstraintExprVisitor::newGuardTestp(
+                        fl, totalWeightExprp, guard.first, guard.second)) {
+                    guardTestp = guardTestp ? new AstLogAnd{fl, guardTestp, testp} : testp;
+                }
+            }
+            AstNodeStmt* const preamblep = new AstAssign{
+                fl, new AstVarRef{fl, totalVarp, VAccess::WRITE}, totalWeightExprp};
 
             // bucketVar = (rand64() % totalWeight) + 1
             const std::string bucketName = "__Vdist_bucket" + cvtToStr(distId);
@@ -3920,11 +3936,12 @@ class SolverSmtLowering final : public V3SolverLowering {
 
             AstNodeExpr* const randp = new AstRand{fl, nullptr, false};
             randp->dtypeSetUInt64();
-            addStmt(new AstAssign{
+            preamblep->addNext(new AstAssign{
                 fl, new AstVarRef{fl, bucketVarp, VAccess::WRITE},
                 new AstAdd{
                     fl, new AstConst{fl, AstConst::Unsized64{}, 1},
                     new AstModDiv{fl, randp, new AstVarRef{fl, totalVarp, VAccess::READ}}}});
+            addStmt(guardTestp ? new AstIf{fl, guardTestp, preamblep} : preamblep);
 
             // Build cumulative sum expressions forward: cumSum[i] = w[0]+...+w[i]
             std::vector<AstNodeExpr*> cumSums;
