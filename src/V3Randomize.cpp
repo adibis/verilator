@@ -2258,10 +2258,24 @@ class RandomizeVisitor final : public VNVisitor {
                     VN_AS(lhsp, MemberRef)->access(VAccess::READ);
                 }
             }
-            AstDynArraySel* const setp
-                = new AstDynArraySel{fl, lhsp, new AstConst{fl, rmode.index}};
-            setp->dtypeSetUInt32();
-            ftaskRefp->replaceWith(setp);
+            AstNodeExpr* getp = new AstDynArraySel{fl, lhsp, new AstConst{fl, rmode.index}};
+            getp->dtypeSetUInt32();
+            AstVarRef* const staticRefp = VN_CAST(lhsp, VarRef);
+            if (staticRefp && staticRefp->varp()->lifetime().isStatic()) {
+                // A static mode is sized by the first new(); until then every mode is on
+                // (IEEE 1800-2023 18.8, 18.9)
+                AstVarRef* const sizeRefp = staticRefp->cloneTree(false);
+                sizeRefp->access(VAccess::READ);
+                AstCMethodHard* const sizep
+                    = new AstCMethodHard{fl, sizeRefp, VCMethod::DYN_SIZE, nullptr};
+                sizep->dtypeSetUInt32();
+                AstNeq* const sizedp = new AstNeq{fl, sizep, new AstConst{fl, 0}};
+                sizedp->dtypeSetBit();
+                getp = new AstCond{fl, sizedp, getp,
+                                   new AstConst{fl, AstConst::WidthedValue{}, 32, 1}};
+                getp->dtypeSetUInt32();
+            }
+            ftaskRefp->replaceWith(getp);
             VL_DO_DANGLING(pushDeletep(ftaskRefp), ftaskRefp);
         }
     };
@@ -2620,6 +2634,9 @@ class RandomizeVisitor final : public VNVisitor {
                 if (constrRefp->fromp()) {
                     fromp = constrRefp->fromp();
                     classp = VN_AS(fromp->dtypep()->skipRefp(), ClassRefDType)->classp();
+                } else if (!classp) {
+                    // Outside the class, as C::cs.constraint_mode(), the declaring class
+                    classp = VN_AS(constrRefp->classOrPackagep(), Class);
                 }
             } else if (fromp) {
                 classp = VN_AS(fromp->dtypep()->skipRefp(), ClassRefDType)->classp();

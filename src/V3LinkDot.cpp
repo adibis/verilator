@@ -5353,7 +5353,9 @@ class LinkDotResolveVisitor final : public VNVisitor {
                     VL_DO_DANGLING(pushDeletep(nodep), nodep);
                 }
             } else if (AstConstraint* const defp = VN_CAST(foundp->nodep(), Constraint)) {
-                AstNode* const newp = new AstConstraintRef{nodep->fileline(), nullptr, defp};
+                AstConstraintRef* const newp
+                    = new AstConstraintRef{nodep->fileline(), nullptr, defp};
+                newp->classOrPackagep(VN_AS(foundp->parentp()->nodep(), NodeModule));
                 nodep->replaceWith(newp);
                 VL_DO_DANGLING(pushDeletep(nodep), nodep);
                 ok = true;

@@ -17,8 +17,35 @@ class StaticConstraintTest;
   constraint instance_con {value > 5;}
 endclass
 
+class ScopeConstraint;
+  rand bit [3:0] v;
+  static constraint cs {v < 4;}
+endclass
+
 module t;
   StaticConstraintTest obj1, obj2;
+
+  // Test: class-scope getter of a static constraint, before and after an object exists
+  initial begin
+    automatic ScopeConstraint sc;
+    automatic bit wide = 0;
+    if (ScopeConstraint::cs.constraint_mode() != 1) $stop;
+    sc = new();
+    if (ScopeConstraint::cs.constraint_mode() != 1) $stop;
+    sc.cs.constraint_mode(0);
+    if (ScopeConstraint::cs.constraint_mode() != 0) $stop;
+    repeat (20) begin
+      void'(sc.randomize());
+      if (sc.v >= 4) wide = 1;
+    end
+    if (!wide) $stop;
+    sc.cs.constraint_mode(1);
+    if (ScopeConstraint::cs.constraint_mode() != 1) $stop;
+    repeat (10) begin
+      void'(sc.randomize());
+      if (sc.v >= 4) $stop;
+    end
+  end
 
   initial begin
     obj1 = new();

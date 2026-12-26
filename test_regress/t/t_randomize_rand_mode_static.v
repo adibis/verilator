@@ -121,6 +121,12 @@ class ModeStaticHolder;
   static rand bit [3:0] k;
 endclass
 
+class StaticBeforeNew;
+  static rand bit [3:0] s;
+  rand bit [3:0] x;
+  constraint c {s < 8;}
+endclass
+
 package array_choice_pkg;
   bit use_left[] = '{1, 0};
   let second(values) = values[1];
@@ -147,6 +153,21 @@ class StaticLookup;
 endclass
 
 module t;
+  // Test: the mode of a static rand variable reads on before any object
+  initial begin
+    automatic StaticBeforeNew sbn;
+    automatic int ok;
+    `checkd(StaticBeforeNew::s.rand_mode(), 1);
+    sbn = new;
+    `checkd(StaticBeforeNew::s.rand_mode(), 1);
+    sbn.s.rand_mode(0);
+    `checkd(StaticBeforeNew::s.rand_mode(), 0);
+    StaticBeforeNew::s = 5;
+    ok = sbn.randomize();
+    `checkd(ok, 1);
+    `checkd(StaticBeforeNew::s, 5);
+  end
+
   Simple s1, s2;
   Derived d1, d2;
   StaticOnly so1, so2;
