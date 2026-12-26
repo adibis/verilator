@@ -1797,13 +1797,15 @@ class ConstraintExprVisitor final : public VNVisitor {
     void visit(AstShiftL* nodep) override { handleShift(nodep); }
     void visit(AstShiftR* nodep) override { handleShift(nodep); }
     void visit(AstShiftRS* nodep) override { handleShift(nodep); }
-    // Whether dtypep is an unpacked struct whose members, and those of the unpacked structs it
-    // holds, are all integral
+    // Whether dtypep is an unpacked struct whose members, and those of the unpacked structs and
+    // the elements of the fixed-size arrays it holds, are all integral
     static bool isMemberwiseStruct(const AstNodeDType* dtypep) {
         const AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
         if (!structp || structp->packed()) return false;
         for (const AstMemberDType* const memberp : structp->memberspList()) {
-            const AstNodeDType* const subDTypep = memberp->subDTypep()->skipRefp();
+            const AstNodeDType* subDTypep = memberp->subDTypep()->skipRefp();
+            while (VN_IS(subDTypep, UnpackArrayDType))
+                subDTypep = subDTypep->subDTypep()->skipRefp();
             if (!subDTypep->isIntegralOrPacked() && !isMemberwiseStruct(subDTypep)) return false;
         }
         return true;
@@ -1823,8 +1825,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return VN_IS(exprp, NodeVarRef);
     }
-    // Whether dtypep is an unpacked struct holding an unpacked array, or a struct that does, which
-    // a compare keeps as one value
+    // Whether dtypep is an unpacked struct holding an unpacked array, or a struct that does
     static bool holdsArray(const AstNodeDType* dtypep) {
         const AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
         if (!structp || structp->packed()) return false;
@@ -1834,12 +1835,64 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return false;
     }
+    // Whether exprp reads a variable with rand_mode
+    static bool readsModeVar(const AstNodeExpr* exprp) {
+        while (true) {
+            if (const AstStructSel* const selp = VN_CAST(exprp, StructSel)) {
+                exprp = selp->fromp();
+            } else if (const AstNodeSel* const selp = VN_CAST(exprp, NodeSel)) {
+                exprp = selp->fromp();
+            } else {
+                break;
+            }
+        }
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        const RandomizeMode randMode = {.asUQuad = refp ? refp->varp()->user1() : 0};
+        return randMode.usesMode;
+    }
+    // Whether nodep, a compare of structs holding arrays, compares their elements: arrays of fixed
+    // size, read through members and elements at constant indices, of no variable with rand_mode
+    static bool isElementCompare(const AstNodeBiop* nodep) {
+        return isMemberwiseStruct(nodep->lhsp()->dtypep()) && isMemberwiseOperand(nodep->lhsp())
+               && isMemberwiseOperand(nodep->rhsp()) && !readsModeVar(nodep->lhsp())
+               && !readsModeVar(nodep->rhsp());
+    }
+    // The compares of lhsp and rhsp, one for each element of a fixed-size array (IEEE 1800-2023
+    // 7.4.6, 11.2.2)
+    void addCompares(std::vector<AstNodeBiop*>& termps, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                     bool eq) {
+        FileLine* const fl = lhsp->fileline();
+        if (const AstUnpackArrayDType* const arrDtp
+            = VN_CAST(lhsp->dtypep()->skipRefp(), UnpackArrayDType)) {
+            // An index as wide as V3Width gives one written in the source, which names an element
+            const int idxWidth = V3Number::log2b(arrDtp->hi() - std::min(arrDtp->lo(), 0)) + 1;
+            for (int i = 0; i < arrDtp->elementsConst(); ++i) {
+                const auto selp = [&](AstNodeExpr* fromp) {
+                    AstArraySel* const newp
+                        = new AstArraySel{fl, fromp->cloneTreePure(false),
+                                          new AstConst{fl, AstConst::WidthedValue{}, idxWidth,
+                                                       static_cast<uint32_t>(i)}};
+                    newp->user1(fromp->user1());
+                    return newp;
+                };
+                addCompares(termps, selp(lhsp), selp(rhsp), eq);
+            }
+            VL_DO_DANGLING(lhsp->deleteTree(), lhsp);
+            VL_DO_DANGLING(rhsp->deleteTree(), rhsp);
+            return;
+        }
+        AstNodeBiop* const termp = eq ? static_cast<AstNodeBiop*>(new AstEq{fl, lhsp, rhsp})
+                                      : new AstNeq{fl, lhsp, rhsp};
+        termp->dtypeSetBit();
+        termp->user1(lhsp->user1() || rhsp->user1());
+        termps.push_back(termp);
+    }
     // Unpacked structs are equal when all their members are (IEEE 1800-2023 11.2.2): compare the
     // members
     void editStructCompare(AstNodeBiop* nodep) {
         FileLine* const fl = nodep->fileline();
         const bool eq = VN_IS(nodep, Eq);
-        AstNodeExpr* newp = nullptr;
+        std::vector<AstNodeBiop*> termps;
         for (AstMemberDType* const memberp :
              VN_AS(nodep->lhsp()->dtypep()->skipRefp(), StructDType)->memberspList()) {
             const bool randMember = memberp->rand().isRandomizable();
@@ -1849,10 +1902,10 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstStructSel* const rhsp
                 = new AstStructSel{fl, nodep->rhsp()->cloneTreePure(false), memberp};
             rhsp->user1(nodep->rhsp()->user1() && randMember);
-            AstNodeBiop* const termp = eq ? static_cast<AstNodeBiop*>(new AstEq{fl, lhsp, rhsp})
-                                          : new AstNeq{fl, lhsp, rhsp};
-            termp->dtypeSetBit();
-            termp->user1(lhsp->user1() || rhsp->user1());
+            addCompares(termps, lhsp, rhsp, eq);
+        }
+        AstNodeExpr* newp = nullptr;
+        for (AstNodeBiop* const termp : termps) {
             if (newp) {
                 AstNodeBiop* const joinp
                     = eq ? static_cast<AstNodeBiop*>(new AstLogAnd{fl, newp, termp})
@@ -1874,7 +1927,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         // a real is reported as a real value.
         AstStructDType* const structp = VN_CAST(nodep->lhsp()->dtypep()->skipRefp(), StructDType);
         if ((VN_IS(nodep, Eq) || VN_IS(nodep, Neq)) && structp && !structp->packed()
-            && !SmtUtil::dtypeContainsReal(structp) && !holdsArray(structp)) {
+            && !SmtUtil::dtypeContainsReal(structp)
+            && (!holdsArray(structp) || isElementCompare(nodep))) {
             if (isMemberwiseStruct(structp) && isMemberwiseOperand(nodep->lhsp())
                 && isMemberwiseOperand(nodep->rhsp())) {
                 editStructCompare(nodep);

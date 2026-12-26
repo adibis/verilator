@@ -120,6 +120,46 @@ class QueueStructCompareTest;
   constraint c_func {z == same(c, d);}
 endclass
 
+// Structs holding fixed-size arrays, of integrals and of structs, compared whole: element by element
+typedef struct {
+  rand bit [3:0] arr[2];
+  rand bit [2:0] grid[2][3];
+  rand PairStruct pairs[3];
+  rand bit [6:0] y;
+} ArrayStruct;
+
+class ArrayStructCompareTest;
+  rand ArrayStruct s;
+  rand ArrayStruct u;
+  rand ArrayStruct w;
+  ArrayStruct target;
+  rand bit diff;
+  constraint c_eq {s == target;}
+  constraint c_neq {diff == (u != target);}
+  constraint c_one_differs {
+    w != target;
+    w.y == target.y;
+    foreach (w.arr[i]) w.arr[i] == target.arr[i];
+    foreach (w.grid[i, j]) w.grid[i][j] == target.grid[i][j];
+    w.pairs[0] == target.pairs[0];
+    w.pairs[2] == target.pairs[2];
+  }
+
+  function new();
+    target.arr = '{4'd3, 4'd4};
+    foreach (target.grid[i, j]) target.grid[i][j] = 3'(i + j);
+    foreach (target.pairs[i]) target.pairs[i] = '{a: 4'(i + 1), b: 7'(i + 5)};
+    target.y = 7'd9;
+  endfunction
+endclass
+
+// A struct holding an array, its rand_mode() off, compared whole
+class HeldArrayStructTest;
+  rand ArrayStruct s;
+  ArrayStruct target;
+  constraint c_eq {s == target;}
+endclass
+
 module t_constraint_struct;
   PackedStructTest packed_struct_test;
   UnpackedStructTest unpacked_struct_test;
@@ -171,6 +211,29 @@ module t_constraint_struct;
         if (success == 0) $stop;
         if (queue_test.z != 1'b1) $stop;
       end
+    end
+
+    // Test structs holding fixed-size arrays compared whole
+    begin
+      automatic ArrayStructCompareTest array_test = new();
+      repeat (16) begin
+        success = array_test.randomize();
+        if (success == 0) $stop;
+        if (array_test.s != array_test.target) $stop;
+        if (array_test.diff != (array_test.u != array_test.target)) $stop;
+        if (array_test.w == array_test.target) $stop;
+        if (array_test.w.pairs[1] == array_test.target.pairs[1]) $stop;
+      end
+    end
+
+    // Test a struct holding an array compared whole, its rand_mode() off
+    begin
+      automatic HeldArrayStructTest held_test = new();
+      held_test.target.y = 7'd5;
+      held_test.s = held_test.target;
+      held_test.s.rand_mode(0);
+      success = held_test.randomize();
+      if (success == 0) $stop;
     end
 
     $write("*-* All Finished *-*\n");
