@@ -1770,6 +1770,14 @@ void AstCoverageControl::dumpJson(std::ostream& str) const {
 }
 //######################################################################
 // Functional coverage dump methods
+void AstCovergroup::dump(std::ostream& str) const {
+    Super::dump(str);
+    dumpTreeBoolIf(str, "EXTENDS", isExtends());
+}
+void AstCovergroup::dumpJson(std::ostream& str) const {
+    Super::dumpJson(str);
+    dumpJsonBoolIf(str, "isExtends", isExtends());
+}
 void AstCoverpoint::dump(std::ostream& str) const { Super::dump(str); }
 void AstCoverpoint::dumpJson(std::ostream& str) const { Super::dumpJson(str); }
 void AstCoverpointDType::dumpSmall(std::ostream& str) const {

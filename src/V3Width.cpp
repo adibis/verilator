@@ -5345,8 +5345,11 @@ class WidthVisitor final : public VNVisitor {
             = m_coverItems.emplace(classp, std::unordered_map<string, AstNodeFuncCovItem*>{});
         auto& items = pair.first->second;
         if (pair.second) {
-            // Until V3Covergroup, the constructor holds the coverpoints and crosses
-            AstFunc* const newp = VN_AS(m_memberMap.findMember(classp, "new"), Func);
+            // Until V3Covergroup, the constructor holds the coverpoints and crosses, or the
+            // virtual method building the model of an extendable covergroup
+            AstNode* const buildp = m_memberMap.findMember(classp, "__Vcgbuild");
+            AstFunc* const newp
+                = VN_AS(buildp ? buildp : m_memberMap.findMember(classp, "new"), Func);
             for (AstNode* const declp : newp->declspList()) {
                 if (AstNodeFuncCovItem* const itemp = VN_CAST(declp, NodeFuncCovItem)) {
                     items.emplace(itemp->name(), itemp);
@@ -5417,6 +5420,13 @@ class WidthVisitor final : public VNVisitor {
                                            << nodep->prettyNameQ());
             }
             if (member == "get_inst_coverage" && !itemp->instCoveragep()) {
+                if (m_memberMap.findMember(classp, "__Vcgbuild")) {
+                    nodep->v3warn(COVERIGN, "Unsupported: 'get_inst_coverage' of coverpoint or"
+                                            " cross "
+                                                << nodep->prettyNameQ()
+                                                << " of a covergroup that 'covergroup extends'"
+                                                   " extends; it is of the base's model");
+                }
                 AstFunc* const funcp
                     = VN_AS(m_memberMap.findMember(classp, member), Func)->cloneTree(false);
                 funcp->name(methodName);

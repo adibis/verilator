@@ -908,5 +908,21 @@ endpackage
 class ClsParamExt extends ClsParam #(bit, 2);
 endclass
 
+class ClsCgBase;
+  bit [1:0] cg_value;
+  covergroup cg_base;
+    cp_base: coverpoint cg_value;
+  endgroup
+  function new;
+    cg_base = new;
+  endfunction
+endclass
+
+class ClsCgDerived extends ClsCgBase;
+  covergroup extends cg_base;
+    cp_derived: coverpoint cg_value[0];
+  endgroup
+endclass
+
 `verilator_config
 threads_group -module "sub"

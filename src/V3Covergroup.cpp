@@ -270,7 +270,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     std::string m_covergroupName;  // Current covergroup's type name, see covergroupTypeName()
     AstFunc* m_sampleFuncp = nullptr;  // Current sample() function
     AstIf* m_cpGuardp = nullptr;  // Current coverpoint's iff guard, holding its sampling
-    AstFunc* m_constructorp = nullptr;  // Current constructor
+    AstFunc* m_constructorp = nullptr;  // Current constructor, or function building the model
+    AstFunc* m_initFuncp = nullptr;  // Current function taking the arguments, unless inherited
     std::vector<AstCoverpoint*> m_coverpoints;  // Coverpoints in current covergroup
     std::map<std::string, AstCoverpoint*> m_coverpointMap;  // Name -> coverpoint for fast lookup
     std::vector<AstCoverCross*> m_coverCrosses;  // Cross coverage items in current covergroup
@@ -4314,7 +4315,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         enclosingNewp->foreach([&](AstNodeAssign* asgnp) {
             const AstNew* const newp = VN_CAST(asgnp->rhsp(), New);
             const AstVarRef* const lhsRefp = VN_CAST(asgnp->lhsp(), VarRef);
-            if (!newp || !lhsRefp || lhsRefp->varp() != m_embeddedVarp) return;
+            if (!lhsRefp || lhsRefp->varp() != m_embeddedVarp) return;
+            // Or by its enclosing class's factory (IEEE 1800-2023 19.4.1)
+            const AstFuncRef* const factoryp = VN_CAST(asgnp->rhsp(), FuncRef);
+            if (factoryp
+                && factoryp->name() == "__Vcgnew_" + m_covergroupp->embeddedCovergroupName()) {
+                foundps.push_back(asgnp);
+            }
+            if (!newp) return;
             const AstClassRefDType* const refp = VN_CAST(newp->dtypep(), ClassRefDType);
             if (refp && refp->classp() == m_covergroupp) foundps.push_back(asgnp);
         });
@@ -4514,21 +4522,27 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     void validateCovergroupExpressions() {
         std::set<const AstVar*> sampleMembers;
         std::set<const AstVar*> constructorRefMembers;
-        for (AstNode* const declp : m_constructorp->declspList()) {
+        // A derived covergroup has the arguments of its base (IEEE 1800-2023 19.4.1)
+        AstClass* basep = m_covergroupp;
+        while (basep->extendsp()) basep = basep->extendsp()->classp();
+        const AstFunc* const initp
+            = m_initFuncp ? m_initFuncp : VN_AS(m_memberMap.findMember(basep, "__Vcginit"), Func);
+        for (AstNode* const declp : initp->declspList()) {
             const AstVar* const varp = VN_CAST(declp, Var);
             if (!varp || !varp->isIO() || (!varp->isRef() && !varp->isConstRef())) continue;
             const AstVar* const memberp
-                = VN_CAST(m_memberMap.findMember(m_covergroupp, varp->name()), Var);
+                = VN_CAST(m_memberMap.findMember(basep, varp->name()), Var);
             UASSERT_OBJ(memberp && memberp->isClassMember(), varp,
                         "Covergroup constructor argument missing persistent member");
             constructorRefMembers.insert(varp);
             constructorRefMembers.insert(memberp);
         }
-        for (AstNode* const declp : m_sampleFuncp->declspList()) {
+        for (AstNode* const declp :
+             VN_AS(m_memberMap.findMember(basep, "sample"), Func)->declspList()) {
             const AstVar* const varp = VN_CAST(declp, Var);
             if (!varp || !varp->isIO()) continue;
             const AstVar* const memberp
-                = VN_CAST(m_memberMap.findMember(m_covergroupp, varp->name()), Var);
+                = VN_CAST(m_memberMap.findMember(basep, varp->name()), Var);
             UASSERT_OBJ(memberp && memberp->isClassMember(), varp,
                         "Covergroup sample argument missing persistent member");
             sampleMembers.insert(memberp);
@@ -4537,8 +4551,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     }
 
     void rebindFormalRefs() {
+        // A derived covergroup's base binds the arguments (IEEE 1800-2023 19.4.1)
+        if (!m_initFuncp) return;
         std::map<const AstVar*, AstVar*> replacements;
-        for (AstNode* const declp : m_constructorp->declspList()) {
+        for (AstNode* const declp : m_initFuncp->declspList()) {
             if (const AstVar* const varp = VN_CAST(declp, Var)) {
                 if (!varp->isIO()) continue;
                 AstVar* const memberp
@@ -4553,7 +4569,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             if (pair.first->isRef() || pair.first->isConstRef()) ++expectedBindings;
         }
         size_t rewrittenBindings = 0;
-        for (AstNode* const stmtp : m_constructorp->stmtspList()) {
+        for (AstNode* const stmtp : m_initFuncp->stmtspList()) {
             if (AstAssign* const assignp = VN_CAST(stmtp, Assign)) {
                 AstVarRef* const lhsp = VN_CAST(assignp->lhsp(), VarRef);
                 AstVarRef* const rhsp = VN_CAST(assignp->rhsp(), VarRef);
@@ -4573,7 +4589,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 }
             }
         }
-        UASSERT_OBJ(rewrittenBindings == expectedBindings, m_constructorp,
+        UASSERT_OBJ(rewrittenBindings == expectedBindings, m_initFuncp,
                     "Covergroup reference argument missing binding");
         FormalRefVisitor visitor{replacements};
         for (AstCoverpoint* const cpp : m_coverpoints) visitor.scan(cpp);
@@ -4593,10 +4609,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 
         AstVarRef* invalidp = nullptr;
         AstNode* offenderp = nullptr;
-        std::set<const AstVar*> ownVars;
-        for (AstNode* const itemp : m_covergroupp->memberspList()) {
-            if (const AstVar* const varp = VN_CAST(itemp, Var)) ownVars.insert(varp);
-        }
+        std::set<const AstVar*> ownVars;  // Also those a derived covergroup inherits
+        m_covergroupp->foreachMember([&](AstClass*, AstVar* varp) { ownVars.insert(varp); });
         const std::set<const AstVar*> enclosingVars = enclosingInstanceVars();
         std::vector<AstVarRef*> refsToRewrite;
         std::vector<AstThisRef*> thisRefsToRewrite;
@@ -4631,9 +4645,12 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         for (AstCoverpoint* const cpp : m_coverpoints) scan(cpp);
         for (AstCoverCross* const crossp : m_coverCrosses) scan(crossp);
         for (AstCgOptionAssign* const optp : m_cgOptions) scan(optp);
-        if (invalidp || !offenderp) return invalidp;
+        // An extendable covergroup's constructors pass the handle on to their base's
+        const bool extendable = m_initFuncp != m_constructorp;
+        if (invalidp || (!offenderp && !extendable)) return invalidp;
 
-        UASSERT_OBJ(m_embeddedVarp, m_covergroupp, "Embedded covergroup variable not found");
+        UASSERT_OBJ(m_embeddedVarp || m_covergroupp->extendsp(), m_covergroupp,
+                    "Embedded covergroup variable not found");
         // Commit: add the back-pointer member, rewrite the references, initialize the handle.
         FileLine* const fl = m_covergroupp->fileline();
         AstClassRefDType* const enclDTypep = new AstClassRefDType{fl, m_enclosingClassp, nullptr};
@@ -4648,9 +4665,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         argumentp->funcLocal(true);
         argumentp->noReset(true);
         argumentp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
-        m_constructorp->addDeclsp(argumentp);
-        m_constructorp->prependStmtsp(new AstAssign{fl, memberRef(fl, handleVarp, VAccess::WRITE),
-                                                    new AstVarRef{fl, argumentp, VAccess::READ}});
+        AstFunc* const ctorp = VN_AS(m_memberMap.findMember(m_covergroupp, "new"), Func);
+        ctorp->addDeclsp(argumentp);
+        ctorp->prependStmtsp(new AstAssign{fl, memberRef(fl, handleVarp, VAccess::WRITE),
+                                           new AstVarRef{fl, argumentp, VAccess::READ}});
 
         // Route each enclosing-member reference through the back-pointer: 'm' -> 'h.m'.
         for (AstVarRef* const refp : refsToRewrite) { rewriteVarRef(refp, handleVarp); }
@@ -4658,13 +4676,106 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         for (AstFuncRef* const refp : funcRefsToRewrite) { rewriteFuncRef(refp, handleVarp); }
 
         // Append a named hidden argument to preserve positional and defaulted user arguments.
-        for (AstNodeAssign* const constructp : constructps) {
-            FileLine* const cfl = constructp->fileline();
-            AstCExpr* const thisp = new AstCExpr{cfl, "this"};
+        std::vector<AstNew*> newps;
+        if (extendable) {
+            // Constructed by its enclosing class's factory (IEEE 1800-2023 19.4.1)
+            m_memberMap
+                .findMember(m_enclosingClassp,
+                            "__Vcgnew_" + m_covergroupp->embeddedCovergroupName())
+                ->foreach([&](AstNew* newp) { newps.push_back(newp); });
+            // Its base's constructor takes the handle of the same enclosing object
+            if (m_covergroupp->extendsp()) {
+                ctorp->foreach([&](AstNew* newp) {
+                    newp->addArgsp(new AstArg{newp->fileline(), argumentp->name(),
+                                              new AstVarRef{fl, argumentp, VAccess::READ}});
+                });
+            }
+        } else {
+            for (AstNodeAssign* const constructp : constructps) {
+                newps.push_back(VN_AS(constructp->rhsp(), New));
+            }
+        }
+        for (AstNew* const newp : newps) {
+            AstCExpr* const thisp = new AstCExpr{newp->fileline(), "this"};
             thisp->dtypep(enclDTypep);
-            VN_AS(constructp->rhsp(), New)->addArgsp(new AstArg{cfl, argumentp->name(), thisp});
+            newp->addArgsp(new AstArg{newp->fileline(), argumentp->name(), thisp});
         }
         return nullptr;
+    }
+
+    // Give a derived covergroup, and first its base if derived too, the coverpoints, crosses and
+    // options of its base it does not override by name (IEEE 1800-2023 19.4.1)
+    void inheritCoverage(AstClass* nodep, std::set<const AstClass*>& inheritedps) {
+        if (!inheritedps.insert(nodep).second) return;
+        AstClass* const basep = nodep->extendsp()->classp();
+        if (basep->extendsp()) inheritCoverage(basep, inheritedps);
+        AstFunc* const buildp = VN_AS(m_memberMap.findMember(nodep, "__Vcgbuild"), Func);
+        // An unlabeled coverpoint overrides none (see V3LinkParse)
+        const auto anonymous
+            = [](const string& name) { return VString::startsWith(name, "__Vcoverpoint"); };
+        const auto key = [&](const AstNode* declp) -> string {
+            if (const AstNodeFuncCovItem* const itemp = VN_CAST(declp, NodeFuncCovItem)) {
+                return anonymous(itemp->name()) ? " " : itemp->name();
+            }
+            const AstCgOptionAssign* const optp = VN_CAST(declp, CgOptionAssign);
+            if (!optp) return "";
+            return string{optp->typeOption() ? "type_option." : "option."}
+                   + optp->optType().ascii();
+        };
+        std::set<string> overrides;
+        for (const AstNode* const declp : buildp->declspList()) overrides.insert(key(declp));
+        overrides.erase(" ");
+        // The classes declaring the members the copies read, as V3Scope finds them there
+        std::map<const AstVar*, AstClass*> memberClasses;
+        basep->foreachMember(
+            [&](AstClass* classp, AstVar* varp) { memberClasses.emplace(varp, classp); });
+        AstNode* inheritedp = nullptr;
+        for (AstNode* const declp :
+             VN_AS(m_memberMap.findMember(basep, "__Vcgbuild"), Func)->declspList()) {
+            if (key(declp).empty() || overrides.count(key(declp))) continue;
+            // A base cross over an overridden coverpoint would still be of the base's
+            if (const AstCoverCross* const crossp = VN_CAST(declp, CoverCross)) {
+                const auto overridden = [&](const AstCoverpointRef* refp) {
+                    return overrides.count(refp->name()) != 0;
+                };
+                if (crossp->itemsp()->existsAndNext(overridden)) {
+                    crossp->v3warn(COVERIGN, "Unsupported: base cross "
+                                                 << crossp->prettyNameQ()
+                                                 << " over a coverpoint the derived covergroup"
+                                                    " overrides; cross ignored");
+                    continue;
+                }
+            }
+            AstNode* const clonep = declp->cloneTree(false);
+            AstVar* optionp = nullptr;  // The base item's options, the copy having its own
+            AstVar* copyp = nullptr;
+            if (AstNodeFuncCovItem* const cloneItemp = VN_CAST(clonep, NodeFuncCovItem)) {
+                cloneItemp->instCoveragep(nullptr);
+                // An unlabeled coverpoint keeps a name of its own
+                const string suffix = anonymous(cloneItemp->name()) ? "_base" : "";
+                cloneItemp->name(cloneItemp->name() + suffix);
+                optionp = cloneItemp->optionVarp();
+                copyp = optionp->cloneTree(false);
+                copyp->name(copyp->name() + suffix);
+                nodep->addMembersp(copyp);
+                m_memberMap.insert(nodep, copyp);
+                cloneItemp->optionVarp(copyp);
+            }
+            clonep->foreach([&](AstVarRef* refp) {
+                const auto it = memberClasses.find(refp->varp());
+                if (refp->varp() == optionp) {
+                    refp->varp(copyp);
+                } else if (it != memberClasses.end() && !refp->classOrPackagep()) {
+                    refp->classOrPackagep(it->second);
+                }
+            });
+            inheritedp = AstNode::addNextNull(inheritedp, clonep);
+        }
+        if (!inheritedp) return;
+        AstNode* const ownp
+            = buildp->declsp() ? buildp->declsp()->unlinkFrBackWithNext() : nullptr;
+        buildp->addDeclsp(inheritedp);
+        if (ownp) buildp->addDeclsp(ownp);
     }
 
     void visit(AstClass* nodep) override {
@@ -4674,6 +4785,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             VL_RESTORER(m_embeddedVarp);
             VL_RESTORER(m_sampleFuncp);
             VL_RESTORER(m_constructorp);
+            VL_RESTORER(m_initFuncp);
             VL_RESTORER_CLEAR(m_coverpoints);
             VL_RESTORER_CLEAR(m_coverpointMap);
             VL_RESTORER_CLEAR(m_coverCrosses);
@@ -4720,13 +4832,20 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 }
             }
 
-            // Find the sample() method and constructor
-            m_sampleFuncp = VN_CAST(m_memberMap.findMember(nodep, "sample"), Func);
+            // Find the sample() method and constructor. An extendable covergroup builds and
+            // samples its model in virtual methods, and a derived covergroup has its base's
+            // arguments (IEEE 1800-2023 19.4.1)
+            AstFunc* const buildp = VN_CAST(m_memberMap.findMember(nodep, "__Vcgbuild"), Func);
+            m_sampleFuncp
+                = VN_CAST(m_memberMap.findMember(nodep, buildp ? "__Vcgsample" : "sample"), Func);
             // V3LinkParse always synthesizes a sample() method for every covergroup, and the
             // sampling-code generation below dereferences m_sampleFuncp unconditionally.
             UASSERT_OBJ(m_sampleFuncp, nodep, "Covergroup missing synthesized sample() method");
             m_sampleFuncp->isCovergroupSample(true);
-            m_constructorp = VN_CAST(m_memberMap.findMember(nodep, "new"), Func);
+            m_constructorp = buildp ? buildp : VN_CAST(m_memberMap.findMember(nodep, "new"), Func);
+            m_initFuncp = nodep->extendsp() ? nullptr
+                          : buildp ? VN_AS(m_memberMap.findMember(nodep, "__Vcginit"), Func)
+                                   : m_constructorp;
             UINFO(9, "Found sample() method: " << (m_sampleFuncp ? "yes" : "no"));
             UINFO(9, "Found constructor: " << (m_constructorp ? "yes" : "no"));
 
@@ -4808,6 +4927,14 @@ public:
     FunctionalCoverageVisitor(AstNetlist* nodep,
                               const std::set<const AstVar*>& mergeableTypeOptions)
         : m_mergeableTypeOptions{mergeableTypeOptions} {
+        if (v3Global.hasExtendedCovergroups()) {
+            std::set<const AstClass*> inheritedps;
+            nodep->foreach([&](AstClass* classp) {
+                if (classp->isCovergroup() && classp->extendsp()) {
+                    inheritCoverage(classp, inheritedps);
+                }
+            });
+        }
         iterate(nodep);
     }
     ~FunctionalCoverageVisitor() override {

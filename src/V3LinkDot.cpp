@@ -1204,6 +1204,15 @@ public:
             // If nothing was found, maybe there is a package with the same name as the class
             suggest = suggestPossiblyPackage(nodep->name());
         }
+        // The base covergroup of a 'covergroup extends' (see V3LinkParse)
+        const string anonCovergroup = AstClass::embeddedCovergroupTypeName("");
+        if (VString::startsWith(nodep->name(), anonCovergroup)) {
+            nodep->v3error("'covergroup extends' of '"
+                           << nodep->name().substr(anonCovergroup.size())
+                           << "', but no base class has a covergroup of the name"
+                              " (IEEE 1800-2023 19.4.1).");
+            return nullptr;
+        }
         nodep->v3error((classOnly ? "Class" : "Package/class")
                        << " for '" << forWhat  // extends/implements
                        << "' not found: " << nodep->prettyNameQ() << '\n'

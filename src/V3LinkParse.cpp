@@ -868,6 +868,9 @@ class LinkParseVisitor final : public VNVisitor {
     }
     void visit(AstNodeAssign* nodep) override {
         cleanFileline(nodep);
+        if (AstNew* const newp = VN_CAST(nodep->rhsp(), New)) {
+            constructExtendableCovergroup(nodep, newp);
+        }
         if (!m_inWaitCond) {
             iterateChildren(nodep);
             return;
@@ -1344,11 +1347,22 @@ class LinkParseVisitor final : public VNVisitor {
         funcp->prependStmtsp(copiesp);
     }
 
+    // A virtual method of an extendable covergroup, in which V3Covergroup builds or samples the
+    // model of its class (IEEE 1800-2023 19.4.1)
+    static AstFunc* newCovergroupHook(AstClass* nodep, const string& name) {
+        AstFunc* const funcp = new AstFunc{nodep->fileline(), name};
+        funcp->classMethod(true);
+        funcp->isVirtual(true);
+        funcp->keepAlive(true);
+        nodep->addMembersp(funcp);
+        return funcp;
+    }
+
     // Create boilerplate covergroup methods on the given AstClass.
     // argsp/sampleArgsp are the raw arg lists still owned by the caller; they are iterated
     // (cloned) but not deleted here.
     static void createCovergroupMethods(AstClass* nodep, AstFunc* newFuncp, AstNode* argsp,
-                                        AstNode* sampleArgsp) {
+                                        AstNode* sampleArgsp, bool extendable, bool derived) {
         // Hidden static to take unspecified reference argument results
         AstVar* const defaultVarp
             = new AstVar{nodep->fileline(), VVarType::MEMBER, "__Vint", nodep->findIntDType()};
@@ -1387,14 +1401,18 @@ class LinkParseVisitor final : public VNVisitor {
             nodep->addMembersp(varp);
         }
 
-        // IEEE: function void sample([arguments])
-        {
+        // IEEE: function void sample([arguments]); a derived covergroup has its base's
+        if (!derived) {
             AstFunc* const funcp = new AstFunc{nodep->fileline(), "sample"};
+            if (extendable) {
+                funcp->addStmtsp((new AstTaskRef{nodep->fileline(), "__Vcgsample"})->makeStmt());
+            }
             addArgMemberCopies(funcp, sampleArgsp, false);
             funcp->classMethod(true);
             funcp->keepAlive(true);  // TODO create AstFuncRef and hold until findMethod("sample")
             nodep->addMembersp(funcp);
         }
+        if (extendable) newCovergroupHook(nodep, "__Vcgsample");
 
         // IEEE: function void start(), void stop()
         for (const string& name : {"start"s, "stop"s}) {
@@ -1408,7 +1426,9 @@ class LinkParseVisitor final : public VNVisitor {
         for (const string& name : {"get_coverage"s, "get_inst_coverage"s}) {
             AstFunc* const funcp = new AstFunc{nodep->fileline(), name, nodep->findDoubleDType()};
             funcp->fileline()->warnOff(V3ErrorCode::NORETURN, true);
-            funcp->isStatic(name == "get_coverage");
+            // Of the instance's own type, which may be a derived covergroup's
+            funcp->isStatic(name == "get_coverage" && !extendable);
+            funcp->isVirtual(extendable);
             funcp->classMethod(true);
             nodep->addMembersp(funcp);
             for (const string& varname : {"covered_bins"s, "total_bins"s}) {
@@ -1453,6 +1473,75 @@ class LinkParseVisitor final : public VNVisitor {
         iterateChildren(nodep);
     }
 
+    // Report a 'covergroup extends' outside a derived class, or one that is unsupported; false if
+    // so (IEEE 1800-2023 19.4.1)
+    static bool covergroupExtendsValid(const AstCovergroup* nodep, const AstClass* enclosingp) {
+        if (!enclosingp || !enclosingp->extendsp()) {
+            nodep->v3error("'covergroup extends' of "
+                           << nodep->prettyNameQ()
+                           << " outside a derived class, but it extends a covergroup of a base"
+                              " class (IEEE 1800-2023 19.4.1).");
+            return false;
+        }
+        if (enclosingp->hasGParam()
+            || enclosingp->extendsp()->classOrPkgsp()->exists(
+                [](const AstClassOrPackageRef* refp) { return refp->paramsp() != nullptr; })) {
+            nodep->v3warn(COVERIGN, "Unsupported: 'covergroup extends' in a parameterized class,"
+                                    " or a class extending one");
+            return false;
+        }
+        return true;
+    }
+
+    // The virtual factory an enclosing class constructs its embedded covergroup instance with;
+    // a derived covergroup's overrides it, returning the instance's type (IEEE 1800-2023 19.4.1)
+    static AstFunc* newCovergroupFactory(const AstCovergroup* nodep, const string& instName) {
+        FileLine* const fl = nodep->fileline();
+        AstFunc* const funcp = new AstFunc{
+            fl, "__Vcgnew_" + instName, VFlagChildDType{},
+            new AstRefDType{fl, AstRefDType::FlagTypeOfExpr{}, new AstParseRef{fl, instName}}};
+        funcp->classMethod(true);
+        funcp->isVirtual(true);
+        AstVar* const varp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vcgr", VFlagChildDType{},
+                                        new AstRefDType{fl, nodep->name()}};
+        varp->funcLocal(true);
+        funcp->addDeclsp(varp);
+        funcp->addStmtsp(new AstAssign{fl, new AstParseRef{fl, "__Vcgr"}, new AstNew{fl}});
+        funcp->addStmtsp(
+            new AstAssign{fl, new AstParseRef{fl, funcp->name()}, new AstParseRef{fl, "__Vcgr"}});
+        return funcp;
+    }
+
+    // Construct an extendable embedded covergroup instance with its class's factory, then pass
+    // the arguments of 'new' to its initialization (IEEE 1800-2023 19.4.1)
+    void constructExtendableCovergroup(AstNodeAssign* nodep, AstNew* newp) {
+        const AstNode* namep = nodep->lhsp();
+        if (const AstDot* const dotp = VN_CAST(namep, Dot)) {
+            const AstParseRef* const thisp = VN_CAST(dotp->lhsp(), ParseRef);
+            if (thisp && thisp->name() == "this") namep = dotp->rhsp();
+        }
+        const AstParseRef* const refp = VN_CAST(namep, ParseRef);
+        const AstClass* const classp = VN_CAST(m_modp, Class);
+        if (!refp || !classp || !v3Global.isExtendedCovergroup(refp->name())) return;
+        const auto declares = [&]() {
+            for (const AstNode* const itemp : classp->memberspList()) {
+                const AstVar* const varp = VN_CAST(itemp, Var);
+                if (varp && varp->embeddedCovergroup() && varp->name() == refp->name()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!declares()) return;
+        FileLine* const fl = nodep->fileline();
+        AstArg* const argsp = newp->argsp() ? newp->argsp()->unlinkFrBackWithNext() : nullptr;
+        nodep->addNextHere((new AstDot{fl, false, nodep->lhsp()->cloneTree(false),
+                                       new AstTaskRef{fl, "__Vcginit", argsp}})
+                               ->makeStmt());
+        newp->replaceWith(new AstFuncRef{fl, "__Vcgnew_" + refp->name()});
+        VL_DO_DANGLING(pushDeletep(newp), newp);
+    }
+
     void visit(AstCovergroup* nodep) override {
         // AstCovergroup can only appear inside a module/class/package; never at root level.
         UASSERT_OBJ(m_modp, nodep, "AstCovergroup not under module");
@@ -1462,16 +1551,36 @@ class LinkParseVisitor final : public VNVisitor {
 
         // Transform raw parse-time AstCovergroup into a fully-formed AstClass
         cleanFileline(nodep);
+        AstClass* const enclosingp = VN_CAST(m_modp, Class);
+        if (nodep->isExtends() && !covergroupExtendsValid(nodep, enclosingp)) {
+            VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+            return;
+        }
+        // Extendable if a 'covergroup extends' names it, a derived class replacing its instance
+        // (IEEE 1800-2023 19.4.1)
+        const bool extendable = enclosingp && v3Global.isExtendedCovergroup(nodep->name());
+        const string instName = nodep->name();
         // Embedded, so of an anonymous type, the instance variable having the covergroup's name
-        if (VN_IS(m_modp, Class)) nodep->name(AstClass::embeddedCovergroupTypeName(nodep->name()));
+        if (enclosingp) nodep->name(AstClass::embeddedCovergroupTypeName(nodep->name()));
 
         const string libname = m_modp->libname();
         AstClass* const cgClassp = new AstClass{nodep->fileline(), nodep->name(), libname};
         cgClassp->fileline()->warnOff(V3ErrorCode::UNUSEDSIGNAL, true);
         cgClassp->fileline()->warnOff(V3ErrorCode::UNDRIVEN, true);
         cgClassp->isCovergroup(true);
-        cgClassp->covergroupEnclosingClassp(VN_CAST(m_modp, Class));
+        cgClassp->covergroupEnclosingClassp(enclosingp);
         v3Global.useCovergroup(true);
+        if (nodep->isExtends()) {
+            FileLine* const fl = nodep->fileline();
+            cgClassp->addExtendsp(new AstClassExtends{
+                fl,
+                new AstDot{
+                    fl, true,
+                    VN_AS(enclosingp->extendsp()->classOrPkgsp()->cloneTree(false), NodeExpr),
+                    new AstClassOrPackageRef{fl, nodep->name(), nullptr, nullptr}},
+                false});
+        }
+        if (extendable) enclosingp->addMembersp(newCovergroupFactory(nodep, instName));
 
         // Clocking event: unlink before deleteTree, attach as AstCovergroup child on class
         if (AstSenTree* const eventp = nodep->eventp()) {
@@ -1525,15 +1634,30 @@ class LinkParseVisitor final : public VNVisitor {
         newFuncp->isConstructor(true);
         newFuncp->dtypep(cgClassp->dtypep());
         cgClassp->addMembersp(newFuncp);
+        // An extendable covergroup is constructed without arguments, then initialized with them,
+        // building its model in a virtual method that a derived covergroup overrides
+        AstFunc* bodyFuncp = newFuncp;
+        AstFunc* initFuncp = newFuncp;
+        if (extendable) {
+            bodyFuncp = newCovergroupHook(cgClassp, "__Vcgbuild");
+            if (!nodep->isExtends()) {
+                initFuncp = new AstFunc{nodep->fileline(), "__Vcginit"};
+                initFuncp->classMethod(true);
+                initFuncp->addStmtsp(
+                    (new AstTaskRef{nodep->fileline(), "__Vcgbuild"})->makeStmt());
+                cgClassp->addMembersp(initFuncp);
+            }
+        }
 
         // Add all boilerplate covergroup methods (reads argsp/sampleArgsp from nodep)
-        createCovergroupMethods(cgClassp, newFuncp, nodep->argsp(), nodep->sampleArgsp());
+        createCovergroupMethods(cgClassp, initFuncp, nodep->argsp(), nodep->sampleArgsp(),
+                                extendable, nodep->isExtends());
 
         // Detach membersp (coverage body) and use as declarations of the constructor, after its
         // arguments
         if (AstNode* const bodyp = nodep->membersp()) {
             bodyp->unlinkFrBackWithNext();
-            newFuncp->addDeclsp(bodyp);
+            bodyFuncp->addDeclsp(bodyp);
         }
 
         // Replace AstCovergroup with AstClass and process the new class normally.
@@ -1542,7 +1666,7 @@ class LinkParseVisitor final : public VNVisitor {
         VL_RESTORER(m_coverpointNum);
         VL_RESTORER_CLEAR(m_coverpoints);
         m_coverpointNum = 0;
-        for (const AstNode* const declp : newFuncp->declspList()) {
+        for (const AstNode* const declp : bodyFuncp->declspList()) {
             if (const AstCoverpoint* const pointp = VN_CAST(declp, Coverpoint)) {
                 m_coverpoints.emplace(coverpointName(pointp), pointp);
             }

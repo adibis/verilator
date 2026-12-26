@@ -1,0 +1,15 @@
+%Error: t/t_covergroup_extends_bad.v:12:3: 'covergroup extends' of 'cg_outside' outside a derived class, but it extends a covergroup of a base class (IEEE 1800-2023 19.4.1).
+   12 |   covergroup extends cg_outside;   
+      |   ^~~~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_covergroup_extends_bad.v:16:5: 'covergroup extends' of 'cg_empty' outside a derived class, but it extends a covergroup of a base class (IEEE 1800-2023 19.4.1).
+   16 |     covergroup extends cg_empty;   
+      |     ^~~~~~~~~~
+%Error: t/t_covergroup_extends_bad.v:30:5: 'covergroup extends' of 'g2', but no base class has a covergroup of the name (IEEE 1800-2023 19.4.1).
+   30 |     covergroup extends g2;   
+      |     ^~~~~~~~~~
+%Error: t/t_covergroup_extends_bad.v:30:5: Can't find definition of variable: 'g2'
+                                         : ... Suggested alternative: 'g1'
+   30 |     covergroup extends g2;   
+      |     ^~~~~~~~~~
+%Error: Exiting due to

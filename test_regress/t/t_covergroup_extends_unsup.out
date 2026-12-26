@@ -1,0 +1,17 @@
+%Warning-COVERIGN: t/t_covergroup_extends_unsup.v:25:3: Unsupported: 'covergroup extends' in a parameterized class, or a class extending one
+   25 |   covergroup extends g1;   
+      |   ^~~~~~~~~~
+                   ... For warning description see https://verilator.org/warn/COVERIGN?v=latest
+                   ... Use "/* verilator lint_off COVERIGN */" and lint_on around source to disable this message.
+%Warning-COVERIGN: t/t_covergroup_extends_unsup.v:42:3: Unsupported: 'covergroup extends' in a parameterized class, or a class extending one
+   42 |   covergroup extends g2;   
+      |   ^~~~~~~~~~
+%Warning-COVERIGN: t/t_covergroup_extends_unsup.v:61:25: Unsupported: 'get_inst_coverage' of coverpoint or cross 'cv' of a covergroup that 'covergroup extends' extends; it is of the base's model
+                                                       : ... note: In instance 't'
+   61 |     $display("%f", o.g1.cv.get_inst_coverage());
+      |                         ^~
+%Warning-COVERIGN: t/t_covergroup_extends_unsup.v:15:8: Unsupported: base cross 'x' over a coverpoint the derived covergroup overrides; cross ignored
+                                                      : ... note: In instance 't'
+   15 |     x: cross cv, cw;
+      |        ^~~~~
+%Error: Exiting due to

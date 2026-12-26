@@ -119,6 +119,7 @@ class V3Global final {
     bool m_useParallelBuild = false;  // Use parallel build for model
     bool m_useRandSequence = false;  // Has `randsequence`
     bool m_useCovergroup = false;  // Has covergroup declarations
+    std::unordered_set<std::string> m_extendedCovergroups;  // Names 'covergroup extends' extends
     bool m_useRandomizeMethods = false;  // Need to define randomize() class methods
     bool m_hasPrintedObjects = false;  // Design has format args printed with to_string()
     bool m_hasProgramInitial = false;  // Has a 'program' initial
@@ -227,6 +228,11 @@ public:
     void useRandSequence(bool flag) { m_useRandSequence = flag; }
     bool useCovergroup() const { return m_useCovergroup; }
     void useCovergroup(bool flag) { m_useCovergroup = flag; }
+    void addExtendedCovergroup(const std::string& name) { m_extendedCovergroups.insert(name); }
+    bool hasExtendedCovergroups() const { return !m_extendedCovergroups.empty(); }
+    bool isExtendedCovergroup(const std::string& name) const {
+        return m_extendedCovergroups.count(name);
+    }
     bool useRandomizeMethods() const { return m_useRandomizeMethods; }
     void useRandomizeMethods(bool flag) { m_useRandomizeMethods = flag; }
     bool hasPrintedObjects() const { return m_hasPrintedObjects; }

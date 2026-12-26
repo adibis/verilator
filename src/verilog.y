@@ -7109,9 +7109,13 @@ covergroup_declaration<nodep>:  // ==IEEE: covergroup_declaration
         |        yCOVERGROUP yEXTENDS idAny ';'
         /*cont*/     coverage_spec_or_optionListE
         /*cont*/ yENDGROUP endLabelE
-                        { $$ = nullptr;
-                          BBUNSUP($1, "Unsupported: covergroup inheritance (extends)");
-                          DEL($5); }
+                        { AstCovergroup* const cgp
+                              = new AstCovergroup{$<fl>1, *$3, nullptr, nullptr, $5, nullptr};
+                          cgp->isExtends(true);
+                          v3Global.addExtendedCovergroup(*$3);
+                          PARSEP->importIfInStd($<fl>1, "std");
+                          $$ = cgp;
+                          GRAMMARP->endLabel($<fl>7, $$, $7); }
         ;
 
 cgPortListE<nodep>:
@@ -8169,15 +8173,15 @@ class_item<nodep>:                      // ==IEEE: class_item
         |       timeunits_declaration                   { $$ = $1; }
         |       covergroup_declaration
                         {
-                          if ($1) {
-                              // Also declares an instance variable, of the covergroup's type
+                          // Also declares an instance variable, unless one of a base class's
+                          if ($1 && !VN_AS($1, Covergroup)->isExtends()) {
                               AstVar* const newp = new AstVar{$1->fileline(), VVarType::VAR,
                                   $1->name(), VFlagChildDType{},
                                   new AstRefDType($1->fileline(), $1->name())};
                               newp->embeddedCovergroup(true);
                               $$ = addNextNull($1, newp);
                           } else {
-                              $$ = nullptr;
+                              $$ = $1;
                           }
                         }
         //                      // local_parameter_declaration under parameter_declaration
