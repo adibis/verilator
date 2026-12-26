@@ -24,6 +24,8 @@ typedef struct packed {
   bit r;
 } preg_t;
 
+typedef struct {rand bit [7:0] a[2];} arr_t;
+
 module t;
   class item;
     rand bit [3:0] mode;
@@ -53,6 +55,8 @@ module t;
     rand bit px;
     rand reg_t cfg[3];
     rand preg_t pcfg[3];
+    rand arr_t sa;
+    rand bit [7:0] sz;
 
     constraint c_pdata {
       foreach (pdata[i]) {
@@ -73,6 +77,12 @@ module t;
         solve px before pcfg[i].w, pcfg[i].r;
         solve pcfg[i].l before pcfg[i].x;
       }
+    }
+
+    // Element of an unpacked-array member of a struct
+    constraint c_sa {
+      sz == sa.a[1];
+      solve sa.a[1] before sz;
     }
   endclass
 
@@ -99,6 +109,7 @@ module t;
       foreach (pkt.pdata[i]) begin
         `checkd(pkt.pdata[i] inside {8'h10, 8'h20, 8'h30, 8'h40, 8'h50}, 1);
       end
+      `checkh(pkt.sz, pkt.sa.a[1]);
     end
 
     // Test: solve...before with static array index (non-foreach)

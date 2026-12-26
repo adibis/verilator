@@ -514,6 +514,9 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (!selp) selp = VN_CAST(exprp, AssocSel);
         if (selp) {
             // arr[i] -> dynamic name
+            if (VN_IS(selp->fromp(), StructSel)) {
+                return newElementNamep(fl, buildNamePrefix(fl, selp->fromp()), selp->bitp());
+            }
             std::string baseName;
             if (const AstVarRef* const vp = VN_CAST(selp->fromp(), VarRef)) {
                 baseName = vp->name();
