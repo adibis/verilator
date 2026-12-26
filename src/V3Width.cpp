@@ -403,6 +403,7 @@ class WidthVisitor final : public VNVisitor {
     AstProperty* m_propertyp = nullptr;  // Current property
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
+    const AstCoverCross* m_crossp = nullptr;  // Current cross
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
@@ -2615,6 +2616,8 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->valuep(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstCoverCross* nodep) override {
+        VL_RESTORER(m_crossp);
+        m_crossp = nodep;
         userIterateAndNext(nodep->itemsp(), nullptr);
         if (nodep->iffp()) iterateCheckBool(nodep, "iff condition", nodep->iffp(), BOTH);
         userIterateAndNext(nodep->optionsp(), nullptr);
@@ -2735,15 +2738,76 @@ class WidthVisitor final : public VNVisitor {
         // Each cross item has the type of its coverpoint (IEEE 1800-2023 19.6.1.3)
         userIterateAndNext(nodep->varsp(), nullptr);
         widthCoverFilter(nodep->filterp(), "Cross bin");
-        if (AstNodeExpr* const countp = nodep->countp()) {
-            if (VN_IS(countp, Unbounded)) {
-                countp->dtypeSetInt();  // 'matches $'
-            } else {
-                // The count of 'matches' is self-determined, which V3Covergroup checks once folded
-                userIterateAndNext(countp, WidthVP{SELF, BOTH}.p());
-                V3Const::constifyEdit(nodep->countp());  // countp may change
-            }
+        widthCrossCount(nodep->countp());
+    }
+    // The count of 'matches' is self-determined, which V3Covergroup checks once folded
+    void widthCrossCount(AstNodeExpr* countp) {
+        if (!countp) return;
+        if (VN_IS(countp, Unbounded)) {
+            countp->dtypeSetInt();  // 'matches $'
+        } else {
+            V3Const::constifyEdit(userIterateSubtreeReturnEdits(countp, WidthVP{SELF, BOTH}.p()));
         }
+    }
+    void visit(AstCoverCrossSet* nodep) override {
+        // The bin tuples holding a value tuple: of each, those whose bins of the cross items hold
+        // its values, which are constants (IEEE 1800-2023 19.6.1.4)
+        UASSERT_OBJ(m_crossp, nodep, "Cross bin set expression outside a cross");
+        widthCrossCount(nodep->countp());
+        const auto inOrder = [](const AstPatternItem* itemp) {
+            return !itemp->keyp() && !itemp->repp() && !itemp->isDefault();
+        };
+        const size_t items = m_crossp->itemspList().size();
+        bool supported = true;
+        AstNode* selectp = nullptr;
+        for (const AstPatternItem* const tuplep : nodep->patternp()->itemspList()) {
+            AstPattern* const valuesp = VN_CAST(tuplep->lhssp(), Pattern);
+            bool tuple = valuesp && inOrder(tuplep);
+            if (tuple) {
+                for (const AstPatternItem* const valuep : valuesp->itemspList()) {
+                    tuple = tuple && inOrder(valuep);
+                }
+            }
+            if (!tuple) {
+                tuplep->v3warn(COVERIGN, "Unsupported: cross bin set expression element other "
+                                         "than a value tuple '{...} of values in order");
+                supported = false;
+                break;
+            }
+            if (valuesp->itemspList().size() != items) {
+                valuesp->v3error("Value tuple of " << valuesp->itemspList().size()
+                                                   << " values in a set expression of cross "
+                                                   << m_crossp->prettyNameQ() << " of " << items
+                                                   << " items (IEEE 1800-2023 19.6.1.4)");
+                supported = false;
+                continue;
+            }
+            AstNode* andp = nullptr;
+            const AstNode* itemp = m_crossp->itemsp();
+            for (AstPatternItem* const valuep : valuesp->itemspList()) {
+                widthCovergroupRanges(valuep->lhssp(), 0);
+                if (!VN_IS(valuep->lhssp(), Const)) {
+                    valuep->v3warn(COVERIGN, "Unsupported: non-constant value in cross bin set "
+                                             "expression");
+                    supported = false;
+                }
+                FileLine* const fl = valuep->fileline();
+                AstNode* const binsofp
+                    = new AstCoverBinsof{fl, new AstCoverpointRef{fl, itemp->name()}, false,
+                                         valuep->lhssp()->unlinkFrBack()};
+                andp = andp ? new AstCoverCrossSelect{fl, andp, binsofp, false} : binsofp;
+                itemp = itemp->nextp();
+            }
+            selectp
+                = selectp ? new AstCoverCrossSelect{nodep->fileline(), selectp, andp, true} : andp;
+        }
+        pushDeletep(nodep->patternp()->unlinkFrBack());
+        if (!supported) {
+            if (selectp) VL_DO_DANGLING(selectp->deleteTree(), selectp);
+            return;
+        }
+        nodep->selectp(selectp);
+        userIterateAndNext(nodep->selectp(), nullptr);
     }
     // A 'with' filter is true for a nonzero value (IEEE 1800-2023 12.4), of a type assignment
     // compatible with an integral type (19.5.1.1); 'whatp' names its bins

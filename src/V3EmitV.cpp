@@ -598,6 +598,14 @@ class EmitVBaseVisitorConst VL_NOT_FINAL : public VNVisitorConst {
             puts(")");
         }
     }
+    void visit(AstCoverCrossSet* nodep) override {
+        iterateConstNull(nodep->patternp());
+        iterateConstNull(nodep->selectp());
+        if (nodep->countp()) {
+            puts(" matches ");
+            iterateConst(nodep->countp());
+        }
+    }
     void visit(AstCoverpointRef* nodep) override {
         putfs(nodep, nodep->verilogIdent());
         iterateConstNull(nodep->exprp());

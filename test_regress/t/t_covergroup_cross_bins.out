@@ -40,6 +40,53 @@ t.cg_overlap.cx.combined [cross]: 8
 t.cg_overlap.cx.entire [cross]: 8
 t.cg_overlap.cx.forbidden [illegal,cross]: 0
 t.cg_overlap.cx.ignored [ignore,cross]: 4
+t.cg_set.cp_a.x[0]: 4
+t.cg_set.cp_a.x[1]: 4
+t.cg_set.cp_a.x[2]: 4
+t.cg_set.cp_a.x[3]: 4
+t.cg_set.cp_b.y[0]: 4
+t.cg_set.cp_b.y[1]: 4
+t.cg_set.cp_b.y[2]: 4
+t.cg_set.cp_b.y[3]: 4
+t.cg_set.cx.<x[0],y[1]> [cross]: 1
+t.cg_set.cx.<x[0],y[2]> [cross]: 1
+t.cg_set.cx.<x[0],y[3]> [cross]: 1
+t.cg_set.cx.<x[1],y[0]> [cross]: 1
+t.cg_set.cx.<x[1],y[3]> [cross]: 1
+t.cg_set.cx.<x[2],y[0]> [cross]: 1
+t.cg_set.cx.<x[2],y[1]> [cross]: 1
+t.cg_set.cx.<x[2],y[2]> [cross]: 1
+t.cg_set.cx.<x[3],y[1]> [cross]: 1
+t.cg_set.cx.<x[3],y[2]> [cross]: 1
+t.cg_set.cx.<x[3],y[3]> [cross]: 1
+t.cg_set.cx.either [cross]: 2
+t.cg_set.cx.matched [cross]: 1
+t.cg_set.cx.one [cross]: 2
+t.cg_set_dynamic.cp_a.ignored [ignore]: 0
+t.cg_set_dynamic.cp_a.x[0]: 4
+t.cg_set_dynamic.cp_a.x[1]: 4
+t.cg_set_dynamic.cp_a.x[2]: 4
+t.cg_set_dynamic.cp_a.x[3]: 4
+t.cg_set_dynamic.cp_b.y[0]: 4
+t.cg_set_dynamic.cp_b.y[1]: 4
+t.cg_set_dynamic.cp_b.y[2]: 4
+t.cg_set_dynamic.cp_b.y[3]: 4
+t.cg_set_dynamic.cx.<x[0],y[0]> [cross]: 1
+t.cg_set_dynamic.cx.<x[0],y[1]> [cross]: 1
+t.cg_set_dynamic.cx.<x[0],y[2]> [cross]: 1
+t.cg_set_dynamic.cx.<x[0],y[3]> [cross]: 1
+t.cg_set_dynamic.cx.<x[1],y[0]> [cross]: 1
+t.cg_set_dynamic.cx.<x[1],y[1]> [cross]: 1
+t.cg_set_dynamic.cx.<x[1],y[3]> [cross]: 1
+t.cg_set_dynamic.cx.<x[2],y[0]> [cross]: 1
+t.cg_set_dynamic.cx.<x[2],y[1]> [cross]: 1
+t.cg_set_dynamic.cx.<x[2],y[2]> [cross]: 1
+t.cg_set_dynamic.cx.<x[2],y[3]> [cross]: 1
+t.cg_set_dynamic.cx.<x[3],y[1]> [cross]: 1
+t.cg_set_dynamic.cx.<x[3],y[2]> [cross]: 1
+t.cg_set_dynamic.cx.<x[3],y[3]> [cross]: 1
+t.cg_set_dynamic.cx.filtered [cross]: 1
+t.cg_set_dynamic.cx.one [cross]: 2
 t.cg_static_cross.cp_a.auto_0: 4
 t.cg_static_cross.cp_a.auto_1: 4
 t.cg_static_cross.cp_b.auto_0: 4

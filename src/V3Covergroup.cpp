@@ -3567,11 +3567,28 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             itemCall(fl, cxp, VCMethod::COVERGROUP_CROSS_WITH_END)->makeStmt());
     }
 
+    // The selection of a cross bin set expression, null if unsupported (IEEE 1800-2023 19.6.1.4)
+    static AstNode* crossSetSelection(const AstCoverCrossSet* setp) {
+        const AstNodeExpr* const countp = setp->countp();
+        if (!countp) return setp->selectp();
+        if (!checkCount(countp, "Cross bin 'matches' count", "19.6.1.2")) return nullptr;
+        const AstConst* const constp = VN_CAST(countp, Const);
+        if (constp && constCount(constp) == 1) return setp->selectp();
+        countp->v3warn(COVERIGN, "Unsupported: cross bin set expression 'matches' count other "
+                                 "than 1");
+        return nullptr;
+    }
+
     bool generateRuntimeSelection(AstNode* nodep, const AstCoverCrossBin* binp,
                                   AstCoverCross* crossp, AstVar* cxp,
                                   const std::vector<AstVar*>& cpVars,
                                   const std::map<string, uint32_t>& dimensions) {
         FileLine* const fl = nodep->fileline();
+        if (const AstCoverCrossSet* const setp = VN_CAST(nodep, CoverCrossSet)) {
+            AstNode* const selectp = crossSetSelection(setp);
+            return selectp
+                   && generateRuntimeSelection(selectp, binp, crossp, cxp, cpVars, dimensions);
+        }
         if (const AstCoverCrossRef* const refp = VN_CAST(nodep, CoverCrossRef)) {
             if (!checkCrossRef(refp, crossp)) return false;
             m_constructorp->addStmtsp(
@@ -3708,6 +3725,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     }
 
     CrossSelection crossSelection(AstNode* nodep, CrossSelectionContext& ctx) {
+        if (const AstCoverCrossSet* const setp = VN_CAST(nodep, CoverCrossSet)) {
+            AstNode* const selectp = crossSetSelection(setp);
+            if (!selectp) {
+                ctx.valid = false;
+                return {};
+            }
+            return crossSelection(selectp, ctx);
+        }
         if (const AstCoverCrossRef* const refp = VN_CAST(nodep, CoverCrossRef)) {
             if (!checkCrossRef(refp, ctx.crossp)) {
                 ctx.valid = false;

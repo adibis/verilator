@@ -171,6 +171,55 @@ module t (
   cg_three three_cov = new;
   cg_zero_product zero_cov = new;
 
+  // A set expression selects the bin tuples holding one of its value tuples (IEEE 1800-2023
+  // 19.6.1.4), in cg_set_dynamic of a coverpoint whose excluded value gives its bins to the runtime
+  localparam bit [2:0] THREE = 3;
+  covergroup cg_set with function sample (bit [2:0] a, bit [1:0] b);
+    cp_a: coverpoint a {
+      bins x[] = {[0 : 3]};
+    }
+    cp_b: coverpoint b {
+      bins y[] = {[0 : 3]};
+    }
+    cx: cross cp_a, cp_b{
+      bins one = '{'{1, 2}, '{THREE, 0}};
+      bins matched = '{'{0, 0}, '{1, 1}} matches 1 && binsof (cp_a) intersect {1};
+      bins either = '{'{2, 3}} || ('{'{0, 0}});
+      bins outside = '{'{7, 0}};  // 7 is in no bin of cp_a, so no bin tuple holds it
+      // verilog_format: off
+      // verilator lint_off COVERIGN
+      bins counted = '{'{1, 0}} matches 2;
+      // verilator lint_on COVERIGN
+      // verilog_format: on
+    }
+  endgroup
+  covergroup cg_set_dynamic with function sample (bit [2:0] a, bit [1:0] b);
+    cp_a: coverpoint a {
+      bins x[] = {[0 : 3]};
+      ignore_bins ignored = {4};
+    }
+    cp_b: coverpoint b {
+      bins y[] = {[0 : 3]};
+    }
+    cx: cross cp_a, cp_b{
+      bins one = '{'{1, 2}, '{THREE, 0}};
+      bins filtered = '{'{1, 2}, '{3, 0}} with (cp_a > 1);
+    }
+  endgroup
+  cg_set set_cov = new;
+  cg_set_dynamic set_dynamic_cov = new;
+  initial begin
+    // Each value tuple once: one holds 2, matched 1, either 2, filtered 1
+    for (int a = 0; a < 4; ++a) begin
+      for (int b = 0; b < 4; ++b) begin
+        set_cov.sample(3'(a), 2'(b));
+        set_dynamic_cov.sample(3'(a), 2'(b));
+      end
+    end
+    `checkr(set_cov.get_inst_coverage(), 100.0);
+    `checkr(set_dynamic_cov.get_inst_coverage(), 100.0);
+  end
+
   always @(posedge clk) begin
     if (cyc < 8) begin
       order_cov.sample(2'(cyc / 2), 1'(cyc), cyc < 6 && 1'(cyc));

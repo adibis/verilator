@@ -39,6 +39,8 @@ module t;
       bins duplicate = binsof (cp_b);
       bins nonconstant = binsof (cp_a) intersect {limit_value};
       bins wrong_with = missing with (cp_a == cp_b);
+      bins set_counted = '{'{1, 0}} matches 2;
+      bins set_zero_count = '{'{1, 0}} matches 0;
     }
     // A filter has one candidate of a repeated cross item
     repeated: cross cp_a, cp_a{

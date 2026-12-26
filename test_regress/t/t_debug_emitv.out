@@ -1405,6 +1405,12 @@ module t;
             bins every = (cx_select with ((cp_y == 
                                            32'sh0)) matches 
                           $);
+            bins listed = ((binsof(cp_x) intersect {
+                            32'sh1} && binsof(cp_y) intersect {
+                            32'sh0}) || (binsof(cp_x) intersect {
+                                         32'sh0} && 
+                                         binsof(cp_y) intersect {
+                                         32'sh1})) matches 32'sh1;
             ignore_bins ignored = binsof(cp_x.x0) iff (
                                                        cg_sig[0]);
             illegal_bins forbidden = binsof(cp_y.y1);

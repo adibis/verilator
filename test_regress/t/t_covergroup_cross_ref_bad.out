@@ -53,4 +53,12 @@
                                             : ... note: In instance 't'
    41 |       bins wrong_with = missing with (cp_a == cp_b);
       |                         ^~~~~~~
+%Warning-COVERIGN: t/t_covergroup_cross_ref_bad.v:42:45: Unsupported: cross bin set expression 'matches' count other than 1
+                                                       : ... note: In instance 't'
+   42 |       bins set_counted = '{'{1, 0}} matches 2;
+      |                                             ^
+%Error: t/t_covergroup_cross_ref_bad.v:43:48: Cross bin 'matches' count must be >= 1, got 0 (IEEE 1800-2023 19.6.1.2)
+                                            : ... note: In instance 't'
+   43 |       bins set_zero_count = '{'{1, 0}} matches 0;
+      |                                                ^
 %Error: Exiting due to

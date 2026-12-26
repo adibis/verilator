@@ -7599,6 +7599,8 @@ select_expression<nodep>:  // ==IEEE: select_expression
         //                      // IEEE: cross_set_expression yMATCHES integer_covergroup_expression
         |       idAny '(' list_of_argumentsE ')' yMATCHES expr %prec yP_ANDAND
                         { $$ = nullptr; BBCOVERIGN($<fl>1, "Unsupported: function call in coverage select expression"); DEL($3, $6); }
+        |       assignment_pattern yMATCHES expr %prec yP_ANDAND
+                        { $$ = new AstCoverCrossSet{$<fl>1, $1, $3}; }
         |       select_expression yP_ANDAND select_expression
                         { $$ = new AstCoverCrossSelect{$2, $1, $3, false}; }
         |       select_expression yP_OROR   select_expression
@@ -7634,6 +7636,7 @@ select_expression_r<nodep>:
         //UNSUP  cgexpr  { $$ = nullptr; BBCOVERIGN($1, "Ignoring unsupported: coverage select expression"); }
         //
         //                      // IEEE: cross_set_expression [ yMATCHES integer_covergroup_expression ]
+        |       assignment_pattern                      { $$ = new AstCoverCrossSet{$<fl>1, $1, nullptr}; }
         //UNSUP  cgexpr    {..}
         //UNSUP                 // Below are all removed
         |       idAny '(' list_of_argumentsE ')'

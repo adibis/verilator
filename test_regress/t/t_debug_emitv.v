@@ -700,6 +700,7 @@ module t (/*AUTOARG*/
       bins paired = binsof (cp_x) with (cp_x != 0 && cp_y == 0);  // 'with' filter of bin tuples
       bins counted = binsof (cp_x) with (cp_x != 0) matches 2;  // Of 2 value tuples
       bins every = cx_select with (cp_y == 0) matches $;  // Of all value tuples
+      bins listed = '{'{1, 0}, '{0, 1}} matches 1;  // Bin tuples of the value tuples
       ignore_bins ignored = binsof (cp_x.x0) iff (cg_sig[0]);
       illegal_bins forbidden = binsof (cp_y.y1);
     }

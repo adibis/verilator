@@ -1267,6 +1267,20 @@ public:
         return m_isOr == VN_DBG_AS(samep, CoverCrossSelect)->m_isOr;
     }  // LCOV_EXCL_STOP
 };
+class AstCoverCrossSet final : public AstNode {
+    // A cross bin set expression: the bin tuples holding enough of its value tuples, one or as
+    // many as a 'matches' clause gives (IEEE 1800-2023 19.6.1.4)
+    // @astgen op1 := patternp : Optional[AstPattern]  // The value tuples, until V3Width
+    // @astgen op2 := selectp : Optional[AstNode]  // From V3Width; null if unsupported
+    // @astgen op3 := countp : Optional[AstNodeExpr]  // Of 'matches', AstUnbounded for '$'
+public:
+    AstCoverCrossSet(FileLine* fl, AstPattern* patternp, AstNodeExpr* countp)
+        : ASTGEN_SUPER_CoverCrossSet(fl) {
+        this->patternp(patternp);
+        this->countp(countp);
+    }
+    ASTGEN_MEMBERS_AstCoverCrossSet;
+};
 class AstCoverCrossWith final : public AstNode {
     // The bin tuples of a cross-bin selection with enough value tuples for which a 'with' filter
     // is true: one, or as many as a 'matches' clause gives (IEEE 1800-2023 19.6.1.2)
