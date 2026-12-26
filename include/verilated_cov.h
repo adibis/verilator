@@ -208,6 +208,8 @@ public:
                   VerilatedCovWeightFunc weightFuncp) VL_MT_SAFE;
     // _insert2: Set default filename and line number
     void _insertf(const char* filename, int lineno) VL_MT_SAFE;
+    // Make room for about 'count' items about to be inserted, each with values of its own
+    void _reserve(uint32_t count) VL_MT_SAFE;
     // _insert3: Set parameters
     // We could have just the maximum argument version, but this compiles
     // much slower (nearly 2x) than having smaller versions also.  However

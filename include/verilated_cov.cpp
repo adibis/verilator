@@ -282,6 +282,16 @@ public:
         for (const VerilatedCovImpItem* const itemp : m_items) itemp->zero();
     }
 
+    void reserve(uint32_t count) VL_MT_SAFE_EXCLUDES(m_mutex) {
+        // An item's own values, such as its hier and bin names, are new to the index
+        static constexpr size_t VALUES_PER_ITEM = 3;
+        const VerilatedLockGuard lock{m_mutex};
+        const size_t needed = m_valueIndexes.size() + VALUES_PER_ITEM * count;
+        // Grow at least as inserting would, and never shrink, which reserve() may do
+        if (needed > m_valueIndexes.bucket_count() * m_valueIndexes.max_load_factor()) {
+            m_valueIndexes.reserve(std::max(needed, 2 * m_valueIndexes.size()));
+        }
+    }
     // We assume there's always call to i/f/p in that order
     void inserti(VerilatedCovImpItem* itemp) VL_MT_SAFE_EXCLUDES(m_mutex) {
         const VerilatedLockGuard lock{m_mutex};
@@ -474,6 +484,7 @@ void VerilatedCovContext::_inserti(uint32_t* itemp, const void* weightObjectp,
 void VerilatedCovContext::_insertf(const char* filename, int lineno) VL_MT_SAFE {
     impp()->insertf(filename, lineno);
 }
+void VerilatedCovContext::_reserve(uint32_t count) VL_MT_SAFE { impp()->reserve(count); }
 
 #ifndef DOXYGEN
 #define K(n) const char* key##n

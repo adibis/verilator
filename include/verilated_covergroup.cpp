@@ -1321,6 +1321,7 @@ void VlCoverpoint::registerBins(VerilatedCovContext* covcontextp, const char* pa
     const char* const threshKeyp = _vl_cov_score_key("thresh", m_atLeast);
     const char* const weightKeyp = _vl_cov_score_key("weight", itemWeight);
     const char* const groupWeightKeyp = _vl_cov_score_key("group_weight", groupWeight);
+    covcontextp->_reserve(binCount());
     for (uint32_t reported = 0; reported < binCount(); ++reported) {
         const uint32_t i = reportedBin(reported);
         const VlCovNamer& nm = namerFor(i);
@@ -1650,6 +1651,7 @@ void VlCoverCross::registerBins(VerilatedCovContext* covcontextp, const char* pa
     const char* const threshKeyp = _vl_cov_score_key("thresh", m_atLeast);
     const char* const weightKeyp = _vl_cov_score_key("weight", itemWeight);
     const char* const groupWeightKeyp = _vl_cov_score_key("group_weight", groupWeight);
+    covcontextp->_reserve(binCount());
     const uint32_t explicitCount
         = hasExplicitBins() ? static_cast<uint32_t>(m_explicitp->bins.size()) : 0;
     // Use the same indexed names for registration and the runtime read interface.
