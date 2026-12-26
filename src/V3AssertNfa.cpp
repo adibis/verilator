@@ -2170,7 +2170,9 @@ class SvaNfaLowering final {
                 = new AstSub{c.flp, new AstVarRef{c.flp, liveCountVarp, VAccess::READ}, outgoingp};
             AstNodeExpr* const oldAfterOutgoingp = afterOutgoingp->cloneTreePure(false);
             AstAdd* const nextLiveCountp = new AstAdd{c.flp, afterOutgoingp, incomingCountp};
-            if (storesCounts) {
+            // A one-slot fixed ring replaces a register, which neither warns nor passes on an
+            // overflow
+            if (storesCounts && !(vtxp->m_isFixedDelayRing && size == 1)) {
                 AstNodeExpr* const liveOverflowp
                     = new AstLt{c.flp, nextLiveCountp->cloneTreePure(false), oldAfterOutgoingp};
                 AstNodeExpr* const overflowp = orExprs(c.flp, incomingOverflowp, liveOverflowp);
@@ -2178,6 +2180,9 @@ class SvaNfaLowering final {
                 updateBodyp->addNext(writeIncomingp);
             } else {
                 VL_DO_DANGLING(oldAfterOutgoingp->deleteTree(), oldAfterOutgoingp);
+                if (incomingOverflowp) {
+                    VL_DO_DANGLING(incomingOverflowp->deleteTree(), incomingOverflowp);
+                }
             }
             // Cache the outgoing slot for the next index after the write. Reading after
             // writing also handles one-slot rings and two-slot range rings without alias cases.
@@ -2798,6 +2803,17 @@ public:
         std::vector<bool> ringNeedsMultiplicity(N);
         const bool countMatches = countsMatches(assertp);
         if (countMatches) {
+            // A register holds one thread. When each register delays one source, those that
+            // multiplicity reaches carry the count in a one-slot ring instead; a register with
+            // several inputs can join two paths of one thread. Registers stay where a dropped
+            // first_match or a throughout guard over-counts by what a lost thread offsets.
+            const auto isRegister
+                = [&](int i) { return vtx[i]->datap()->needsReg && !vtx[i]->m_delayRingSize; };
+            bool registersCarry = !assertp->user2();
+            for (int i = 0; i < N; ++i) {
+                if (isRegister(i) && vtx[i]->inEdges().size() > 1) registersCarry = false;
+                if (!vtx[i]->m_guardps.empty()) registersCarry = false;
+            }
             std::vector<bool> stateMayHaveMultiplicity(N);
             std::vector<int> multiplicityWork;
             for (int i = 0; i < N; ++i) {
@@ -2816,6 +2832,11 @@ public:
                 for (const V3GraphEdge& edger : vtx[multiplicityWork[wi]]->outEdges()) {
                     const SvaTransEdge& tedger = static_cast<const SvaTransEdge&>(edger);
                     const int ti = tedger.toVtxp()->color();
+                    if (registersCarry && isRegister(ti)) {
+                        vtx[ti]->m_delayRingSize = 1;
+                        vtx[ti]->m_isFixedDelayRing = true;
+                        vtx[ti]->datap()->needsReg = false;
+                    }
                     const bool isRing = vtx[ti]->m_delayRingSize;
                     if (isRing) ringNeedsMultiplicity[ti] = true;
                     // Match and reject sinks have no outgoing edges, so they stop naturally.
@@ -2986,11 +3007,16 @@ class AssertNfaFirstMatchVisitor final : public VNVisitor {
     // The NFA lowers the first_match that is the sequence of a cover sequence, which counts
     // the first match of each attempt (IEEE 1800-2023 16.9.8, 16.14.3). Any other first_match
     // is replaced with its operand.
+    // NODE STATE (claimed by V3AssertNfa::assertNfaAll)
+    //  AstCover::user2()   -> bool. A first_match of the cover sequence was replaced
+    AstCover* m_countingCoverp = nullptr;  // Cover sequence that counts matches
     const AstSFirstMatch* m_coverFirstMatchp = nullptr;  // first_match of the cover sequence
 
     void visit(AstCover* nodep) override {
+        VL_RESTORER(m_countingCoverp);
         VL_RESTORER(m_coverFirstMatchp);
         if (countsMatches(nodep)) {
+            m_countingCoverp = nodep;
             const AstNode* seqp = VN_AS(nodep->propp(), PropSpec)->propp();
             while (const AstSClocked* const clockedp = VN_CAST(seqp, SClocked)) {
                 seqp = clockedp->exprp();
@@ -3002,6 +3028,7 @@ class AssertNfaFirstMatchVisitor final : public VNVisitor {
     void visit(AstSFirstMatch* nodep) override {
         iterateChildren(nodep);
         if (nodep == m_coverFirstMatchp) return;
+        if (m_countingCoverp) m_countingCoverp->user2(true);
         nodep->replaceWith(nodep->exprp()->unlinkFrBack());
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
@@ -3592,6 +3619,7 @@ public:
 
 void V3AssertNfa::assertNfaAll(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":" << endl);
+    const VNUser2InUse user2InUse;
     { AssertNfaFirstMatchVisitor{nodep}; }
     { AssertNfaVisitor{nodep}; }
     V3Global::dumpCheckGlobalTree("assertnfa", 0, dumpTreeEitherLevel() >= 3);

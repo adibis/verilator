@@ -94,6 +94,34 @@ module t;
   // A one-slot ring retains both attempts until cycle 4, requiring self-loop feedback.
   cover sequence ((cyc <= 1) ##[2:$] (cyc == 4)) hit_unbounded_ring_multiplicity++;
 
+  // Attempts that pass a one-cycle delay on the same tick are each counted. With da at 80 and
+  // 81, the attempts at 80 and 81 both reach 82, then 83.
+  wire da = cyc == 80 || cyc == 81;
+  int hit_delay_together = 0;
+  int hit_delay_together_chain = 0;
+  cover sequence (da [* 1: 2] ##1 (cyc == 82)) hit_delay_together++;
+  cover sequence (da [* 1: 2] ##1 (cyc == 82) ##1 (cyc == 83)) hit_delay_together_chain++;
+  final begin
+    `checkd(hit_delay_together, 2);
+    `checkd(hit_delay_together_chain, 2);
+  end
+
+  // With the guard false at 86, the attempts at 80 and 81 match at 82, and the one at 85 does
+  // not match at 86. With db at 91 and 92, the attempt at 91 starts first_match at 92 and 93,
+  // and the one at 92 at 93, each first matching where it starts.
+  wire dg = cyc == 80 || cyc == 81 || cyc == 85;
+  wire dh = cyc == 82 || cyc == 86;
+  wire db = cyc == 91 || cyc == 92;
+  wire dc = cyc == 92 || cyc == 93;
+  int hit_delay_guarded = 0;
+  int hit_delay_first_match = 0;
+  cover sequence ((cyc != 86) throughout (dg [* 1: 2] ##1 dh)) hit_delay_guarded++;
+  cover sequence ((db [* 1: 2]) ##1 first_match(dc ##[0:1] dc)) hit_delay_first_match++;
+  final begin
+    `checkd(hit_delay_guarded, 2);
+    `checkd(hit_delay_first_match, 3);
+  end
+
   // Form 5: consecutive repetition, counted per end-of-match
   cover sequence (a [* 1]) hit_consrep_1++;
   cover sequence (a [* 1: 1]) hit_consrep_equal_range++;
