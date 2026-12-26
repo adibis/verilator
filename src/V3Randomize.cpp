@@ -2249,6 +2249,15 @@ class RandomizeVisitor final : public VNVisitor {
             UASSERT_OBJ(!appendStmtp, ftaskRefp, "Append path requires arg-form rand_mode");
             const RandomizeMode rmode = {.asUQuad = receiverp->user1()};
             UASSERT_OBJ(rmode.usesMode, ftaskRefp, "Failed to set usesMode");
+            // The getter only reads the mode. In a class method it stays a write: a process that
+            // calls the method is not woken by what the method reads.
+            if (!m_ftaskp || !m_ftaskp->classMethod()) {
+                if (AstNodeVarRef* const refp = VN_CAST(lhsp, NodeVarRef)) {
+                    refp->access(VAccess::READ);
+                } else {
+                    VN_AS(lhsp, MemberRef)->access(VAccess::READ);
+                }
+            }
             AstDynArraySel* const setp
                 = new AstDynArraySel{fl, lhsp, new AstConst{fl, rmode.index}};
             setp->dtypeSetUInt32();
