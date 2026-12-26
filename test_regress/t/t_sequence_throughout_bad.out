@@ -1,0 +1,22 @@
+%Error: t/t_sequence_throughout_bad.v:20:30: Guard of 'throughout' is a sequence, but must be an expression (IEEE 1800-2023 16.9.9)
+                                           : ... note: In instance 't'
+   20 |   assert property (x |-> ((a and b) throughout c));
+      |                              ^~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_sequence_throughout_bad.v:21:30: Guard of 'throughout' is a sequence, but must be an expression (IEEE 1800-2023 16.9.9)
+                                           : ... note: In instance 't'
+   21 |   assert property (x |-> ((a or b) throughout c));
+      |                              ^~
+%Error: t/t_sequence_throughout_bad.v:22:30: Guard of 'throughout' is a sequence, but must be an expression (IEEE 1800-2023 16.9.9)
+                                           : ... note: In instance 't'
+   22 |   assert property (x |-> ((a ##1 b) throughout c));
+      |                              ^~
+%Error: t/t_sequence_throughout_bad.v:23:27: Guard of 'throughout' is a sequence, but must be an expression (IEEE 1800-2023 16.9.9)
+                                           : ... note: In instance 't'
+   23 |   assert property (x |-> (s_seq throughout c));
+      |                           ^~~~~
+%Error: t/t_sequence_throughout_bad.v:24:27: Guard of 'throughout' is a sequence, but must be an expression (IEEE 1800-2023 16.9.9)
+                                           : ... note: In instance 't'
+   24 |   assert property (x |-> (s_bool throughout c));
+      |                           ^~~~~~
+%Error: Exiting due to

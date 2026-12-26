@@ -2408,6 +2408,13 @@ class WidthVisitor final : public VNVisitor {
             VL_RESTORER(m_underSExpr);
             m_underSExpr = false;
             iterateCheckBool(nodep, "lhsp", nodep->lhsp(), BOTH);
+            AstNodeExpr* const guardp = nodep->lhsp();
+            if (guardp->isMultiCycleSva() || VN_IS(guardp, SchemaRef)) {
+                guardp->v3error("Guard of 'throughout' is a sequence, but must be an expression"
+                                " (IEEE 1800-2023 16.9.9)");
+                guardp->replaceWith(new AstConst{guardp->fileline(), AstConst::BitFalse{}});
+                VL_DO_DANGLING(pushDeletep(guardp), guardp);
+            }
             m_underSExpr = true;
             iterate(nodep->rhsp());
             nodep->dtypeSetBit();
