@@ -2473,6 +2473,9 @@ class VlDeletable VL_NOT_FINAL {
 public:
     VlDeletable() = default;
     virtual ~VlDeletable() = default;
+    // VlDeleter took this object off its queue: true if the object must stay because it is
+    // referenced again after it is queued
+    virtual bool dequeued() { return false; }
 };
 
 //===================================================================
@@ -2520,18 +2523,25 @@ class VlClass VL_NOT_FINAL : public VlDeletable {
 
     // MEMBERS
     std::atomic<size_t> m_counter{1};  // Reference count for this object
+    std::atomic<bool> m_queued{false};  // In the deleter's queue, so not queued again
     VlDeleter* m_deleterp = nullptr;  // The deleter that will delete this object
 
     // METHODS
-    // Atomically increments the reference counter
-    void refCountInc() VL_MT_SAFE {
-        VL_DEBUG_IFDEF(assert(m_counter););  // If zero, we might have already deleted
-        ++m_counter;
-    }
-    // Atomically decrements the reference counter. Assuming VlClassRef semantics are sound, it
-    // should never get called at m_counter == 0.
+    // Atomically increments the reference counter. A method may reference its object again after
+    // the last reference to it is dropped, so the counter may be zero.
+    void refCountInc() VL_MT_SAFE { ++m_counter; }
+    // Atomically decrements the reference counter, queueing the object for deletion when no
+    // longer referenced. Assuming VlClassRef semantics are sound, it should never get called at
+    // m_counter == 0.
     void refCountDec() VL_MT_SAFE {
-        if (!--m_counter) m_deleterp->put(this);
+        // The exchange queues the object once, though threads drop references concurrently;
+        // deleteAll() runs after they finish, so it reads a counter no thread changes
+        if (!--m_counter && !m_queued.exchange(true)) m_deleterp->put(this);
+    }
+    // Let a later drop to zero queue the object again; true if it is referenced again
+    bool dequeued() override {
+        m_queued = false;
+        return m_counter != 0;
     }
 
 public:
@@ -2824,6 +2834,22 @@ public:
 
 template <typename T>  // T typically of type VlClassRef<x>
 inline T VL_NULL_CHECK(T t, const char* filename, int linenum) {
+    if (VL_UNLIKELY(!t)) Verilated::nullPointerError(filename, linenum);
+    return t;
+}
+/// Return a class handle after checking that it is not null, without counting a reference: as
+/// VlDeleter deletes objects only at the end of an evaluation, the object outlives the expression
+/// using the handle, unless a coroutine suspends in that expression (see VL_NULL_CHECK_RETAIN)
+template <typename T_Class>
+inline const VlClassRef<T_Class>& VL_NULL_CHECK(const VlClassRef<T_Class>& t, const char* filename,
+                                                int linenum) {
+    if (VL_UNLIKELY(!t)) Verilated::nullPointerError(filename, linenum);
+    return t;
+}
+/// Return a copy of a handle after checking that it is not null.  The copy of a class handle
+/// keeps the object alive while a coroutine suspends in the expression using it.
+template <typename T>
+inline T VL_NULL_CHECK_RETAIN(T t, const char* filename, int linenum) {
     if (VL_UNLIKELY(!t)) Verilated::nullPointerError(filename, linenum);
     return t;
 }

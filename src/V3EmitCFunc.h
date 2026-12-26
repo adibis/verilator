@@ -140,6 +140,7 @@ protected:
     const AstNodeModule* m_modp = nullptr;  // Current module being emitted
     const AstCFunc* m_cfuncp = nullptr;  // Current function being emitted
     bool m_instantiatesOwnProcess = false;  // Statement that instantiates its own process
+    bool m_inAwait = false;  // In a co_await statement, which a coroutine may suspend in
     // Current class's ClassPackage (or the class itself if it has none), or current ClassPackage
     const AstNodeModule* m_classOrPackagep = nullptr;
     string m_classOrPackageHash;  // Hash of class or package name
@@ -911,6 +912,8 @@ public:
         emitCCallArgs(nodep, "", m_cfuncp->needsVlProcess());
     }
     void visit(AstCAwait* nodep) override {
+        VL_RESTORER(m_inAwait);
+        m_inAwait = true;
         if (nodep->resultp()) {
             iterateConst(nodep->resultp());
             puts(" = ");
@@ -1776,7 +1779,8 @@ public:
         puts(nodep->nameProtect());
     }
     void visit(AstNullCheck* nodep) override {
-        putns(nodep, "VL_NULL_CHECK(");
+        // A handle used across a suspension keeps its object alive
+        putns(nodep, m_inAwait ? "VL_NULL_CHECK_RETAIN(" : "VL_NULL_CHECK(");
         iterateAndNextConstNull(nodep->lhsp());
         puts(", ");
         putsQuoted(protect(nodep->fileline()->filename()));

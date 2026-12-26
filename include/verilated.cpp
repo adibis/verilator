@@ -4789,7 +4789,10 @@ void VlDeleter::deleteAll() VL_EXCLUDES(m_mutex) VL_EXCLUDES(m_deleteMutex) VL_M
             std::swap(m_newGarbage, m_deleteNow);
             // m_mutex is unlocked here, so destructors can enqueue new objects
         }
-        for (VlDeletable* const objp : m_deleteNow) delete objp;
+        for (VlDeletable* const objp : m_deleteNow) {
+            // An object referenced again after it is queued stays until it is queued again
+            if (!objp->dequeued()) delete objp;
+        }
         m_deleteNow.clear();
         m_deleteMutex.unlock();
     }

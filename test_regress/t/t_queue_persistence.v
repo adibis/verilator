@@ -56,4 +56,47 @@ module t;
     $finish;
   end
 
+  class Cls;
+    int x;
+  endclass
+
+  // A ref argument to a member keeps the object alive while the task waits, after the last
+  // handle to it is gone
+  initial begin
+    Cls h;
+    Cls fresh[4];
+    h = new;
+    h.x = 2;
+    fork
+      func(h.x);
+    join_none
+    #50;
+    h = null;
+    #1;
+    foreach (fresh[i]) fresh[i] = new;
+    #69;
+    foreach (fresh[i]) `checkd(fresh[i].x, 0);
+  end
+
+  class Kept;
+    static Kept kept[$];
+    static Kept only;
+    int x;
+    function void keep();
+      only = null;
+      kept.push_back(this);
+    endfunction
+  endclass
+
+  // An object that its method references again, after the last handle to it is gone, stays alive
+  initial begin
+    Kept fresh[4];
+    Kept::only = new;
+    Kept::only.x = 3;
+    Kept::only.keep();
+    #1;
+    foreach (fresh[i]) fresh[i] = new;
+    `checkd(Kept::kept[0].x, 3);
+  end
+
 endmodule
