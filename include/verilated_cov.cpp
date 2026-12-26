@@ -31,7 +31,9 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 //=============================================================================
 // VerilatedCovConst
@@ -104,8 +106,8 @@ public:
 class VerilatedCovImp final : public VerilatedCovContext {
 private:
     // TYPES
-    using ValueIndexMap = std::map<const std::string, int>;
-    using IndexValueMap = std::map<int, std::string>;
+    using ValueIndexMap = std::unordered_map<std::string, int>;
+    using IndexValueMap = std::vector<const std::string*>;  // Keys of ValueIndexMap by index
     using ItemList = std::deque<VerilatedCovImpItem*>;
 
     // MEMBERS
@@ -139,8 +141,8 @@ private:
         if (iter != m_valueIndexes.end()) return iter->second;
         ++m_nextIndex;
         assert(m_nextIndex > 0);  // Didn't rollover
-        m_valueIndexes.emplace(value, m_nextIndex);
-        m_indexValues.emplace(m_nextIndex, value);
+        m_indexValues.resize(m_nextIndex + 1);
+        m_indexValues[m_nextIndex] = &m_valueIndexes.emplace(value, m_nextIndex).first->first;
         return m_nextIndex;
     }
     static bool legalKey(const std::string& key) VL_PURE {
@@ -209,7 +211,7 @@ private:
         for (int i = 0; i < VerilatedCovConst::MAX_KEYS; ++i) {
             if (itemp->m_keys[i] != VerilatedCovConst::KEY_UNDEF) {
                 // We don't compare keys, only values
-                const std::string val = m_indexValues[itemp->m_vals[i]];
+                const std::string& val = *m_indexValues[itemp->m_vals[i]];
                 if (std::string::npos != val.find(match)) {  // Found
                     return true;
                 }
@@ -379,8 +381,8 @@ public:
             for (int i = 0; i < VerilatedCovConst::MAX_KEYS; ++i) {
                 if (itemp->m_keys[i] != VerilatedCovConst::KEY_UNDEF) {
                     const std::string key
-                        = VerilatedCovKey::shortKey(m_indexValues[itemp->m_keys[i]]);
-                    const std::string val = m_indexValues[itemp->m_vals[i]];
+                        = VerilatedCovKey::shortKey(*m_indexValues[itemp->m_keys[i]]);
+                    const std::string& val = *m_indexValues[itemp->m_vals[i]];
                     if (key == VL_CIK_PER_INSTANCE) {
                         if (val != "0") per_instance = true;
                     }
