@@ -32,6 +32,33 @@ class FuncConstraintTest;
   endfunction
 endclass
 
+// A member of the rand sub-object returned by a call with a random argument keeps its solved value
+class Inner;
+  rand int x;
+endclass
+
+class FuncHandleTest;
+  rand Inner m;
+  rand bit [3:0] r;
+
+  function Inner get(bit [3:0] s);
+    return m;
+  endfunction
+
+  constraint handle_con {
+    get(
+        r
+    ).x dist {
+      5 := 9,
+      10 := 1
+    };
+  }
+
+  function new();
+    m = new;
+  endfunction
+endclass
+
 module t;
   FuncConstraintTest fct;
   int rand_ok;
@@ -50,6 +77,16 @@ module t;
       min_val = fct.get_min_value(fct.mask);
       max_val = fct.get_max_value(fct.mask);
       `check_range(fct.value, min_val, max_val)
+    end
+
+    begin
+      FuncHandleTest fht;
+      fht = new();
+      repeat (10) begin
+        rand_ok = fht.randomize();
+        `checkd(rand_ok, 1)
+        `checkd(fht.m.x inside {5, 10}, 1)
+      end
     end
 
     $write("*-* All Finished *-*\n");

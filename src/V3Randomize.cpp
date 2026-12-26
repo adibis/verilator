@@ -1945,9 +1945,11 @@ class RandomizeVisitor final : public VNVisitor {
                     const AstNode* const rootp
                         = const_cast<AstMemberRef*>(memberRefp)->baseFromp(true);
                     // Owns a sub-object constraint if the root is a class handle, or
-                    // an array/assoc/queue/unpacked array of class handles.
+                    // an array/assoc/queue/unpacked array of class handles, or a call with
+                    // random arguments, which is inlined into the handle it returns.
                     const AstVarRef* const refp = VN_CAST(rootp, VarRef);
                     if (refp && handleClassp(refp->varp())) owns = true;
+                    if (VN_IS(rootp, NodeFTaskRef) && rootp->user1()) owns = true;
                 }
             });
             return owns;
