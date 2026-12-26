@@ -926,6 +926,35 @@ class ConstraintExprVisitor final : public VNVisitor {
                && !AstClass::isClassRelated(m_classp, declClassp);
     }
 
+    // The class derived from this class that declares static varp, else nullptr
+    AstClass* derivedStaticClassp(const AstVar* varp) const {
+        AstClass* const declClassp = VN_CAST(varp->user2p(), Class);
+        if (!m_classp || !varp->lifetime().isStatic() || declClassp == m_classp) return nullptr;
+        return AstClass::isClassExtendedFrom(declClassp, m_classp) ? declClassp : nullptr;
+    }
+    // Whether this object is of class classp, a class derived from this class
+    AstExprStmt* newIsObjectOfp(FileLine* fl, AstClass* classp) {
+        AstClassRefDType* const thisDtp = new AstClassRefDType{fl, m_classp, nullptr};
+        v3Global.rootp()->typeTablep()->addTypesp(thisDtp);
+        AstClassRefDType* const dtp = new AstClassRefDType{fl, classp, nullptr};
+        v3Global.rootp()->typeTablep()->addTypesp(dtp);
+        AstVar* const handlep
+            = new AstVar{fl, VVarType::BLOCKTEMP, m_uniqueNames.get("__VobjectOf"), dtp};
+        AstCastDynamic* const castp = new AstCastDynamic{
+            fl, new AstThisRef{fl, thisDtp}, new AstVarRef{fl, handlep, VAccess::WRITE}};
+        AstVar* const isp = new AstVar{fl, VVarType::BLOCKTEMP, m_uniqueNames.get("__VobjectOf"),
+                                       castp->dtypep()};
+        AstBegin* const blockp
+            = new AstBegin{fl, m_uniqueNames.get("__VrandBlock"), nullptr, true};
+        for (AstVar* const varp : {handlep, isp}) {
+            varp->funcLocal(true);
+            varp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+            blockp->addDeclsp(varp);
+        }
+        blockp->addStmtsp(new AstAssign{fl, new AstVarRef{fl, isp, VAccess::WRITE}, castp});
+        return new AstExprStmt{fl, blockp, new AstVarRef{fl, isp, VAccess::READ}};
+    }
+
     AstBegin* getInitp(AstVar* const varp, const bool memberrefOrStructSel,
                        AstNodeModule* const classp) const {
         if (m_inlineInitBlockp) return m_inlineInitBlockp;
@@ -1374,8 +1403,19 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         VNRelinker relinker;
         nodep->unlinkFrBack(&relinker);
-        AstNodeExpr* const exprp
+        // A static of a derived class is a random variable of that class's objects only, so in
+        // another object it is state (IEEE 1800-2023 18.4)
+        AstClass* const derivedClassp
+            = m_inlineInitBlockp || memberRefp ? nullptr : derivedStaticClassp(varp);
+        AstNodeExpr* const statep
+            = derivedClassp ? getConstFormat(nodep->cloneTree(false)) : nullptr;
+        AstNodeExpr* exprp
             = createVarExprp(nodep, randMode, smtName, isGlobalConstrained, memberRefp, varp);
+        if (derivedClassp) {
+            exprp = new AstCond{varp->fileline(), newIsObjectOfp(varp->fileline(), derivedClassp),
+                                exprp, statep};
+            exprp->user1(true);  // Formatted
+        }
         relinker.relink(exprp);
 
         // Global / inline / class-level member-select refs key on the full path

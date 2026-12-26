@@ -172,6 +172,32 @@ class lineage_derived extends lineage_base;
   static rand bit [3:0] x;
 endclass
 
+// Test: a base class constraint reading static rand members of derived classes, which are
+// random variables of those classes' objects only
+typedef class reader_left;
+typedef class reader_right;
+class reader_base;
+  rand bit [6:0] y;
+  rand bit [6:0] z;
+  constraint c {
+    y == 7'(reader_left::a);
+    z == 7'(reader_right::b);
+  }
+endclass
+
+class reader_left extends reader_base;
+  static rand bit [6:0] a;
+  constraint c_left {a inside {[1 : 20]};}
+endclass
+
+class reader_right extends reader_base;
+  static rand bit [6:0] b;
+  constraint c_right {b inside {[30 : 50]};}
+endclass
+
+class reader_below extends reader_left;
+endclass
+
 // Test: a base class constraint on a static rand member reached by a derived class rand handle
 class handle_cfg;
   static rand bit [3:0] g;
@@ -330,6 +356,53 @@ module t;
         `checkd(ok, 1);
         `checkd(lineage_derived::x, 5);
         `checkd(ld.y, 5);
+      end
+    end
+
+    begin
+      automatic reader_base rb = new;
+      automatic reader_left rl = new;
+      automatic reader_right rr = new;
+      automatic reader_below rw = new;
+      automatic int ok;
+      for (int i = 0; i < 20; ++i) begin
+        reader_left::a = 7'(90 + i);
+        reader_right::b = 7'(60 + i);
+        ok = rb.randomize();
+        `checkd(ok, 1);
+        `checkd(rb.y, 7'(90 + i));
+        `checkd(rb.z, 7'(60 + i));
+        `checkd(reader_left::a, 7'(90 + i));
+        `checkd(reader_right::b, 7'(60 + i));
+        ok = rb.randomize() with {y != 0;};
+        `checkd(ok, 1);
+        `checkd(rb.y, 7'(90 + i));
+        reader_right::b = 7'(100 + i);
+        ok = rl.randomize();
+        `checkd(ok, 1);
+        `checkd(reader_left::a >= 1 && reader_left::a <= 20, 1);
+        `checkd(rl.y, reader_left::a);
+        `checkd(rl.z, 7'(100 + i));
+        `checkd(reader_right::b, 7'(100 + i));
+        reader_left::a = 7'(70 + i);
+        ok = rr.randomize();
+        `checkd(ok, 1);
+        `checkd(reader_right::b >= 30 && reader_right::b <= 50, 1);
+        `checkd(rr.z, reader_right::b);
+        `checkd(rr.y, 7'(70 + i));
+        `checkd(reader_left::a, 7'(70 + i));
+        reader_left::a = 7'(80 + i);
+        ok = rw.randomize();
+        `checkd(ok, 1);
+        `checkd(reader_left::a >= 1 && reader_left::a <= 20, 1);
+        `checkd(rw.y, reader_left::a);
+        rl.a.rand_mode(0);
+        reader_left::a = 7'(1 + i);
+        ok = rl.randomize();
+        rl.a.rand_mode(1);
+        `checkd(ok, 1);
+        `checkd(reader_left::a, 7'(1 + i));
+        `checkd(rl.y, 7'(1 + i));
       end
     end
 
