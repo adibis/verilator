@@ -26,6 +26,34 @@ t.cg_cross.ab.<auto_1,auto_0> [cross]: 0
 t.cg_cross.ab.<auto_1,auto_1> [cross]: 1
 t.cg_cross.b.auto_0: 1
 t.cg_cross.b.auto_1: 1
+t.cg_default_array.cp_auto.auto[0]: 9
+t.cg_default_array.cp_auto.auto[1]: 7
+t.cg_default_array.cp_signed.mid: 16
+t.cg_default_array.cp_signed.others[-2] [illegal]: 0
+t.cg_default_array.cp_signed.others[-3] [illegal]: 0
+t.cg_default_array.cp_signed.others[-4] [illegal]: 0
+t.cg_default_array.cp_signed.others[2] [illegal]: 0
+t.cg_default_array.cp_signed.others[3] [illegal]: 0
+t.cg_default_array.cp_sized.rest [default]: 7
+t.cg_default_array.cp_sized.sized[0]: 4
+t.cg_default_array.cp_sized.sized[1]: 5
+t.cg_default_array.cp_values.bad [illegal]: 0
+t.cg_default_array.cp_values.low: 4
+t.cg_default_array.cp_values.odd_high: 4
+t.cg_default_array.cp_values.others[10] [default]: 1
+t.cg_default_array.cp_values.others[14] [default]: 1
+t.cg_default_array.cp_values.others[4] [default]: 1
+t.cg_default_array.cp_values.others[5] [default]: 2
+t.cg_default_array.cp_values.others[7] [default]: 1
+t.cg_default_array.cp_values.others[8] [default]: 1
+t.cg_default_array.cp_values.overlap: 2
+t.cg_default_array.cp_values.rise: 1
+t.cg_default_array.cp_values.skip [ignore]: 1
+t.cg_default_array.cp_wide.rest [default]: 16
+t.cg_default_array.x_default.<low,mid> [cross]: 4
+t.cg_default_array.x_default.<odd_high,mid> [cross]: 4
+t.cg_default_array.x_default.<overlap,mid> [cross]: 2
+t.cg_default_array.x_default.<rise,mid> [cross]: 1
 t.cg_member.__Vcoverpoint0.auto_0: 1
 t.cg_member.__Vcoverpoint0.auto_1: 0
 t.cg_member.__Vcoverpoint1.auto_0: 0

@@ -121,6 +121,45 @@ module t;
   endgroup
   cg_others cg_others_inst = new;
 
+  // An array of default bins has a bin for each value in no other bin, named by the value
+  // (IEEE 1800-2023 19.5.1): none for a value of an ignore, illegal or wildcard bin, or of
+  // automatic bins, but one for a value of a transition bin, which holds sequences.  Like a
+  // default bin, it is in no cross (IEEE 1800-2023 19.6).
+  covergroup cg_default_array with function sample (bit [3:0] value, bit signed [2:0] svalue);
+    cp_values: coverpoint value {
+      bins low = {[0 : 3]};
+      bins overlap = {[1 : 2]};
+      wildcard bins odd_high = {4'b1??1};
+      ignore_bins skip = {6};
+      illegal_bins bad = {12};
+      bins rise = (4 => 5);
+      bins others[] = default;
+    }
+    cp_signed: coverpoint svalue {
+      bins mid = {[-1 : 1]};
+      illegal_bins others[] = default;
+    }
+    cp_auto: coverpoint value {
+      bins auto[2];
+      bins none[] = default;
+    }
+    x_default: cross cp_values, cp_signed;
+    // Beside bins whose values the covergroup computes when constructed, or with more values
+    // than --coverage-max-bins, it is one bin
+    cp_sized: coverpoint value {
+      bins sized[2] = {[0 : 7]};
+      // verilator lint_off COVERIGN
+      bins rest[] = default;
+      // verilator lint_on COVERIGN
+    }
+    cp_wide: coverpoint 11'(value) {
+      // verilator lint_off COVERIGN
+      bins rest[] = default;
+      // verilator lint_on COVERIGN
+    }
+  endgroup
+  cg_default_array cg_default_array_inst = new;
+
   initial begin
     cg  cg_inst;
     cg2 cg2_inst;
@@ -229,6 +268,13 @@ module t;
     // cg_others: values 1, 2, and 3 are cp_trans's 'other'; 2.5 is ignored, not illegal
     for (int i = 0; i < 4; ++i) cg_others_inst.sample(2'(i), i[0] ? 2.5 : 0.5);
     `checkr(cg_others_inst.get_inst_coverage(), 100.0);
+
+    // cg_default_array: values 0 to 15 but the illegal 12, then 5 again; svalue stays in mid
+    for (int i = 0; i < 16; ++i) begin
+      if (i != 12) cg_default_array_inst.sample(4'(i), 3'(i % 3) - 1);
+    end
+    cg_default_array_inst.sample(4'd5, 3'sd0);
+    `checkr(cg_default_array_inst.get_inst_coverage(), 100.0);
 
     $write("*-* All Finished *-*\n");
     $finish;

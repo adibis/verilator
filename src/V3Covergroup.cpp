@@ -1599,6 +1599,30 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return out;
     }
 
+    // Append a run of single-value bins for each of the given disjoint runs of coverpoint values,
+    // in value order, and name each bin by its value in the coverpoint's type
+    static void appendValueRuns(AstNode* nodep, AstNodeExpr* exprp,
+                                const std::vector<std::pair<V3Number, V3Number>>& spans,
+                                BinRuns& out) {
+        const int width = runWidth(exprp);
+        const V3Number one{nodep, width, 1};
+        for (const std::pair<V3Number, V3Number>& span : spans) {
+            out.runs.emplace_back(nodep, width, 0);
+            BinRun& run = out.runs.back();
+            run.m_lo = span.first;
+            run.m_hi = span.second;
+            V3Number value = span.first;
+            while (true) {
+                const V3Number typed{nodep, exprp->width(), value};
+                out.values.push_back(exprp->isSigned() ? typed.toDecimalS() : typed.toDecimalU());
+                ++run.m_count;
+                if (value.isCaseEq(span.second)) break;
+                V3Number next{nodep, width};
+                value = next.opAdd(value, one);
+            }
+        }
+    }
+
     // The bins of a wildcard array (wildcard bins b[] = {...}): one for each coverpoint value
     // an element matches (IEEE 1800-2023 19.5.4, 19.5.7), in value order, and named by the value
     // (19.5.1), as runs of single-value bins.  Errors on a non-constant element.  More than
@@ -1674,24 +1698,73 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 return out;
             }
         }
-        for (const std::pair<V3Number, V3Number>& span : spans) {
-            out.runs.emplace_back(arrayBinp, width, 0);
-            BinRun& run = out.runs.back();
-            run.m_lo = span.first;
-            run.m_hi = span.second;
-            // A bin for each value, named by it in the coverpoint's type
-            V3Number value = span.first;
-            while (true) {
-                const V3Number typed{arrayBinp, exprp->width(), value};
-                out.values.push_back(exprp->isSigned() ? typed.toDecimalS() : typed.toDecimalU());
-                ++run.m_count;
-                if (value.isCaseEq(span.second)) break;
-                V3Number next{arrayBinp, width};
-                value = next.opAdd(value, one);
-            }
-        }
+        appendValueRuns(arrayBinp, exprp, spans, out);
         out.count = static_cast<uint32_t>(count);
         return out;
+    }
+
+    // The bins of an array of default bins (bins b[] = default): one for each coverpoint value in
+    // no other bin (IEEE 1800-2023 19.5.1), in value order, and named by the value, as runs of
+    // single-value bins.  False if the values of the other bins are known only once the
+    // covergroup is constructed, or more than --coverage-max-bins values remain.
+    static bool defaultBinRuns(const AstCoverpoint* coverpointp, AstCoverBin* defaultBinp,
+                               AstNodeExpr* exprp, BinRuns& out) {
+        if (coverpointHasConstructedBins(coverpointp)) return false;
+        const int width = runWidth(exprp);
+        const size_t limit = v3Global.opt.coverageMaxBins();
+        // Values of the other bins, as runs, which may overlap
+        std::vector<std::pair<V3Number, V3Number>> spans;
+        for (const AstNode* const nodep : coverpointp->binspList()) {
+            const AstCoverBin* const binp = VN_AS(nodep, CoverBin);
+            if (binp->transp()) continue;
+            if (isAutoBins(binp)) return true;  // They hold every value
+            for (AstNode* const valuep : binp->rangespList()) {
+                CrossValueRange range{valuep, resolveWidth(valuep, exprp)};
+                // A value not resolved is in error, reported where its bin is generated
+                if (!resolveValue(valuep, exprp, true, binp->isWildcard(), range)) continue;
+                // Runs past the limit are not found, but leave more values than it in no bin
+                std::vector<std::pair<V3Number, V3Number>> found;
+                crossRangeRuns(range, limit, found);
+                for (const std::pair<V3Number, V3Number>& run : found) {
+                    spans.emplace_back(V3Number{valuep, width, run.first},
+                                       V3Number{valuep, width, run.second});
+                }
+            }
+        }
+        std::sort(spans.begin(), spans.end(), [](const auto& lhs, const auto& rhs) {
+            return crossValueLess(lhs.first, rhs.first);
+        });
+        const CrossValueRange domain
+            = crossValueDomain(defaultBinp, exprp->width(), exprp->isSigned(), width);
+        const V3Number one{defaultBinp, width, 1};
+        // The runs of values in no span, each from the least value no span so far holds
+        std::vector<std::pair<V3Number, V3Number>> gaps;
+        V3Number next = domain.lo;
+        bool rest = true;  // Values remain above the spans so far
+        for (const std::pair<V3Number, V3Number>& span : spans) {
+            if (crossValueLess(span.second, next)) continue;
+            if (crossValueLess(next, span.first)) {
+                V3Number last{defaultBinp, width};
+                gaps.emplace_back(next, last.opSub(span.first, one));
+            }
+            if (span.second.isCaseEq(domain.hi)) {
+                rest = false;
+                break;
+            }
+            next.opAdd(span.second, one);
+        }
+        if (rest) gaps.emplace_back(next, domain.hi);
+        uint64_t count = 0;
+        for (const std::pair<V3Number, V3Number>& gap : gaps) {
+            V3Number size{defaultBinp, width};
+            size.opSub(gap.second, gap.first);
+            // Beyond 2^32 values exceed any limit
+            count += size.mostSetBitP1() > 32 ? uint64_t{1} << 33 : size.toUQuad() + 1;
+            if (count > limit) return false;
+        }
+        appendValueRuns(defaultBinp, exprp, gaps, out);
+        out.count = static_cast<uint32_t>(count);
+        return true;
     }
 
     // The runs of an automatic bins declaration, or of an array bin of an integral coverpoint.
@@ -1748,7 +1821,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const bool prot = v3Global.opt.protectIds();
         const bool single = count < 0;
         if (!valueNames.empty()) {
-            // A bin of a wildcard array is named by its value (IEEE 1800-2023 19.5.1)
+            // A bin of a wildcard or default array is named by its value (IEEE 1800-2023 19.5.1)
             AstNodeStmt* stmtsp = nullptr;
             for (const std::string& value : valueNames) {
                 const std::string name
@@ -2370,10 +2443,6 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                                    << cbinp->prettyNameQ()
                                    << " is not allowed on a coverpoint of a non-integral "
                                       "expression (IEEE 1800-2023 19.5.1).");
-                } else if (cbinp->isArray()) {
-                    cbinp->v3warn(COVERIGN, "Unsupported: Array of default cover bins "
-                                                << cbinp->prettyNameQ()
-                                                << " (treated as one bin).");
                 }
                 defaultBins.push_back(cbinp);
                 continue;
@@ -2492,6 +2561,22 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         for (AstCoverBin* const defBinp : defaultBins) {
             FileLine* const dfl = defBinp->fileline();
+            if (defBinp->isArray() && exprp->dtypep()->skipRefp()->isIntegralOrPacked()) {
+                BinRuns plan;
+                if (defaultBinRuns(coverpointp, defBinp, exprp, plan)) {
+                    namerStmts.push_back(makeNamer(cpVarp, defBinp, plan.count,
+                                                   static_cast<uint32_t>(idx), {}, plan.values));
+                    for (BinRun& run : plan.runs) {
+                        run.m_declared = static_cast<uint32_t>(idx);
+                        emitRunHit(coverpointp, defBinp, cpVarp, exprp, run);
+                        idx += run.m_count;
+                    }
+                    continue;
+                }
+                defBinp->v3warn(COVERIGN, "Unsupported: Array of default cover bins "
+                                              << defBinp->prettyNameQ()
+                                              << " (treated as one bin).");
+            }
             namerStmts.push_back(makeNamer(cpVarp, defBinp, -1, static_cast<uint32_t>(idx)));
             AstNodeExpr* condp = buildDefaultCondition(coverpointp, exprp, dfl);
             if (sizedMatchedp) {
