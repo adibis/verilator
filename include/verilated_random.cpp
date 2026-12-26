@@ -935,6 +935,76 @@ void VlRandomizer::emitRandcExclusions(std::ostream& os) const {
     }
 }
 
+// The SMT literal of a randc value of width bits, in the form its used values are recorded in
+static std::string randcLiteral(uint64_t value, int width) {
+    std::string literal = "#b";
+    for (int i = width - 1; i >= 0; --i) literal += ((value >> i) & 1) ? '1' : '0';
+    return literal;
+}
+
+const VlRandomVar* VlRandomizer::randcOrderVar() const {
+    if (m_randcVarNames.size() != 1 || m_randcSparse || !m_softConstraints.empty()
+        || !m_uniqueArrays.empty() || hasFrozenVar()) {
+        return nullptr;
+    }
+    const auto varIt = m_vars.find(*m_randcVarNames.begin());
+    if (varIt == m_vars.end()) return nullptr;
+    const VlRandomVar& var = *varIt->second;
+    // At most 32 bits, as for an unconstrained randc variable
+    if (var.dimension() > 0 || var.width() > 32) return nullptr;
+    // A cycle's first value has no used value to exclude, and constraints changing every call
+    // never get past it
+    const auto usedIt = m_randcUsedValues.find(var.name());
+    if (usedIt == m_randcUsedValues.end() || usedIt->second.empty()) return nullptr;
+    return &var;
+}
+
+// Most values one call may find not allowed; past that, the randomizer excludes the used values
+// until its constraints change
+static constexpr int randcOrderMaxFails = 64;
+
+void VlRandomizer::constrainRandc(VlRNG& rngr, VlSolverSession& sess) VL_REQUIRES(sess.m_mutex) {
+    std::iostream& os = sess.os();
+    m_randcPinnedp = nullptr;
+    // Excluding every used value makes a cycle cost time quadratic in its length, so a lone
+    // scalar randc variable takes the next value of a random permutation of its values that its
+    // constraints allow, each value checked on its own (IEEE 1800-2023 18.4.2)
+    const VlRandomVar* const varp = randcOrderVar();
+    if (!varp) {
+        m_randcOrder.stop();
+        emitRandcExclusions(os);
+        return;
+    }
+    const uint64_t numValues = uint64_t{1} << varp->width();
+    if (!m_randcOrder.live()) m_randcOrder.start(numValues);
+    int fails = 0;
+    while (true) {
+        if (m_randcOrder.done()) {
+            // Every value is used or not allowed, so the cycle is over
+            m_randcUsedValues.clear();
+            m_randcOrder.start(numValues);
+        }
+        const std::string val = randcLiteral(m_randcOrder.next(rngr), varp->width());
+        const auto usedIt = m_randcUsedValues.find(varp->name());
+        if (usedIt != m_randcUsedValues.end() && usedIt->second.count(val)) continue;
+        os << "(push 1)\n(assert (= " << varp->name() << ' ' << val << "))\n(check-sat)\n";
+        const VlSolverStatus status = sess.readStatus();
+        os << "(pop 1)\n";
+        if (status == VlSolverStatus::SAT) {
+            os << "(assert (= " << varp->name() << ' ' << val << "))\n";
+            m_randcPinnedp = varp;
+            return;
+        }
+        if (status == VlSolverStatus::UNSAT && ++fails <= randcOrderMaxFails) continue;
+        // Too few allowed values to find in order, or a solver failure: until the constraints
+        // change, the used values are excluded
+        m_randcSparse = true;
+        m_randcOrder.stop();
+        emitRandcExclusions(os);
+        return;
+    }
+}
+
 void VlRandomizer::recordRandcValues() {
     for (const auto& name : m_randcVarNames) {
         const auto varIt = m_vars.find(name);
@@ -991,6 +1061,8 @@ bool VlRandomizer::nextRandomize(VlRNGReseeds& rngr, bool checkOnly) {
         if (currentHash != m_randcConstraintHash) {
             m_randcUsedValues.clear();
             m_randcConstraintHash = currentHash;
+            m_randcOrder.stop();
+            m_randcSparse = false;
         }
     }
 
@@ -1116,7 +1188,7 @@ bool VlRandomizer::nextFlat(VlRNG& rngr, VlSolverSession& sess,
 
         // randc exclusions vs. a pinned current value would make every check
         // trivially UNSAT after the first cycle.
-        if (!m_checkOnly) emitRandcExclusions(os);
+        if (!m_checkOnly) constrainRandc(rngr, sess);
 
         relaxSoftConstraints(sess);
         os << "(check-sat)\n";
@@ -1467,6 +1539,8 @@ void VlRandomizer::solveDiversityPins(VlRNG& rngr, VlSolverSession& sess)
     // drop one conflicting literal per round until compatible
     int npins = 0;
     for (const auto& var : m_vars) {
+        // The randc variable pinned to its next value has no bit left to spread
+        if (var.second.get() == m_randcPinnedp) continue;
         const int w = var.second->totalWidth();
         for (int b = 0; b < w; ++b) {
             const bool target = (VL_RANDOM_RNG_I(rngr) & 1);
@@ -1477,6 +1551,7 @@ void VlRandomizer::solveDiversityPins(VlRNG& rngr, VlSolverSession& sess)
             ++npins;
         }
     }
+    if (!npins) return;
     std::vector<bool> dropped(npins, false);
     for (int round = 0; round <= npins; ++round) {
         os << "(check-sat-assuming (";

@@ -235,6 +235,395 @@ class RandcDeep;
   endfunction
 endclass
 
+// Checks that the values a randc variable takes form cycles: no value twice in a cycle, and
+// each cycle ending when every legal value is taken
+class CycleCheck;
+  int legal;  // Number of legal values
+  bit seen[int];  // Values of the cycle so far
+  int cycles;  // Complete cycles
+
+  function new(int legal);
+    this.legal = legal;
+  endfunction
+
+  // Starts a new cycle with this many legal values, as when the constraints change
+  function void restart(int legal);
+    this.legal = legal;
+    seen.delete();
+  endfunction
+
+  function void add(int value);
+    `checkd(seen.exists(value), 0);
+    seen[value] = 1;
+    if (seen.num() == legal) begin
+      seen.delete();
+      ++cycles;
+    end
+  endfunction
+endclass
+
+// Test: randc jointly constrained with a rand variable
+class RandcJoint;
+  randc bit [3:0] x;
+  rand bit [3:0] y;
+  constraint c_sum {
+    x + y == 15;
+    y < 12;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(12);  // x in [4:15]
+    automatic int randomize_result;
+    $display("Test randc jointly constrained with a rand variable (x + y == 15, y < 12)");
+    for (int i = 0; i < 3 * 12; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(int'(x) + int'(y), 15);
+      `checkd(y < 12, 1);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: a one-bit randc variable jointly constrained with a rand variable
+class RandcBit;
+  randc bit b;
+  rand bit [3:0] y;
+  constraint c_y {
+    b -> y > 5;
+    !b -> y < 3;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(2);
+    automatic int randomize_result;
+    $display("Test one-bit randc jointly constrained with a rand variable");
+    for (int i = 0; i < 4 * 2; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(b ? y > 5 : y < 3, 1);
+      check.add(int'(b));
+    end
+    `checkd(check.cycles, 4);
+  endfunction
+endclass
+
+// Test: a state variable in the constraints changing mid-cycle starts a new cycle, which includes
+// values outside the earlier constraints
+class RandcState;
+  randc bit [4:0] x;
+  bit [4:0] lim = 6;
+  constraint c_lim {
+    x != 0;
+    x < lim;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(5);  // x in [1:5]
+    automatic int randomize_result;
+    $display("Test randc with a state variable in its constraints changing mid-cycle");
+    for (int i = 0; i < 5 + 2; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `check_range(x, 1, 5);
+      check.add(int'(x));
+    end
+    lim = 10;
+    check.restart(9);  // x in [1:9]
+    for (int i = 0; i < 2 * 9; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `check_range(x, 1, 9);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: randomize() with mid-cycle takes a value its inline constraint allows, and the object's
+// cycle goes on after it
+class RandcInline;
+  randc bit [3:0] x;
+  constraint c_nz {x != 0;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);
+    automatic int randomize_result;
+    $display("Test randc with randomize() with mid-cycle");
+    for (int i = 0; i < 15 + 4; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    randomize_result = randomize() with {x < 4;};
+    `checkd(randomize_result, 1);
+    `check_range(x, 1, 3);
+    for (int i = 0; i < 11 + 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: rand_mode(0) on the randc variable mid-cycle holds its value, and a new cycle starts once
+// it is random again
+class RandcHeld;
+  randc bit [3:0] x;
+  constraint c_nz {x != 0;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);
+    automatic int randomize_result;
+    automatic bit [3:0] held;
+    $display("Test randc with rand_mode(0) mid-cycle");
+    for (int i = 0; i < 15 + 6; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    held = x;
+    x.rand_mode(0);
+    for (int i = 0; i < 3; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x, held);
+    end
+    x.rand_mode(1);
+    check.restart(15);
+    for (int i = 0; i < 2 * 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: constraint_mode() toggled mid-cycle starts a new cycle over the values the constraints
+// then allow
+class RandcToggle;
+  randc bit [3:0] x;
+  constraint c_lo {x < 8;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(8);
+    automatic int randomize_result;
+    $display("Test randc with constraint_mode() toggled mid-cycle");
+    for (int i = 0; i < 8 + 3; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x < 8, 1);
+      check.add(int'(x));
+    end
+    c_lo.constraint_mode(0);
+    check.restart(16);
+    for (int i = 0; i < 2 * 16; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      check.add(int'(x));
+    end
+    c_lo.constraint_mode(1);
+    check.restart(8);
+    for (int i = 0; i < 2 * 8; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x < 8, 1);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 5);
+  endfunction
+endclass
+
+// Test: a randomize() that fails, as a state variable leaves the constraints unsatisfiable,
+// leaves the randc variable unchanged and takes no value; the constraints differ, so the next
+// randomize() starts a new cycle
+class RandcFail;
+  randc bit [3:0] x;
+  bit block;
+  constraint c_nz {
+    x != 0;
+    block -> x == 0;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);
+    automatic int randomize_result;
+    automatic bit [3:0] prior;
+    $display("Test randc with a randomize() that fails mid-cycle");
+    for (int i = 0; i < 15 + 5; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    prior = x;
+    block = 1;
+    randomize_result = randomize();
+    `checkd(randomize_result, 0);
+    `checkd(x, prior);
+    block = 0;
+    check.restart(15);
+    for (int i = 0; i < 2 * 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: randc with a few legal values among many
+class RandcSparse;
+  randc bit [7:0] x;
+  constraint c_few {x inside {5, 40, 70, 130, 190, 230, 11, 160, 88, 222};}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(10);
+    automatic int randomize_result;
+    $display("Test randc with 10 legal values of 256");
+    for (int i = 0; i < 4 * 10; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x inside {5, 40, 70, 130, 190, 230, 11, 160, 88, 222}, 1);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 4);
+  endfunction
+endclass
+
+// Test: randc in an object with a soft constraint
+class RandcSoft;
+  randc bit [3:0] x;
+  rand bit [3:0] y;
+  constraint c_nz {x != 0;}
+  constraint c_soft {soft y == 3;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);
+    automatic int randomize_result;
+    $display("Test randc in an object with a soft constraint");
+    for (int i = 0; i < 3 * 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      `checkd(y, 3);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: randc in an object with a uniqueness group
+class RandcUnique;
+  randc bit [2:0] x;
+  rand bit [2:0] arr[3];
+  constraint c_u {
+    unique {arr};
+    x != 0;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(7);
+    automatic int randomize_result;
+    $display("Test randc in an object with a uniqueness group");
+    for (int i = 0; i < 3 * 7; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      `checkd(arr[0] == arr[1], 0);
+      `checkd(arr[0] == arr[2], 0);
+      `checkd(arr[1] == arr[2], 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: randc with another rand variable held by rand_mode(0)
+class RandcFrozen;
+  randc bit [3:0] x;
+  rand bit [3:0] y;
+  constraint c_ne {x != y;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);  // x != 5
+    automatic int randomize_result;
+    $display("Test randc with another rand variable held by rand_mode(0)");
+    y = 5;
+    y.rand_mode(0);
+    for (int i = 0; i < 3 * 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(y, 5);
+      `checkd(x == 5, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: two randc variables constrained together
+class RandcPair;
+  randc bit [2:0] x;
+  randc bit [2:0] y;
+  constraint c_pair {
+    x != 0;
+    x != y;
+  }
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(7);
+    automatic int randomize_result;
+    $display("Test two randc variables constrained together");
+    for (int i = 0; i < 3 * 7; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      `checkd(x == y, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 3);
+  endfunction
+endclass
+
+// Test: randomize(null) mid-cycle checks the values and takes no value of the cycle
+class RandcCheckOnly;
+  randc bit [3:0] x;
+  constraint c_nz {x != 0;}
+
+  function void test_cyclic;
+    automatic CycleCheck check = new(15);
+    automatic int randomize_result;
+    automatic bit [3:0] prior;
+    $display("Test randc with randomize(null) mid-cycle");
+    for (int i = 0; i < 7; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    prior = x;
+    randomize_result = randomize(null);
+    `checkd(randomize_result, 1);
+    `checkd(x, prior);
+    for (int i = 0; i < 8 + 15; ++i) begin
+      randomize_result = randomize();
+      `checkd(randomize_result, 1);
+      `checkd(x == 0, 0);
+      check.add(int'(x));
+    end
+    `checkd(check.cycles, 2);
+  endfunction
+endclass
+
 module t;
   RandcRange rr;
   RandcSmall rs;
@@ -265,6 +654,59 @@ module t;
 
     rd = new;
     rd.test_cyclic();
+
+    begin
+      automatic RandcJoint r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcBit r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcState r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcInline r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcHeld r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcToggle r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcFail r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcSparse r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcSoft r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcUnique r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcFrozen r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcPair r = new;
+      r.test_cyclic();
+    end
+    begin
+      automatic RandcCheckOnly r = new;
+      r.test_cyclic();
+    end
 
     $write("*-* All Finished *-*\n");
     $finish();

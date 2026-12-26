@@ -34,6 +34,7 @@
 #include <ostream>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 //=============================================================================
@@ -257,6 +258,56 @@ public:
     }
 };
 
+// The order a constrained randc variable tries its values in: a uniformly random permutation of
+// the values below a number (IEEE 1800-2023 18.4.2), drawn lazily by a Fisher-Yates shuffle that
+// keeps only the positions ahead holding a value moved there
+class VlRandCOrder final {
+    uint64_t m_numValues = 0;  // Number of values of the period under way, 0 if none
+    uint64_t m_index = 0;  // Position of the next value of the period
+    std::unordered_map<uint64_t, uint64_t> m_moved;  // Value moved to each position ahead
+    uint64_t valueAt(uint64_t index) const {
+        const auto it = m_moved.find(index);
+        return it == m_moved.end() ? index : it->second;
+    }
+
+public:
+    // Whether a period is under way
+    bool live() const { return m_numValues != 0; }
+    // Whether the period under way has no value left
+    bool done() const { return m_index == m_numValues; }
+    // Start a period of the given number of values, in a new random permutation
+    void start(uint64_t numValues) {
+        m_numValues = numValues;
+        m_index = 0;
+        m_moved.clear();
+    }
+    // End the period under way, if any, freeing its record
+    void stop() {
+        m_numValues = 0;
+        m_index = 0;
+        m_moved = decltype(m_moved){};
+    }
+    // The next value of the period
+    uint64_t next(VlRNG& rngr) {
+        const uint64_t left = m_numValues - m_index;
+        // Draws below 2^64 modulo the positions left are redrawn, so the pick is unbiased
+        const uint64_t redraw = (0 - left) % left;
+        uint64_t draw;
+        do { draw = rngr.rand64(); } while (draw < redraw);
+        const uint64_t pick = m_index + draw % left;
+        const uint64_t value = valueAt(pick);
+        // The value at the next position takes the place of the one picked
+        const uint64_t moved = valueAt(m_index);
+        if (moved == pick) {
+            m_moved.erase(pick);
+        } else {
+            m_moved[pick] = moved;
+        }
+        m_moved.erase(m_index++);
+        return value;
+    }
+};
+
 class VlSolverSession;
 
 //=============================================================================
@@ -288,6 +339,9 @@ class VlRandomizer VL_NOT_FINAL {
     std::map<std::string, std::set<std::string>>
         m_randcUsedValues;  // SMT literals of used values per randc var (exclusion-based cycling)
     size_t m_randcConstraintHash = 0;  // Hash of constraints when history was valid
+    VlRandCOrder m_randcOrder;  // Order a lone scalar randc variable tries its values in
+    bool m_randcSparse = false;  // The constraints allow too few values to try them in order
+    const VlRandomVar* m_randcPinnedp = nullptr;  // The randc variable the solve pins, if any
     std::vector<std::pair<std::string, std::string>>
         m_solveBefore;  // Solve-before ordering pairs (beforeVar, afterVar)
     bool m_checkOnly = false;  // Set for randomize(null)
@@ -319,6 +373,11 @@ class VlRandomizer VL_NOT_FINAL {
     void reportUnsatSetup(VlSolverSession& sess, const std::vector<std::string>& uniqueExprs);
     void reportUnsatCore(VlSolverSession& sess);
     void emitRandcExclusions(std::ostream& os) const;  // Emit randc exclusion constraints
+    // The randc variable to pin to the next value of its random permutation its constraints
+    // allow, or nullptr if the randc variables exclude their used values
+    const VlRandomVar* randcOrderVar() const;
+    // Constrain the randc variables to values unused in their cycles
+    void constrainRandc(VlRNG& rngr, VlSolverSession& sess);
     void recordRandcValues();  // Record solved randc values for future exclusion
     size_t hashConstraints(const std::vector<std::string>& extras) const;
     bool nextRandomize(VlRNGReseeds& rngr, bool checkOnly);
