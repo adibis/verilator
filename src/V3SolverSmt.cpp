@@ -2308,6 +2308,15 @@ class ConstraintExprVisitor final : public VNVisitor {
         return true;
     }
     void visit(AstMemberRef* nodep) override {
+        // A member of the result of a call with random arguments is read through the call's
+        // inlined return expression
+        if (AstNodeFTaskRef* const callp = VN_CAST(nodep->fromp(), NodeFTaskRef)) {
+            AstNodeExpr* const inlinedp = callp->user1() ? newInlinedCallp(callp) : nullptr;
+            if (inlinedp) {
+                callp->replaceWith(inlinedp);
+                VL_DO_DANGLING(pushDeletep(callp), callp);
+            }
+        }
         // Check if rootVar is globalConstrained
         if (nodep->varp()->rand().isRandomizable() && nodep->fromp()) {
             FileLine* const fl = nodep->fileline();
@@ -3138,25 +3147,19 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         nodep->v3fatalSrc("Method not handled in constraints? " << nodep);
     }
-    void visit(AstNodeFTaskRef* nodep) override {
-        if (editFormat(nodep)) return;
-
+    // Return expression of the function a constraint calls, its formals replaced by the call's
+    // arguments, or nullptr when the function is too complex to inline
+    AstNodeExpr* newInlinedCallp(AstNodeFTaskRef* nodep) {
         AstFunc* const funcp = VN_CAST(nodep->taskp(), Func);
         if (!funcp) {
             // Tasks have no return value and can't appear in expressions.
             // Parser rejects this, so reaching here indicates a compiler bug.
             nodep->v3fatalSrc("Unexpected task call in constraint expression");
-            return;
+            return nullptr;
         }
 
         AstNodeExpr* const retExprp = extractReturnExpr(funcp);
-        if (!retExprp) {
-            nodep->v3warn(CONSTRAINTIGN,
-                          "Unsupported: complex function in constraint, treating as state");
-            nodep->user1(false);
-            if (editFormat(nodep)) return;
-            return;
-        }
+        if (!retExprp) return nullptr;
 
         // Map formal parameters to actual arguments using V3Task infrastructure
         const V3TaskConnects tconnects
@@ -3189,6 +3192,18 @@ class ConstraintExprVisitor final : public VNVisitor {
 
         inlinedp->dtypep(nodep->dtypep());
         propagateUser1InlineRecurse(inlinedp);
+        return inlinedp;
+    }
+    void visit(AstNodeFTaskRef* nodep) override {
+        if (editFormat(nodep)) return;
+        AstNodeExpr* const inlinedp = newInlinedCallp(nodep);
+        if (!inlinedp) {
+            nodep->v3warn(CONSTRAINTIGN,
+                          "Unsupported: complex function in constraint, treating as state");
+            nodep->user1(false);
+            if (editFormat(nodep)) return;
+            return;
+        }
         nodep->replaceWith(inlinedp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         iterate(inlinedp);

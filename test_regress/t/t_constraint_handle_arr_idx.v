@@ -177,6 +177,19 @@ class Guarded;
   endfunction
 endclass
 
+// The element is returned by a call with a random argument
+class CallElem;
+  rand Item h[2];
+  rand bit r;
+  function Item get(bit i);
+    return h[i];
+  endfunction
+  constraint c_call {get(r).x == 7'd5;}
+  function new();
+    foreach (h[i]) h[i] = new;
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Guarded g = new;
@@ -281,6 +294,19 @@ module t;
       `checkd(randomize_result, 1);
       `checkd(c.h[2].x, 5);
       `checkd(c.probe, 5);
+    end
+
+    // Constructed after the checks above, so that their random stream is unchanged
+    begin
+      automatic CallElem ce = new;
+      automatic int seenR[int];
+      repeat (16) begin
+        randomize_result = ce.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ce.h[ce.r].x, 5);
+        seenR[int'(ce.r)] = 1;
+      end
+      if (seenR.num() < 2) `stop;
     end
 
     $write("*-* All Finished *-*\n");
