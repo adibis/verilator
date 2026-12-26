@@ -4037,6 +4037,43 @@ class SolverSmtLowering final : public V3SolverLowering {
         return sizeOkVarp;
     }
 
+    // Copy each array of classp that the size solve resizes at the start of randomizep, and put
+    // it back when the element solve fails: the random variables keep their previous values
+    // (IEEE 1800-2023 18.6.3)
+    void addResizedArraysRestore(AstFunc* const randomizep, AstClass* const classp,
+                                 const VInsertionSet<AstVar*>& sizeArrayVars,
+                                 AstVar* const finalOkVarp) {
+        FileLine* const fl = randomizep->fileline();
+        AstNodeStmt* savesp = nullptr;
+        AstNodeStmt* restoresp = nullptr;
+        for (AstVar* const arrVarp : sizeArrayVars) {
+            if (VN_IS(arrVarp->dtypep()->skipRefp(), AssocArrayDType)) continue;  // Not resized
+            AstClass* const arrClassp = VN_CAST(arrVarp->user2p(), Class);
+            if (!AstClass::isClassExtendedFrom(classp, arrClassp)) continue;
+            AstVar* const savedVarp = new AstVar{fl, VVarType::BLOCKTEMP,
+                                                 m_uniqueNames.get("__Vsaved"), arrVarp->dtypep()};
+            savedVarp->funcLocal(true);
+            randomizep->addDeclsp(savedVarp);
+            savesp = AstNode::addNext(
+                savesp, new AstAssign{fl, new AstVarRef{fl, savedVarp, VAccess::WRITE},
+                                      newClassVarRefp(fl, arrVarp, VAccess::READ)});
+            restoresp = AstNode::addNext(
+                restoresp, new AstAssign{fl, newClassVarRefp(fl, arrVarp, VAccess::WRITE),
+                                         new AstVarRef{fl, savedVarp, VAccess::READ}});
+        }
+        if (!savesp) return;
+        randomizep->stmtsp()->addHereThisAsNext(savesp);
+        randomizep->addStmtsp(new AstIf{
+            fl, new AstLogNot{fl, new AstVarRef{fl, finalOkVarp, VAccess::READ}}, restoresp});
+    }
+    static AstVarRef* newClassVarRefp(FileLine* const fl, AstVar* const varp,
+                                      const VAccess access) {
+        AstNodeModule* const classp = VN_AS(varp->user2p(), NodeModule);
+        AstVarRef* const refp = new AstVarRef{fl, classp, varp, access};
+        refp->classOrPackagep(classp);
+        return refp;
+    }
+
     // Rebuild constraints after resize
     void addConstraintRebuild(AstFunc* const randomizep, AstVar* const setupGenp,
                               AstVar* const solveGenp, const VInsertionSet<AstVar*>& sizeArrayVars,
@@ -4233,6 +4270,7 @@ public:
                 addConstraintRebuild(randomizep, genp, genp, sizeArrayVars,
                                      (new AstTaskRef{fl, setupAllTaskp})->makeStmt());
                 AstVar* const finalOkVarp = addSolvep(randomizep, genp, "__Vfinal_ok");
+                addResizedArraysRestore(randomizep, nodep, sizeArrayVars, finalOkVarp);
                 beginValp = new AstAnd{fl, new AstVarRef{fl, sizeOkVarp, VAccess::READ},
                                        new AstVarRef{fl, finalOkVarp, VAccess::READ}};
             } else {
@@ -4559,6 +4597,7 @@ public:
 
             // Final solve: element values with sizes pinned
             AstVar* const finalOkVarp = addSolvep(randomizeFuncp, localGenp, "__Vfinal_ok");
+            addResizedArraysRestore(randomizeFuncp, classp, allSizeArrays, finalOkVarp);
 
             randomizeFuncp->addStmtsp(new AstAssign{
                 fl, new AstVarRef{fl, retVarp, VAccess::WRITE},

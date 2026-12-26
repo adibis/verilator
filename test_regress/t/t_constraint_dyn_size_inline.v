@@ -80,6 +80,21 @@ module t;
       `checkh(obj.data[0], 7'(iteration + 17))
     end
 
+    // The element solve after the size solve fails: randomize() returns 0 and the array keeps
+    // its previous size and elements (IEEE 1800-2023 18.6.3)
+    begin
+      automatic QueueSample obj = new;
+      obj.data = '{7'd1, 7'd2};
+      ok = obj.randomize() with {
+        data.size() == 3;
+        foreach (data[i]) data[i] > 7'd5 && data[i] < 7'd3;
+      };
+      `checkh(ok, 0)
+      `checkh(obj.data.size(), 2)
+      `checkh(obj.data[0], 7'd1)
+      `checkh(obj.data[1], 7'd2)
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

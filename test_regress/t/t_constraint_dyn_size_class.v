@@ -235,6 +235,52 @@ class OuterSizeInnerSize extends InnerSize;
   };
 endclass
 
+// The element solve after the size solve fails: randomize() returns 0 and each array keeps its
+// previous size and elements (IEEE 1800-2023 18.6.3)
+class FailElemDyn;
+  rand bit [3:0] d[];
+  constraint c {
+    d.size() == 3;
+    foreach (d[i]) {
+      d[i] == 1;
+      d[i] == 2;
+    }
+  }
+endclass
+
+class FailElemQueue;
+  rand bit [7:0] q[$];
+  constraint c {
+    q.size() == 3;
+    foreach (q[i]) q[i] > 8'd5 && q[i] < 8'd3;
+  }
+endclass
+
+class FailItem;
+  rand bit [3:0] v;
+endclass
+
+class FailElemHandles;
+  rand FailItem items[];
+  constraint c {
+    items.size() == 1;
+    foreach (items[i]) items[i].v > 4'd5 && items[i].v < 4'd3;
+  }
+endclass
+
+typedef struct {
+  rand bit [3:0] a;
+  rand bit [3:0] b;
+} fail_elem_t;
+
+class FailElemStructs;
+  rand fail_elem_t s[];
+  constraint c {
+    s.size() == 3;
+    foreach (s[i]) s[i].a == 1 && s[i].a == 2;
+  }
+endclass
+
 module t;
   ExtClass0 ext0;
   ExtClass1 ext1;
@@ -320,6 +366,50 @@ module t;
         (outSizeInSize.tdef.size() >= 3 && outSizeInSize.tdef.size() <= 5));
     `check_rand(outSizeInSize, outSizeInSize.arr.size(),
         (outSizeInSize.arr.size() >= 3 && outSizeInSize.arr.size() <= 5));
+
+    begin
+      automatic FailElemDyn fd = new;
+      `checkd(fd.randomize(), 0);
+      `checkd(fd.d.size(), 0);
+      fd.d = '{4'd4, 4'd5};
+      `checkd(fd.randomize(), 0);
+      `checkd(fd.d.size(), 2);
+      `checkd(fd.d[0], 4'd4);
+      `checkd(fd.d[1], 4'd5);
+    end
+
+    begin
+      automatic FailElemQueue fq = new;
+      fq.q = '{8'd7};
+      `checkd(fq.randomize(), 0);
+      `checkd(fq.q.size(), 1);
+      `checkd(fq.q[0], 8'd7);
+    end
+
+    begin
+      automatic FailElemHandles fh = new;
+      automatic FailItem item0 = new;
+      automatic FailItem item1 = new;
+      item0.v = 4'd6;
+      item1.v = 4'd9;
+      fh.items = '{item0, item1};
+      `checkd(fh.randomize(), 0);
+      `checkd(fh.items.size(), 2);
+      if (fh.items[0] != item0 || fh.items[1] != item1) `stop;
+      `checkd(item0.v, 4'd6);
+      `checkd(item1.v, 4'd9);
+    end
+
+    begin
+      automatic FailElemStructs fs = new;
+      fs.s = new[1];
+      fs.s[0].a = 4'd7;
+      fs.s[0].b = 4'd8;
+      `checkd(fs.randomize(), 0);
+      `checkd(fs.s.size(), 1);
+      `checkd(fs.s[0].a, 4'd7);
+      `checkd(fs.s[0].b, 4'd8);
+    end
 
     $write("*-* All Finished *-*\n");
     $finish();
