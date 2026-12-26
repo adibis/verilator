@@ -1323,21 +1323,46 @@ class ConstraintExprVisitor final : public VNVisitor {
         const RandomizeMode randMode = {.asUQuad = varp->user1()};
         return randMode.usesMode;
     }
+    // Whether a handle of class elemClassp may refer to an object this solve randomizes: of the
+    // class randomized or of one reached from it through rand handles, or of a base or derived
+    // class of those; a class with a base or a derived class may reach any object
+    bool mayBeRandomized(const AstClass* const elemClassp) const {
+        std::set<const AstClass*> seen;
+        std::vector<const AstClass*> pending{m_classp};
+        while (!pending.empty()) {
+            const AstClass* const classp = pending.back();
+            pending.pop_back();
+            if (!seen.insert(classp).second) continue;
+            if (classp->isExtended() || AstClass::isClassRelated(classp, elemClassp)) return true;
+            for (const AstNode* itemp = classp->membersp(); itemp; itemp = itemp->nextp()) {
+                const AstVar* const varp = VN_CAST(itemp, Var);
+                if (!varp || !varp->rand().isRandomizable()) continue;
+                const AstNodeDType* dtypep = varp->dtypep()->skipRefp();
+                while (!VN_IS(dtypep, ClassRefDType) && dtypep->subDTypep()) {
+                    dtypep = dtypep->subDTypep()->skipRefp();
+                }
+                if (const AstClassRefDType* const refp = VN_CAST(dtypep, ClassRefDType)) {
+                    pending.push_back(refp->classp());
+                }
+            }
+        }
+        return false;
+    }
     // Array type when a member read through a solver-chosen index into a rand fixed-size array
     // of class handles is lowered as a choice among the elements' members, else nullptr
     const AstUnpackArrayDType* elementChoiceDTypep(const AstMemberRef* const nodep,
                                                    const AstArraySel* const arraySelp,
                                                    const AstVar* const arrayVarp,
-                                                   const AstClass* const elemClassp) const {
-        // The objects of a non-rand array are not randomized, so only their state members are read
-        if (!arraySelp->bitp()->user1()
-            || (!arrayVarp->rand().isRandomizable() && nodep->varp()->rand().isRandomizable())) {
+                                                   const AstClass* const elemClassp,
+                                                   bool valueMember) const {
+        // The objects of a non-rand array are not randomized, so only their members read as
+        // values are chosen
+        if (!arraySelp->bitp()->user1() || (!arrayVarp->rand().isRandomizable() && !valueMember)) {
             return nullptr;
         }
         // An index read through a handle keeps the nested access lowering, and the cost linear;
         // decided before the index is converted, so not by a flag set while converting it
-        if (nodep->varp()->rand().isRandomizable()
-            && arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) {
+        if (!valueMember && arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) {
             return nullptr;
         }
         const AstUnpackArrayDType* const adtypep
@@ -1357,7 +1382,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // members at each constant index. An index past the array selects a null handle, whose
     // member does not exist (IEEE 1800-2023 8.4), so the constraint reading it must not hold.
     AstNodeExpr* newElementChoicep(AstMemberRef* const nodep, AstArraySel* const arraySelp,
-                                   const AstUnpackArrayDType* const adtypep) {
+                                   const AstUnpackArrayDType* const adtypep, bool valueMember) {
         FileLine* const fl = nodep->fileline();
         AstNodeExpr* const bitp = arraySelp->bitp();
         AstNodeExpr* const writtenIndexp = indexAsWrittenp(arraySelp, adtypep->lo());
@@ -1365,15 +1390,16 @@ class ConstraintExprVisitor final : public VNVisitor {
         for (uint32_t i = adtypep->elementsConst(); i-- > 0;) {
             AstConst* const indexp = new AstConst{fl, AstConst::WidthedValue{}, bitp->width(), i};
             AstMemberRef* const elemp = nodep->cloneTree(false);
-            // A state member is read at each element as a value
-            if (!nodep->varp()->rand().isRandomizable()) elemp->user1(false);
             // The clone selects through the same ArraySel as the member read
             AstNodeExpr* const elemBitp = VN_AS(elemp->fromp(), ArraySel)->bitp();
             elemBitp->replaceWith(indexp->cloneTree(false));
             VL_DO_DANGLING(elemBitp->deleteTree(), elemBitp);
             AstEq* const eqp = new AstEq{fl, bitp->cloneTreePure(false), indexp};
             eqp->user1(true);
-            choicep = new AstCond{fl, eqp, elemp, choicep};
+            // A member read as a value is read so at each element
+            AstNodeExpr* valuep = elemp;
+            if (valueMember) valuep = getConstFormat(elemp);
+            choicep = new AstCond{fl, eqp, valuep, choicep};
             choicep->user1(true);
         }
         if (mayBeInvalid(writtenIndexp, adtypep)) {
@@ -2329,7 +2355,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         // A state member of an object chosen by random variables is a choice among the members
         // of a fixed-size array's elements, or else read as state
-        if (nodep->user1() && !nodep->varp()->rand().isRandomizable()) {
+        if (nodep->user1()) {
             AstArraySel* const selp = VN_CAST(nodep->fromp(), ArraySel);
             if (randCall || (selp && selp->bitp()->user1())) {
                 const AstNodeVarRef* const arrayRefp
@@ -2341,19 +2367,28 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                                : nullptr;
                 const AstClassRefDType* const elemRefp
                     = arrayVarp ? VN_CAST(selp->dtypep()->skipRefp(), ClassRefDType) : nullptr;
+                // So is a rand member of an element of a non-rand array, which is not randomized,
+                // when the element cannot be an object randomized here
+                const bool stateMember = !nodep->varp()->rand().isRandomizable();
+                const bool valueMember = stateMember
+                                         || (elemRefp && !arrayVarp->rand().isRandomizable()
+                                             && !mayBeRandomized(elemRefp->classp()));
                 const AstUnpackArrayDType* const choiceDtp
-                    = elemRefp ? elementChoiceDTypep(nodep, selp, arrayVarp, elemRefp->classp())
-                               : nullptr;
+                    = valueMember && elemRefp
+                          ? elementChoiceDTypep(nodep, selp, arrayVarp, elemRefp->classp(), true)
+                          : nullptr;
                 if (choiceDtp) {
-                    AstNodeExpr* const choicep = newElementChoicep(nodep, selp, choiceDtp);
+                    AstNodeExpr* const choicep = newElementChoicep(nodep, selp, choiceDtp, true);
                     nodep->replaceWith(choicep);
                     VL_DO_DANGLING(pushDeletep(nodep), nodep);
                     iterateAndNextNull(choicep);
                     return;
                 }
-                nodep->user1(false);
-                editFormat(nodep);
-                return;
+                if (stateMember) {
+                    nodep->user1(false);
+                    editFormat(nodep);
+                    return;
+                }
             }
         }
         // Check if rootVar is globalConstrained
@@ -2383,11 +2418,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                     const AstUnpackArrayDType* const choiceDtp
                         = isSimple && fixedSelp
                               ? elementChoiceDTypep(nodep, fixedSelp, arrayRefp->varp(),
-                                                    elemRefDtp->classp())
+                                                    elemRefDtp->classp(), false)
                               : nullptr;
                     if (choiceDtp) {
                         AstNodeExpr* const choicep
-                            = newElementChoicep(nodep, fixedSelp, choiceDtp);
+                            = newElementChoicep(nodep, fixedSelp, choiceDtp, false);
                         nodep->replaceWith(choicep);
                         VL_DO_DANGLING(pushDeletep(nodep), nodep);
                         iterateAndNextNull(choicep);

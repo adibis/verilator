@@ -207,6 +207,28 @@ class PickerHolder;
   endfunction
 endclass
 
+class Val;
+  rand bit [6:0] x;
+endclass
+
+// A rand member of an element of a non-rand array, whose objects are not randomized
+class ValPicker;
+  Val items[3];
+  rand bit [1:0] r;
+  rand bit [1:0] s;
+  function Val get(bit [1:0] i);
+    return items[i];
+  endfunction
+  constraint c_get {get(r).x == 7'd2;}
+  constraint c_direct {items[s].x == 7'd1;}
+  function new();
+    foreach (items[i]) begin
+      items[i] = new;
+      items[i].x = 7'(i);
+    end
+  endfunction
+endclass
+
 // The element is returned by a call with a random argument
 class CallElem;
   rand Item h[2];
@@ -354,6 +376,20 @@ module t;
       end
       ph.m.arr[1].nr = 3;
       randomize_result = ph.randomize();
+      `checkd(randomize_result, 0);
+    end
+
+    begin
+      automatic ValPicker vp = new;
+      repeat (8) begin
+        randomize_result = vp.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(vp.r, 2);
+        `checkd(vp.s, 1);
+        foreach (vp.items[i]) `checkd(vp.items[i].x, 7'(i));
+      end
+      vp.items[2].x = 7'd5;
+      randomize_result = vp.randomize();
       `checkd(randomize_result, 0);
     end
 
