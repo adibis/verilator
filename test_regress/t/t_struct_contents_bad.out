@@ -39,4 +39,36 @@
                                       : ... note: In instance 't'
    33 |     Cls c;   
       |         ^
+%Error: t/t_struct_contents_bad.v:41:9: Dynamic or chandle data type 'class Cls' in untagged union (IEEE 1800-2023 7.3)
+                                      : ... note: In instance 't'
+   41 |     Cls c;   
+      |         ^
+%Error: t/t_struct_contents_bad.v:42:13: Dynamic or chandle data type 'chandle' in untagged union (IEEE 1800-2023 7.3)
+                                       : ... note: In instance 't'
+   42 |     chandle ch;   
+      |             ^~
+%Error: t/t_struct_contents_bad.v:43:12: Dynamic or chandle data type 'string' in untagged union (IEEE 1800-2023 7.3)
+                                       : ... note: In instance 't'
+   43 |     string s;   
+      |            ^
+%Error: t/t_struct_contents_bad.v:44:9: Dynamic or chandle data type 'int$[]' in untagged union (IEEE 1800-2023 7.3)
+                                      : ... note: In instance 't'
+   44 |     int dyn[];   
+      |         ^~~
+%Error: t/t_struct_contents_bad.v:45:9: Dynamic or chandle data type 'int$[$]' in untagged union (IEEE 1800-2023 7.3)
+                                      : ... note: In instance 't'
+   45 |     int q[$];   
+      |         ^
+%Error: t/t_struct_contents_bad.v:46:9: Dynamic or chandle data type 'int$[int]' in untagged union (IEEE 1800-2023 7.3)
+                                      : ... note: In instance 't'
+   46 |     int assoc[int];   
+      |         ^~~~~
+%Error: t/t_struct_contents_bad.v:47:9: Dynamic or chandle data type 'class Cls' in untagged union (IEEE 1800-2023 7.3)
+                                      : ... note: In instance 't'
+   47 |     Cls carr[2];   
+      |         ^~~~
+%Error: t/t_struct_contents_bad.v:48:21: Dynamic or chandle data type 'class Cls' in untagged union (IEEE 1800-2023 7.3)
+                                       : ... note: In instance 't'
+   48 |     struct_handle_t sh;   
+      |                     ^~
 %Error: Exiting due to

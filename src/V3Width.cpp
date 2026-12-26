@@ -4937,6 +4937,27 @@ class WidthVisitor final : public VNVisitor {
         if (nodep->isVirtual()) nodep->ifaceViaCellp()->setHasVirtualRef();
         UINFO(4, "dtWidthed " << nodep);
     }
+    // The dynamic or chandle data type dtypep is, or holds in an unpacked array or struct
+    static const AstNodeDType* dynamicOrCHandleDTypep(const AstNodeDType* dtypep) {
+        dtypep = dtypep->skipRefp();
+        const AstBasicDType* const basicp = VN_CAST(dtypep, BasicDType);
+        if (dtypep->isDynamicallySized() || VN_IS(dtypep, ClassRefDType)
+            || (basicp && basicp->isCHandle())) {
+            return dtypep;
+        }
+        if (const AstUnpackArrayDType* const adtypep = VN_CAST(dtypep, UnpackArrayDType)) {
+            return dynamicOrCHandleDTypep(adtypep->subDTypep());
+        }
+        if (const AstStructDType* const sdtypep = VN_CAST(dtypep, StructDType)) {
+            for (const AstMemberDType* const itemp : sdtypep->memberspList()) {
+                if (const AstNodeDType* const foundp
+                    = dynamicOrCHandleDTypep(itemp->subDTypep())) {
+                    return foundp;
+                }
+            }
+        }
+        return nullptr;
+    }
     void visit(AstNodeUOrStructDType* nodep) override {
         if (nodep->doingWidth()) {  // Early exit if have circular parameter definition
             nodep->v3error("Struct's type is circular: " << nodep->prettyName());
@@ -4956,12 +4977,20 @@ class WidthVisitor final : public VNVisitor {
         nodep->dtypep(nodep);
         nodep->isFourstate(false);
         // Error checks
+        const AstUnionDType* const unionp = VN_CAST(nodep, UnionDType);
         for (AstMemberDType* const itemp : nodep->memberspList()) {
             AstNodeDType* const dtp = itemp->subDTypep()->skipRefp();
             if (nodep->packed() && !dtp->isIntegralOrPacked())
                 itemp->v3error("Unpacked data type "
                                << dtp->prettyDTypeNameQ()
                                << " in packed struct/union (IEEE 1800-2023 7.2.1)");
+            if (unionp && !unionp->packed() && !unionp->isTagged()) {
+                if (const AstNodeDType* const dynp = dynamicOrCHandleDTypep(dtp)) {
+                    itemp->v3error("Dynamic or chandle data type "
+                                   << dynp->prettyDTypeNameQ()
+                                   << " in untagged union (IEEE 1800-2023 7.3)");
+                }
+            }
             if ((VN_IS(nodep, UnionDType) || nodep->packed()) && itemp->valuep()) {
                 itemp->v3error("Initial values not allowed in packed struct/union"
                                " (IEEE 1800-2023 7.2.2)");

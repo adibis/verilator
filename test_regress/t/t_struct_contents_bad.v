@@ -35,6 +35,22 @@ module t;
 
   illegal_t s;
 
+  // IEEE 1800-2023 7.3
+  typedef struct {Cls c;} struct_handle_t;
+  typedef union {
+    Cls c;  // BAD
+    chandle ch;  // BAD
+    string s;  // BAD
+    int dyn[];  // BAD
+    int q[$];  // BAD
+    int assoc[int];  // BAD
+    Cls carr[2];  // BAD
+    struct_handle_t sh;  // BAD
+    bit a;
+  } illegal_union_t;
+
+  illegal_union_t u;
+
   initial begin
     $stop;
   end
