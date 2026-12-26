@@ -3415,6 +3415,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     struct DistBucket final {
         AstNodeExpr* rangep;  // A single value or an InsideRange
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
+        AstNodeExpr* itemWeightp;  // The item's own weight; a constant one is nonzero
     };
 
     // Non-zero-weight buckets with each weight extended to 64 bits.
@@ -3446,7 +3447,7 @@ class SolverSmtLowering final : public V3SolverLowering {
                     weightExprp = new AstMul{fl, weightExprp, rangeSizep};
                 }
             }
-            buckets.push_back({ditemp->rangep(), weightExprp});
+            buckets.push_back({ditemp->rangep(), weightExprp, ditemp->weightp()});
         }
         return buckets;
     }
@@ -3465,19 +3466,49 @@ class SolverSmtLowering final : public V3SolverLowering {
     }
 
     // Hard constraint that the dist value stays inside the union of its ranges
-    // (IEEE 1800-2023 18.5.3: values outside the set must never appear).
-    AstConstraintExpr* buildDistMembership(AstDist* distp,
-                                           const std::vector<DistBucket>& buckets) {
+    // (IEEE 1800-2023 18.5.3: values outside the set must never appear). In a hard dist, a weight
+    // known only at runtime excludes its values while zero, as a literal zero weight does; with
+    // every weight zero no value remains, unless holdsAllZero, as with literal zero weights.
+    AstConstraintExpr* buildDistMembership(AstDist* distp, const std::vector<DistBucket>& buckets,
+                                           bool hard, bool holdsAllZero) {
         FileLine* const fl = distp->fileline();
         AstNodeExpr* unionExprp = nullptr;
+        AstNodeExpr* allZerop = nullptr;  // Every weight is zero
+        bool allRuntime = hard && holdsAllZero;
         for (const auto& bucket : buckets) {
-            AstNodeExpr* const memberp = newDistMembershipTerm(distp, bucket.rangep);
+            AstNodeExpr* memberp = newDistMembershipTerm(distp, bucket.rangep);
+            // A weight is tested at its own width, as extending it can wrap to zero. Not tested:
+            // a real weight, as weights are integral (IEEE 1800-2023 18.5.3); a weight with side
+            // effects, which a second read would repeat; one with a random variable the solve
+            // sets.
+            if (hard && !VN_IS(bucket.itemWeightp, Const) && !bucket.itemWeightp->isDouble()
+                && bucket.itemWeightp->isPure() && !bucket.itemWeightp->user1()) {
+                AstNodeExpr* const weightp = bucket.itemWeightp->cloneTreePure(false);
+                AstNodeExpr* const zerop
+                    = new AstConst{fl, AstConst::WidthedValue{}, weightp->width(), 0};
+                // The weight is read before the solve, so these tests are not random
+                if (allRuntime) {
+                    AstNodeExpr* const eqp = new AstEq{fl, weightp->cloneTreePure(false),
+                                                       zerop->cloneTreePure(false)};
+                    allZerop = allZerop ? new AstLogAnd{fl, allZerop, eqp} : eqp;
+                }
+                memberp = new AstLogAnd{fl, memberp, new AstNeq{fl, weightp, zerop}};
+                memberp->user1(true);
+            } else {
+                allRuntime = false;
+            }
             if (!unionExprp) {
                 unionExprp = memberp;
             } else {
                 unionExprp = new AstLogOr{fl, memberp, unionExprp};
                 unionExprp->user1(true);
             }
+        }
+        if (allRuntime) {
+            unionExprp = new AstLogOr{fl, unionExprp, allZerop};
+            unionExprp->user1(true);
+        } else if (allZerop) {
+            VL_DO_DANGLING(pushDeletep(allZerop), allZerop);
         }
         return new AstConstraintExpr{fl, unionExprp};
     }
@@ -3798,7 +3829,13 @@ class SolverSmtLowering final : public V3SolverLowering {
                 continue;
             }
 
-            AstConstraintExpr* const membershipp = buildDistMembership(distp, buckets);
+            // As for weights all literal zero, weights all zero at runtime still allow a value
+            // without a random variable, in a foreach or through a member object
+            const bool holdsAllZero
+                = !distp->exprp()->user1() || foreachp
+                  || distp->exprp()->exists([](const AstMemberRef*) { return true; });
+            AstConstraintExpr* const membershipp
+                = buildDistMembership(distp, buckets, !constrExprp->isSoft(), holdsAllZero);
 
             // Build totalWeight expression: w[0] + w[1] + ... + w[N-1]
             AstNodeExpr* totalWeightExprp = nullptr;

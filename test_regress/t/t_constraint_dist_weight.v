@@ -85,6 +85,35 @@ class DistVarWeightWithExclusion;
   constraint excl {x != 8'd13;}
 endclass
 
+class DistFuncWeight;
+  rand bit [7:0] x;
+  int w0 = 0;
+  function int w();
+    return w0;
+  endfunction
+  constraint c {
+    x dist {
+      8'd0 := w(),
+      [8'd1 : 8'd3] := w(),
+      8'd255 := 1
+    };
+  }
+endclass
+
+class DistFrozenWeight;
+  rand bit [7:0] x;
+  int w0 = 0;
+  function int w();
+    return w0;
+  endfunction
+  constraint c {
+    x dist {
+      8'd0 := w(),
+      8'd255 := 1
+    };
+  }
+endclass
+
 module t;
   initial begin
     DistScalar sc;
@@ -180,6 +209,42 @@ module t;
       `checkd(randomize_result, 1);
       `checkd(vwwe.x, 8'd10);
     end
+
+    // A weight that is zero at runtime excludes its values, as a literal zero weight does
+    vw.w1 = 0;
+    randomize_result = vw.randomize() with {x == 8'd0;};
+    `checkd(randomize_result, 0);
+    vwr.w1 = 0;
+    randomize_result = vwr.randomize() with {x == 8'd5;};
+    `checkd(randomize_result, 0);
+    begin
+      DistFuncWeight fw;
+      fw = new;
+      randomize_result = fw.randomize() with {x == 8'd0;};
+      `checkd(randomize_result, 0);
+      randomize_result = fw.randomize() with {x == 8'd2;};
+      `checkd(randomize_result, 0);
+      fw.w0 = 1;
+      randomize_result = fw.randomize() with {x == 8'd2;};
+      `checkd(randomize_result, 1);
+    end
+    // Also for a value that is not randomized
+    begin
+      DistFrozenWeight fz;
+      fz = new;
+      fz.x = 8'd0;
+      fz.x.rand_mode(0);
+      randomize_result = fz.randomize();
+      `checkd(randomize_result, 0);
+      fz.x = 8'd255;
+      randomize_result = fz.randomize();
+      `checkd(randomize_result, 1);
+    end
+
+    // Weights all zero at runtime allow no value, as all literal zero weights do
+    vw.w2 = 0;
+    randomize_result = vw.randomize();
+    `checkd(randomize_result, 0);
 
     $write("*-* All Finished *-*\n");
     $finish;
