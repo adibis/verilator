@@ -93,6 +93,13 @@ class Keyed;
   endfunction
 endclass
 
+// A randomize() with clause, called from another class
+class Caller;
+  function int call(Scalar s);
+    return s.randomize() with {b.x == 7'd7;};
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Scalar s = new;
@@ -163,6 +170,31 @@ module t;
       randomize_result = k.randomize();
       `checkd(randomize_result, 1);
       if (k.m.x < 10 || k.m.x > 20) `stop;
+    end
+  end
+
+  initial begin
+    automatic Scalar s = new;
+    automatic Caller c = new;
+    automatic int randomize_result;
+    s.c.constraint_mode(0);
+    repeat (8) begin
+      s.a.x = 7'd3;
+      randomize_result = s.randomize() with {b.x == 7'd8;};
+      `checkd(randomize_result, 1);
+      `checkd(s.a.x, 8);
+      s.a.x = 7'd3;
+      randomize_result = c.call(s);
+      `checkd(randomize_result, 1);
+      `checkd(s.a.x, 7);
+      s.a.x = 7'd3;
+      randomize_result = s.randomize() with {
+        b.x dist {
+          [20 : 22] := 1
+        };
+      };
+      `checkd(randomize_result, 1);
+      if (s.a.x < 20 || s.a.x > 22) `stop;
     end
   end
 

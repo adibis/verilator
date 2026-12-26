@@ -1320,6 +1320,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     // or of an interface class.
     int aliasCandidates(FileLine* const fl, const AstClass* const classp,
                         std::vector<AstNodeExpr*>* candpsp) {
+        UASSERT(m_classp, "Alias read outside a class's constraints");
         if (AstClass::isClassRelated(m_classp, classp)) return -1;
         if (!m_derivedBuilt) {
             v3Global.rootp()->foreach([&](const AstClass* const cp) {
@@ -1394,7 +1395,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
         }
         const AstMemberRef* const refp = VN_CAST(nodep, MemberRef);
-        if (refp && !refp->user1() && isAliasRead(refp) && !m_inlineInitBlockp) {
+        if (refp && !refp->user1() && isAliasRead(refp)) {
             const AstClass* const classp
                 = VN_AS(refp->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp();
             marked |= aliasCandidates(refp->fileline(), classp, nullptr) > 0;
@@ -1407,7 +1408,6 @@ class ConstraintExprVisitor final : public VNVisitor {
     // value. Handles are not solved (IEEE 1800-2023 18.5), so their values at the call decide.
     // nullptr when an object randomized here may be one the choice does not cover.
     AstNodeExpr* newAliasChoicep(AstMemberRef* const nodep) {
-        if (m_inlineInitBlockp) return nullptr;
         FileLine* const fl = nodep->fileline();
         const AstClass* const classp
             = VN_AS(nodep->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp();
