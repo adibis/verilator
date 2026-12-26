@@ -1,0 +1,97 @@
+//      // verilator_coverage annotation
+        // DESCRIPTION: Verilator: Verilog Test module
+        //
+        // This file ONLY is placed under the Creative Commons Public Domain.
+        // SPDX-FileCopyrightText: 2026 Aditya Shevade
+        // SPDX-License-Identifier: CC0-1.0
+        
+        // A leg that leaves through return, break, continue or disable counts each time it runs
+        
+        module t (  /*AUTOARG*/
+            // Inputs
+            clk
+        );
+        
+          input clk;
+        
+%000001   int cyc = 1;
+-000001  point: type=line comment=block hier=top.t
+          int jsum;
+        
+ 000010   function automatic int jump_if(int x);
++000010  point: type=line comment=block hier=top.t
+%000003     if (x > 7) return 1;  // CHECK_COVER(0,"top.t","elsif",3)
+-000003  point: type=branch comment=elsif hier=top.t
+-000003  point: type=line comment=elsif hier=top.t
+%000004     else if (x[0]) return 2;  // CHECK_COVER(0,"top.t","if",4)
+-000004  point: type=branch comment=if hier=top.t
+-000004  point: type=line comment=if hier=top.t
+-000003  point: type=branch comment=else hier=top.t
+-000003  point: type=line comment=else hier=top.t
+%000003     else return 3;  // CHECK_COVER(-1,"top.t","else",3)
+-000003  point: type=branch comment=else hier=top.t
+-000003  point: type=line comment=else hier=top.t
+          endfunction
+        
+ 000010   function automatic int jump_case(int x);
++000010  point: type=line comment=block hier=top.t
+ 000010     case (x)
++000010  point: type=line comment=block hier=top.t
+%000001       4: return 1;  // CHECK_COVER(0,"top.t","case",1)
+-000001  point: type=branch comment=case hier=top.t
+-000001  point: type=line comment=case hier=top.t
+%000009       default: ;
+-000009  point: type=branch comment=case hier=top.t
+-000009  point: type=line comment=case hier=top.t
+            endcase
+ 000010     return 0;
++000010  point: type=line comment=block hier=top.t
+          endfunction
+        
+ 000010   always @(posedge clk) begin
++000010  point: type=line comment=block hier=top.t
+ 000010     jsum = jump_if(cyc) + jump_case(cyc);
++000010  point: type=line comment=block hier=top.t
+ 000015     for (int i = 0; i < 4; ++i) begin
++000010  point: type=line comment=block hier=top.t
++000015  point: type=line comment=block hier=top.t
+ 000015       if (i == cyc % 4) break;  // CHECK_COVER(0,"top.t","if",10)
++000010  point: type=branch comment=if hier=top.t
++000010  point: type=line comment=if hier=top.t
++000015  point: type=branch comment=else hier=top.t
++000015  point: type=line comment=else hier=top.t
+~000010       if (i % 2 == cyc % 2) continue;  // CHECK_COVER(0,"top.t","if",5)
+-000005  point: type=branch comment=if hier=top.t
+-000005  point: type=line comment=if hier=top.t
++000010  point: type=branch comment=else hier=top.t
++000010  point: type=line comment=else hier=top.t
+ 000015       jsum += i;
++000015  point: type=line comment=block hier=top.t
+            end
+ 000010     begin : jump_blk
++000010  point: type=line comment=block hier=top.t
+%000005       if (cyc[0]) disable jump_blk;  // CHECK_COVER(0,"top.t","if",5)
+-000005  point: type=branch comment=if hier=top.t
+-000005  point: type=line comment=if hier=top.t
+-000005  point: type=branch comment=else hier=top.t
+-000005  point: type=line comment=else hier=top.t
+ 000010       jsum += 1;
++000010  point: type=line comment=block hier=top.t
+            end
+%000009     if (cyc == 10) begin
+-000001  point: type=branch comment=if hier=top.t
+-000001  point: type=line comment=if hier=top.t
+-000009  point: type=branch comment=else hier=top.t
+-000009  point: type=line comment=else hier=top.t
+%000001       $write("*-* All Finished *-*\n");
+-000001  point: type=branch comment=if hier=top.t
+-000001  point: type=line comment=if hier=top.t
+%000001       $finish;
+-000001  point: type=branch comment=if hier=top.t
+-000001  point: type=line comment=if hier=top.t
+            end
+ 000010     cyc <= cyc + 1;
++000010  point: type=line comment=block hier=top.t
+          end
+        endmodule
+        
