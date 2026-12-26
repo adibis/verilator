@@ -26,3 +26,8 @@ module t;
     p.m_other_val.rand_mode();
   end
 endmodule
+
+class ModeInConstraint;
+  rand int m_x;
+  constraint c_mode {m_x.rand_mode(0);}
+endclass

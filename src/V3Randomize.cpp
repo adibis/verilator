@@ -654,7 +654,8 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 }
             }
             if (!valid) {
-                if (!nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr)) {
+                // A call outside any statement, as in a constraint, is replaced like a value
+                if (!m_stmtp || (!nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr))) {
                     nodep->replaceWith(new AstConst{nodep->fileline(), 0});
                     VL_DO_DANGLING(nodep->deleteTree(), nodep);
                 } else {
@@ -707,7 +708,7 @@ class RandomizeMarkVisitor final : public VNVisitor {
                     });
                 }
             } else {
-                if (!nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr)) {
+                if (!m_stmtp || (!nodep->argsp() && !VN_IS(nodep->backp(), StmtExpr))) {
                     nodep->replaceWith(new AstConst{nodep->fileline(), 0});
                     VL_DO_DANGLING(nodep->deleteTree(), nodep);
                 } else {

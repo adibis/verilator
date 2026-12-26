@@ -21,4 +21,8 @@
                                        : ... note: In instance 't'
    12 |     return constraint_mode();
       |            ^~~~~~~~~~~~~~~
+%Error: t/t_constraint_mode_bad.v:31:27: 'constraint_mode()' with arguments cannot be called as a function
+                                       : ... note: In instance 't'
+   31 |   constraint c_mode {cons.constraint_mode(0);}
+      |                           ^~~~~~~~~~~~~~~
 %Error: Exiting due to

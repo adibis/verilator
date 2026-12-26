@@ -25,4 +25,8 @@
                                            : ... note: In instance 't'
    13 |     return rand_mode();
       |            ^~~~~~~~~
+%Error: t/t_randomize_rand_mode_bad.v:32:26: 'rand_mode()' with arguments cannot be called as a function
+                                           : ... note: In instance 't'
+   32 |   constraint c_mode {m_x.rand_mode(0);}
+      |                          ^~~~~~~~~
 %Error: Exiting due to

@@ -24,3 +24,9 @@ module t;
     p.cons.constraint_mode();
   end
 endmodule
+
+class ModeInConstraint;
+  rand int m_x;
+  constraint cons {m_x > 0;}
+  constraint c_mode {cons.constraint_mode(0);}
+endclass
