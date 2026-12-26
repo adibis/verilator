@@ -63,6 +63,29 @@ class DistVarWeight;
   }
 endclass
 
+class DistRealWeight;
+  rand bit [7:0] x;
+  // verilator lint_off REALCVT
+  constraint c {
+    x dist {
+      8'd1 := 1.5,
+      8'd2 := 1,
+      8'd3 := 0.4
+    };
+  }
+  // verilator lint_on REALCVT
+endclass
+
+class DistRealWeightIntegral;
+  rand bit [7:0] x;
+  constraint c {
+    x dist {
+      8'd1 := 2.0,
+      8'd2 := 1
+    };
+  }
+endclass
+
 class DistVarWeightRange;
   rand bit [7:0] x;
   int w1, w2;
@@ -157,6 +180,44 @@ module t;
       else `checkd(vw.x, 0);
     end
     `check_range(count_high, total * 60 / 100, total * 90 / 100);
+
+    // Real weights round to integers: 1.5 and 2.0 weigh 2, 0.4 weighs 0
+    begin
+      automatic DistRealWeight drw = new;
+      automatic DistRealWeightIntegral dri = new;
+      count_high = 0;
+      count_range_high = 0;
+      repeat (total) begin
+        randomize_result = drw.randomize();
+        `checkd(randomize_result, 1);
+        `check_range(drw.x, 1, 2);
+        if (drw.x == 8'd1) count_high++;
+        randomize_result = dri.randomize();
+        `checkd(randomize_result, 1);
+        `check_range(dri.x, 1, 2);
+        if (dri.x == 8'd1) count_range_high++;
+      end
+      `check_range(count_high, total * 55 / 100, total * 78 / 100);
+      `check_range(count_range_high, total * 55 / 100, total * 78 / 100);
+    end
+    begin
+      bit [7:0] v;
+      repeat (20) begin
+        // verilator lint_off REALCVT
+        randomize_result = std::randomize(
+            v
+        ) with {
+          v dist {
+            8'd1 := 1.5,
+            8'd2 := 1,
+            8'd3 := 0.4
+          };
+        };
+        // verilator lint_on REALCVT
+        `checkd(randomize_result, 1);
+        `check_range(v, 1, 2);
+      end
+    end
 
     // Variable :/ range weights: w1=1, w2=3 => expect ~75% in [10:19]
     vwr = new;

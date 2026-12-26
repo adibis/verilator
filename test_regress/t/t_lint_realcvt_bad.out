@@ -51,4 +51,7 @@
                                               : ... note: In instance 'sub'
    39 |     $write("%0d %0d", d[r], q[r]);
       |                               ^
+%Warning-REALCVT: t/t_lint_realcvt_bad.v:49:14: Implicit conversion of real to integer
+   49 |         1 := 1.5,
+      |              ^~~
 %Error: Exiting due to

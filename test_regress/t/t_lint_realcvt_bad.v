@@ -39,4 +39,17 @@ module sub;
     $write("%0d %0d", d[r], q[r]);
   end
 
+  // Dist weights use the same real-to-integer warning path.
+  initial begin
+    int v;
+    void'(std::randomize(
+        v
+    ) with {
+      v dist {
+        1 := 1.5,
+        2 := 1
+      };
+    });
+  end
+
 endmodule

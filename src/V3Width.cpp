@@ -4261,6 +4261,8 @@ class WidthVisitor final : public VNVisitor {
         assertAtExpr(nodep);
         if (m_vup->prelim()) {  // First stage evaluation
             userIterate(nodep->weightp(), WidthVP{SELF, BOTH}.p());
+            // A real weight rounds to an integer (IEEE 1800-2023 6.12.1), like a randcase weight
+            spliceCvtS(nodep->weightp(), true, 32);
         }
     }
     void visit(AstVar* nodep) override {
