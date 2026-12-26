@@ -47,13 +47,108 @@ class Case5;
   constraint c_hard {x > 10;}
 endclass
 
+// Soft dists contradicted by hard constraints are discarded, also under implications
+class SoftDist;
+  rand bit [7:0] x;
+  rand bit [7:0] y;
+  rand bit [7:0] z;
+  rand bit a;
+  rand bit b;
+  constraint c_hard {
+    a == 1'b1;
+    b == 1'b1;
+    x == 8'd5;
+    y == 8'd5;
+    z == 8'd5;
+  }
+  constraint c_soft {
+    soft x dist {
+      8'd7 := 1,
+      8'd8 := 15
+    };
+    soft a -> y dist {
+      8'd7 := 1,
+      8'd8 := 15
+    };
+    soft a -> b -> z dist {
+      8'd7 := 1,
+      8'd8 := 15
+    };
+  }
+endclass
+
+// A soft dist whose weighted choice is contradicted still keeps its value set
+class SoftDistPick;
+  rand bit [7:0] x;
+  rand bit a;
+  constraint c_hard {
+    a == 1'b1;
+    x != 8'd8;
+  }
+  constraint c_soft {
+    soft a -> x dist {
+      8'd7 := 1,
+      8'd8 := 15
+    };
+  }
+endclass
+
+// A soft dist under a false implication leaves its variable free
+class SoftDistOff;
+  rand bit [7:0] x;
+  rand bit a;
+  constraint c_hard {a == 1'b0;}
+  constraint c_soft {
+    soft a -> x dist {
+      8'd7 := 1,
+      8'd8 := 15
+    };
+  }
+endclass
+
+// Soft dists under an implication in a foreach are discarded element by element
+class SoftDistForeach;
+  rand bit [7:0] arr[3];
+  rand bit en;
+  constraint c_hard {
+    en == 1'b1;
+    foreach (arr[i]) arr[i] == 8'd5;
+  }
+  constraint c_soft {
+    foreach (arr[i])
+    soft en -> arr[i] dist {
+      8'd10 := 1,
+      8'd20 := 1
+    };
+  }
+endclass
+
+// A satisfiable soft dist under an implication on a variable with rand_mode holds
+class SoftDistMode;
+  rand bit [7:0] x;
+  rand bit en;
+  constraint c_hard {en == 1'b1;}
+  constraint c_soft {
+    soft en -> x dist {
+      8'd10 := 1,
+      8'd20 := 1
+    };
+  }
+endclass
+
 module t;
   Case1 c1;
   Case2 c2;
   Case3 c3;
   Case4 c4;
   Case5 c5;
+  SoftDist sd;
+  SoftDistPick sdp;
+  SoftDistOff sdo;
+  SoftDistForeach sdf;
+  SoftDistMode sdm;
   int rand_ok;
+  int free_x;
 
   initial begin
     c1 = new;
@@ -61,6 +156,13 @@ module t;
     c3 = new;
     c4 = new;
     c5 = new;
+    sd = new;
+    sdp = new;
+    sdo = new;
+    sdf = new;
+    sdm = new;
+    sdm.x.rand_mode(1);
+    free_x = 0;
 
     repeat (20) begin
       // Case 1: only soft, no hard -- soft satisfied
@@ -91,7 +193,36 @@ module t;
         $write("%%Error: %s:%0d: x=%0d should be > 10\n", `__FILE__, `__LINE__, c5.x);
         `stop;
       end
+
+      // Soft dists contradicted by hard constraints -- hard wins
+      rand_ok = sd.randomize();
+      `checkd(rand_ok, 1)
+      `checkd(sd.x, 5)
+      `checkd(sd.y, 5)
+      `checkd(sd.z, 5)
+
+      // Soft dist whose weighted choice is contradicted -- its other value
+      rand_ok = sdp.randomize();
+      `checkd(rand_ok, 1)
+      `checkd(sdp.x, 7)
+
+      // Soft dist under a false implication -- x free
+      rand_ok = sdo.randomize();
+      `checkd(rand_ok, 1)
+      if (sdo.x != 7 && sdo.x != 8) free_x++;
+
+      // Soft dists in a foreach contradicted by hard constraints -- hard wins
+      rand_ok = sdf.randomize();
+      `checkd(rand_ok, 1)
+      foreach (sdf.arr[i]) `checkd(sdf.arr[i], 5)
+
+      // Satisfiable soft dist on a variable with rand_mode -- satisfied
+      rand_ok = sdm.randomize();
+      `checkd(rand_ok, 1)
+      `checkd(sdm.x == 10 || sdm.x == 20, 1'b1)
     end
+    // x leaves the soft dist under a false implication in some call
+    `checkd(free_x != 0, 1'b1)
 
     $write("*-* All Finished *-*\n");
     $finish;

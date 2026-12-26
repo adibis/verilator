@@ -3374,6 +3374,30 @@ class SolverSmtLowering final : public V3SolverLowering {
         return new AstConstraintIf{fl, condp, thenBodyp, nullptr};
     }
 
+    // Place a lowered item of a dist under the implications of its LogIf chain
+    static AstNodeConstraintItem* guardDistItem(const AstNodeExpr* chainp,
+                                                AstNodeConstraintItem* itemp) {
+        const AstLogIf* const logIfp = VN_CAST(chainp, LogIf);
+        if (!logIfp) return itemp;
+        itemp = guardDistItem(logIfp->rhsp(), itemp);
+        FileLine* const fl = logIfp->fileline();
+        AstNodeExpr* const condp = logIfp->lhsp()->cloneTreePure(false);
+        AstConstraintExpr* const exprp = VN_CAST(itemp, ConstraintExpr);
+        if (!exprp) return new AstConstraintIf{fl, condp, itemp, nullptr};
+        AstLogIf* const newp = new AstLogIf{fl, condp, exprp->exprp()->unlinkFrBack()};
+        newp->dtypeSetBit();
+        newp->user1(true);
+        exprp->exprp(newp);
+        return exprp;
+    }
+
+    // Whether exprp reads a member of the result of a function call
+    static bool readsCallResultMember(const AstNodeExpr* exprp) {
+        return exprp->exists([](const AstMemberRef* refp) {
+            return refp->fromp()->exists([](const AstNodeFTaskRef*) { return true; });
+        });
+    }
+
     static bool distBoundRefsRandVar(const AstNode* boundp) {
         return boundp->exists(
             [](const AstVarRef* vrefp) { return vrefp->varp()->rand().isRandomizable(); });
@@ -3767,23 +3791,24 @@ class SolverSmtLowering final : public V3SolverLowering {
             // `cond -> x dist {...}` parses as ConstraintExpr(LogIf(cond, Dist)).
             // This pass only scans ConstraintExpr/If/Foreach for Dist, so lift the
             // LogIf chain into nested ConstraintIf first. Chains like
-            // `a -> b -> dist` nest accordingly.
-            if (AstLogIf* const topLogIfp = VN_CAST(constrExprp->exprp(), LogIf)) {
-                AstNode* chainEndp = topLogIfp->rhsp();
-                while (AstLogIf* const innerp = VN_CAST(chainEndp, LogIf)) {
-                    chainEndp = innerp->rhsp();
-                }
-                if (VN_IS(chainEndp, Dist)) {
-                    AstConstraintIf* const liftedp = liftLogIfChainToConstraintIf(topLogIfp);
-                    constrExprp->replaceWith(liftedp);
-                    VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
-                    lowerDistConstraints(taskp, liftedp->thensp(), randModeVarp, foreachp);
-                    continue;
-                }
-            }
-
-            AstDist* const distp = VN_CAST(constrExprp->exprp(), Dist);
+            // `a -> b -> dist` nest accordingly. A constraint if lowers to one hard
+            // constraint, so a soft chain is not lifted: its lowered items keep its implications.
+            AstNode* chainEndp = constrExprp->exprp();
+            while (AstLogIf* const logIfp = VN_CAST(chainEndp, LogIf)) chainEndp = logIfp->rhsp();
+            AstDist* const distp = VN_CAST(chainEndp, Dist);
             if (!distp) continue;
+            // A soft dist is discarded when it conflicts (IEEE 1800-2023 18.5.13), so its
+            // membership is soft too; a read through a call result is solved as state, so a
+            // soft dist of one keeps a hard membership
+            const bool soft = constrExprp->isSoft() && !readsCallResultMember(distp->exprp());
+            AstLogIf* const topLogIfp = VN_CAST(constrExprp->exprp(), LogIf);
+            if (topLogIfp && !soft) {
+                AstConstraintIf* const liftedp = liftLogIfChainToConstraintIf(topLogIfp);
+                constrExprp->replaceWith(liftedp);
+                VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
+                lowerDistConstraints(taskp, liftedp->thensp(), randModeVarp, foreachp);
+                continue;
+            }
 
             FileLine* const fl = distp->fileline();
 
@@ -3862,9 +3887,14 @@ class SolverSmtLowering final : public V3SolverLowering {
 
             chainp = gateFrozenDist(chainp, distp, buckets, randModeVarp);
 
+            if (soft) {
+                membershipp->isSoft(true);
+                guardDistItem(constrExprp->exprp(), membershipp);
+                chainp = guardDistItem(constrExprp->exprp(), chainp);
+            }
             constrExprp->replaceWith(chainp);
             VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
-            // Hard membership precedes the soft bucket chain in the constraint list.
+            // The membership precedes the soft bucket chain in the constraint list.
             chainp->addHereThisAsNext(membershipp);
 
             // Clean up nodes used only as clone templates (never inserted into tree)
