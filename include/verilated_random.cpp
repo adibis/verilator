@@ -30,6 +30,7 @@
 #include <sstream>
 #include <streambuf>
 #include <tuple>
+#include <unordered_map>
 
 // Diversity (scalar rand vars): tie each free bit to a random target via a
 //   boolean assumption literal, then force the bits with (check-sat-assuming).
@@ -819,15 +820,11 @@ static void parseSMTNum(int obits, WDataOutP owp, const std::string& val) {
     default: _vl_vsss_based(owp, obits, 4, &val[i], 0, val.size() - i); break;
     }
 }
-void VlRandomVar::set(const std::string& idx, const std::string& val) const {
+void VlRandomVar::set(int nidx, const std::string& val) const {
     VlWide<VL_WQ_WORDS_E> qowp;
     VL_SET_WQ(qowp, 0ULL);
     WDataOutP owp = qowp;
     const int obits = width();
-    VlWide<VL_WQ_WORDS_E> qiwp;
-    VL_SET_WQ(qiwp, 0ULL);
-    if (!idx.empty()) parseSMTNum(64, qiwp, idx);
-    const int nidx = qiwp[0];
     if (obits > VL_QUADSIZE) owp = WDataOutP::external(reinterpret_cast<EData*>(datap(nidx)));
     parseSMTNum(obits, owp, val);
 
@@ -1212,16 +1209,7 @@ void VlRandomizer::writeBackWitness(const Witness& witness) {
             if (!arrVarsp) arrVarsp = std::make_shared<const ArrayInfoMap>(m_arr_vars);
             varp->setArrayInfo(arrVarsp);
         }
-        for (const auto& elemEntry : varEntry.second) {
-            if (varp->dimension() > 0) {
-                std::ostringstream idxStream;
-                idxStream << "#x" << std::hex << std::setw(8) << std::setfill('0')
-                          << elemEntry.first;
-                varp->set(idxStream.str(), elemEntry.second);
-            } else {
-                varp->set("", elemEntry.second);
-            }
-        }
+        for (const auto& elemEntry : varEntry.second) varp->set(elemEntry.first, elemEntry.second);
     }
 }
 
@@ -1660,9 +1648,11 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
     char c = 0;
     is >> c;  // The '(' opening the readSExpr-balanced reply
     // Stage writes; commit only after the whole reply parses so failure keeps prior values
-    std::vector<std::tuple<const VlRandomVar*, std::string, std::string>> staged;
+    std::vector<std::tuple<const VlRandomVar*, int, std::string>> staged;
     // Every requested term must come back exactly once, whether or not it is written
     std::set<std::string> answered;
+    // Flattened index of each array element by its indexed name, filled on the first element
+    std::unordered_map<std::string, int> elementIndices;
     while (true) {
         if (VL_UNCOVERABLE(!(is >> c))) return false;  // Balanced reply breaks at ')' first
         if (c == ')') break;
@@ -1672,7 +1662,7 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
             return false;
         }
         std::string name;
-        std::string idx;
+        int idx = 0;
         std::string value;
         std::vector<std::string> indices;
         is >> name;
@@ -1732,15 +1722,15 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
             }
             const std::string indexed_name = oss.str();
 
-            const auto iti = std::find_if(m_arr_vars.begin(), m_arr_vars.end(),
-                                          [&indexed_name](const auto& entry) {
-                                              return entry.second->m_name == indexed_name;
-                                          });
-            if (iti != m_arr_vars.end()) {
-                std::ostringstream ss;
-                ss << "#x" << std::hex << std::setw(8) << std::setfill('0')
-                   << iti->second->m_index;
-                idx = ss.str();
+            if (elementIndices.empty()) {
+                // The first entry of a name wins, as in a search in table order
+                for (const auto& entry : m_arr_vars) {
+                    elementIndices.emplace(entry.second->m_name, entry.second->m_index);
+                }
+            }
+            const auto iti = elementIndices.find(indexed_name);
+            if (iti != elementIndices.end()) {
+                idx = iti->second;
             } else {
                 VL_FATAL_MT(__FILE__, __LINE__, "randomize",
                             "indexed_name not found in m_arr_vars");
