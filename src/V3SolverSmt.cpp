@@ -3006,42 +3006,47 @@ class ConstraintExprVisitor final : public VNVisitor {
     // list to the constraint-items chain; that chain becomes the setup task
     // body, which runs before the solver on every randomize() call -- giving
     // disable-soft real conditional semantics per IEEE 1800-2023 18.5.13.
-    AstNode* extractConditionalDisableSofts(AstNode* itemsp, AstNodeExpr* outerCondp) {
+    // An if enclosing a disable soft
+    struct DisableSoftBranch final {
+        AstConstraintIf* ifp;
+        bool inElse;  // Whether the disable soft is in its else branch
+    };
+    // The AND of the conditions of the enclosing branches, outermost first
+    static AstNodeExpr* newBranchesCond(const std::vector<DisableSoftBranch>& branches) {
+        AstNodeExpr* condp = nullptr;
+        for (const DisableSoftBranch& branch : branches) {
+            FileLine* const fl = branch.ifp->fileline();
+            AstNodeExpr* termp = branch.ifp->condp()->cloneTreePure(false);
+            if (branch.inElse) termp = new AstLogNot{fl, termp};
+            condp = condp ? new AstLogAnd{fl, condp, termp} : termp;
+        }
+        return condp;
+    }
+    AstNode* extractConditionalDisableSofts(AstNode* itemsp,
+                                            std::vector<DisableSoftBranch>& branches) {
         AstNode* hoistListp = nullptr;
         for (AstNode* const stmtp : VNList<AstNode>{itemsp}) {
             if (AstConstraintIf* const ifp = VN_CAST(stmtp, ConstraintIf)) {
-                FileLine* const fl = ifp->fileline();
-                // then branch: accumulated = outer && this.cond
-                AstNodeExpr* const thenCondp
-                    = outerCondp ? static_cast<AstNodeExpr*>(
-                                       new AstLogAnd{fl, outerCondp->cloneTreePure(false),
-                                                     ifp->condp()->cloneTreePure(false)})
-                                 : ifp->condp()->cloneTreePure(false);
+                // Conditions are cloned only at a disable soft, as most branches hold none
+                branches.push_back({ifp, false});
                 if (AstNode* const thenHoistp
-                    = extractConditionalDisableSofts(ifp->thensp(), thenCondp)) {
+                    = extractConditionalDisableSofts(ifp->thensp(), branches)) {
                     hoistListp
                         = hoistListp ? AstNode::addNext(hoistListp, thenHoistp) : thenHoistp;
                 }
-                VL_DO_DANGLING(thenCondp->deleteTree(), thenCondp);
+                branches.back().inElse = true;
                 if (ifp->elsesp()) {
-                    // else branch: accumulated = outer && !this.cond
-                    AstNodeExpr* const notInnerp
-                        = new AstLogNot{fl, ifp->condp()->cloneTreePure(false)};
-                    AstNodeExpr* const elseCondp
-                        = outerCondp ? static_cast<AstNodeExpr*>(new AstLogAnd{
-                                           fl, outerCondp->cloneTreePure(false), notInnerp})
-                                     : notInnerp;
                     if (AstNode* const elseHoistp
-                        = extractConditionalDisableSofts(ifp->elsesp(), elseCondp)) {
+                        = extractConditionalDisableSofts(ifp->elsesp(), branches)) {
                         hoistListp
                             = hoistListp ? AstNode::addNext(hoistListp, elseHoistp) : elseHoistp;
                     }
-                    VL_DO_DANGLING(elseCondp->deleteTree(), elseCondp);
                 }
+                branches.pop_back();
             } else if (AstConstraintExpr* const exprp = VN_CAST(stmtp, ConstraintExpr)) {
-                if (exprp->isDisableSoft() && outerCondp) {
+                if (exprp->isDisableSoft() && !branches.empty()) {
                     FileLine* const fl = exprp->fileline();
-                    AstIf* const hoistIfp = new AstIf{fl, outerCondp->cloneTreePure(false),
+                    AstIf* const hoistIfp = new AstIf{fl, newBranchesCond(branches),
                                                       buildDisableSoftCallStmt(exprp), nullptr};
                     hoistListp = hoistListp ? AstNode::addNext(hoistListp,
                                                                static_cast<AstNode*>(hoistIfp))
@@ -3085,8 +3090,9 @@ public:
         // directives as runtime AstIf statements and append them to the
         // constraint-items chain so they reach the setup task body.  The SMT
         // visitor skips these via visit(AstNodeStmt) above.
+        std::vector<DisableSoftBranch> branches;
         if (AstNode* const hoistListp
-            = nodep ? extractConditionalDisableSofts(nodep, nullptr) : nullptr) {
+            = nodep ? extractConditionalDisableSofts(nodep, branches) : nullptr) {
             nodep->addNext(hoistListp);
         }
         iterateAndNextNull(nodep);
