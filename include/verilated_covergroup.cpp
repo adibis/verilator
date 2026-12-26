@@ -1105,7 +1105,7 @@ bool VlCoverpoint::sizedSample(uint32_t sized, QData value, bool enabled) {
     const uint64_t ordered = data.orderValue(value);
     auto beginIt = array.m_fast.begin();
     auto endIt = array.m_fast.end();
-    if (array.m_sorted) {
+    if (array.m_sorted && array.m_fast.size() > 1) {
         // Of disjoint runs in value order, only the last one starting by the value may hold it
         endIt = std::upper_bound(beginIt, endIt, ordered,
                                  [](uint64_t candidate, const ValueData::SizedFast& run) {
@@ -1131,7 +1131,7 @@ bool VlCoverpoint::sizedSampleW(uint32_t sized, WDataInP valuep, bool enabled) {
     const ValueData::Sized& array = data.m_sized[sized];
     auto beginIt = array.m_elements.begin();
     auto endIt = array.m_elements.end();
-    if (array.m_sorted) {
+    if (array.m_sorted && array.m_elements.size() > 1) {
         // Of disjoint runs in value order, only the last one starting by the value may hold it
         endIt = std::upper_bound(beginIt, endIt, valuep,
                                  [&](WDataInP candidate, const ValueData::SizedElement& element) {
