@@ -132,6 +132,7 @@ protected:
     uint32_t m_atLeast = 1;  // option.at_least (coverpoint-wide)
     uint32_t m_total = 0;  // bins across all sets
     uint32_t m_normal = 0;  // Normal bins (coverage denominator)
+    uint32_t m_numCovered = 0;  // Normal bins hit >= m_atLeast (counted incrementally)
     uint32_t m_nextBase = 0;  // running append cursor
     std::vector<uint32_t> m_counts;  // [m_total], one per bin
     std::vector<VlCovNamer> m_namers;  // appended in declaration order
@@ -276,16 +277,12 @@ public:
     // Deliberately not on VlCoverpointIf: only coverage-database registration needs it.
     VlCovBinKind binKind(uint32_t i) const { return namerFor(reportedBin(i)).set(); }
     void coverageParts(double& covered, double& total) const override {
-        // Count Normal bins that reached option.at_least on demand, so the hot
-        // path (incrementBin) stays a plain counter bump.
-        uint32_t numCovered = 0;
-        for (const uint32_t bin : m_crossToBin) {
-            if (m_counts[bin] >= m_atLeast) ++numCovered;
-        }
-        covered = numCovered;
+        // With option.at_least 0, every bin is covered before any sample
+        covered = m_atLeast ? m_numCovered : m_normal;
         total = m_normal;
     }
     void mergeInto(VlCovMergedItems& items) const override;
+    void countsZeroed() override { m_numCovered = 0; }
 };
 
 //=============================================================================
@@ -293,7 +290,7 @@ public:
 /// Concrete coverpoint with an inline hit-list array sized to MaxHits -- the
 /// gen-time maximum number of Normal bins one sample value can match (1 for the
 /// common non-overlapping case).  The bound is a compile-time constant, so for
-/// MaxHits == 1 incrementBin collapses to a single store.  Generated code holds
+/// MaxHits == 1 incrementBin's bound check folds away.  Generated code holds
 /// the coverpoint as VlCoverpointT<K> and calls incrementBin via the concrete
 /// type; the cross reads it polymorphically through VlCoverpoint*.
 
@@ -311,11 +308,13 @@ public:
     // m_hitCount can never exceed MaxHits (the gen-time overlap bound), so no hit
     // is ever dropped; the bound check is a compile-time-folded safety net.
     void incrementBin(uint32_t i) {
-        ++m_counts[i];
+        const uint32_t count = ++m_counts[i];
         // m_crossIdx is signed only to carry the -1 "not a Normal bin" marker;
-        // the >= 0 test below is what makes every stored hit index unsigned-safe.
+        // the test below is what makes every stored hit index unsigned-safe.
         const int cx = m_crossIdx[i];
-        if (cx >= 0 && m_hitCount < MaxHits) m_hits[m_hitCount++] = static_cast<uint32_t>(cx);
+        if (cx < 0) return;
+        if (count == m_atLeast) ++m_numCovered;
+        if (m_hitCount < MaxHits) m_hits[m_hitCount++] = static_cast<uint32_t>(cx);
     }
     const uint32_t* hitList() const override { return m_hits; }
 
