@@ -7093,15 +7093,19 @@ covergroup_declaration<nodep>:  // ==IEEE: covergroup_declaration
         /*cont*/ yENDGROUP endLabelE
                         { AstSenTree* clockp = nullptr;
                           AstNode* sampleArgsp = nullptr;
+                          AstNode* membersp = $6;
                           if ($4) {
                               if (VN_IS($4, SenItem)) {
                                   clockp = new AstSenTree{$<fl>1, VN_AS($4, SenItem)};
+                              } else if (VN_IS($4, CoverBlockEvent)) {
+                                  membersp = AstNode::addNextNull($4, membersp);
                               } else {
                                   sampleArgsp = $4;
                               }
                           }
                           $$ = new AstCovergroup{$<fl>1, *$2, static_cast<AstVar*>($3),
-                                                 static_cast<AstVar*>(sampleArgsp), $6, clockp};
+                                                 static_cast<AstVar*>(sampleArgsp), membersp,
+                                                 clockp};
                           // Every covergroup has option/type_option members (added by V3LinkParse)
                           // referencing std:: types, so mark std as needed at parse time.
                           PARSEP->importIfInStd($<fl>1, "std");
@@ -7667,24 +7671,34 @@ coverage_eventE<nodep>:  // IEEE: [ coverage_event ]
                             $$ = $5;
                           }
                         }
-        |       yP_ATAT '(' block_event_expression ')'
-                        { $$ = nullptr; BBCOVERIGN($<fl>1, "Unsupported: '@@' coverage event"); DEL($3); }
+        |       yP_ATAT '(' block_event_expression ')'  { $$ = $3; }
         ;
 
 block_event_expression<nodep>:  // ==IEEE: block_event_expression
-                block_event_expressionTerm              { $$ = nullptr; /*UNSUP @@*/ DEL($1); }
-        |       block_event_expression yOR block_event_expressionTerm   { $$ = nullptr; /*UNSUP @@*/ DEL($1, $3);  }
+                block_event_expressionTerm              { $$ = $1; }
+        |       block_event_expression yOR block_event_expressionTerm   { $$ = addNextNull($1, $3); }
         ;
 
 block_event_expressionTerm<nodep>:  // IEEE: part of block_event_expression
-                yBEGIN hierarchical_btf_identifier      { $$ = nullptr; /*UNSUP @@*/ DEL($2); }
-        |       yEND   hierarchical_btf_identifier      { $$ = nullptr; /*UNSUP @@*/ DEL($2); }
+                yBEGIN hierarchical_btf_identifier
+                        { $$ = $2 ? new AstCoverBlockEvent{$<fl>2, *$2, false} : nullptr; }
+        |       yEND   hierarchical_btf_identifier
+                        { $$ = $2 ? new AstCoverBlockEvent{$<fl>2, *$2, true} : nullptr; }
         ;
 
-hierarchical_btf_identifier<nodep>:  // ==IEEE: hierarchical_btf_identifier
+hierarchical_btf_identifier<strp>:  // ==IEEE: hierarchical_btf_identifier
         //                      // hierarchical_tf_identifier + hierarchical_block_identifier
-        //                      // method_identifier
-                packageClassScopeE idAny                { $$ = nullptr; /*UNSUP*/ DEL($1); }
+        //                      // method_identifier; null when unsupported
+                idAny                                   { $$ = $1; $<fl>$ = $<fl>1; }
+        |       packageClassScope idAny
+                        { $$ = nullptr; $<fl>$ = $<fl>2; DEL($1);
+                          BBCOVERIGN($<fl>2, "Unsupported: '@@' block event of a scoped or hierarchical name"); }
+        |       idAny '.' idDottedMore
+                        { $$ = nullptr; $<fl>$ = $<fl>1; DEL($3);
+                          BBCOVERIGN($<fl>1, "Unsupported: '@@' block event of a scoped or hierarchical name"); }
+        |       yD_ROOT '.' idDottedMore
+                        { $$ = nullptr; $<fl>$ = $<fl>1; DEL($3);
+                          BBCOVERIGN($<fl>1, "Unsupported: '@@' block event of a scoped or hierarchical name"); }
         ;
 
 //**********************************************************************

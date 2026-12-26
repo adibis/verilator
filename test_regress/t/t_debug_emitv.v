@@ -637,6 +637,11 @@ module t (/*AUTOARG*/
     cp_cyc: coverpoint cg_sig;
   endgroup
 
+  // Covergroup with block events
+  covergroup cg_block_event @@(begin t or end t);
+    cp_cyc: coverpoint cg_sig;
+  endgroup
+
   // Covergroup with transition bins
   covergroup cg_trans;
     cp_t: coverpoint cg_sig {
@@ -718,6 +723,7 @@ module t (/*AUTOARG*/
 
   cg_basic   cg_basic_inst   = new;
   cg_clocked cg_clocked_inst = new;
+  cg_block_event cg_block_event_inst = new;
   cg_trans   cg_trans_inst   = new;
   cg_cross   cg_cross_inst   = new;
   cg_live_cross cg_live_cross_inst = new;

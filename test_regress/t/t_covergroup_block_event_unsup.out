@@ -1,0 +1,15 @@
+%Warning-COVERIGN: t/t_covergroup_block_event_unsup.v:21:39: Unsupported: '@@' block event of a scoped or hierarchical name
+   21 |   covergroup cg_package @@(begin pkg::f);
+      |                                       ^
+                   ... For warning description see https://verilator.org/warn/COVERIGN?v=latest
+                   ... Use "/* verilator lint_off COVERIGN */" and lint_on around source to disable this message.
+%Warning-COVERIGN: t/t_covergroup_block_event_unsup.v:25:29: Unsupported: '@@' block event of a scoped or hierarchical name
+   25 |   covergroup cg_root @@(end $root.t.f);
+      |                             ^~~~~
+%Warning-COVERIGN: t/t_covergroup_block_event_unsup.v:29:32: Unsupported: '@@' block event of 'blk', not a task or function of the covergroup's scope
+   29 |   covergroup cg_block @@(begin blk);
+      |                                ^~~
+%Warning-COVERIGN: t/t_covergroup_block_event_unsup.v:33:33: Unsupported: '@@' block event of 'v', not a task or function of the covergroup's scope
+   33 |   covergroup cg_variable @@(end v);
+      |                                 ^
+%Error: Exiting due to

@@ -1480,6 +1480,15 @@ class LinkParseVisitor final : public VNVisitor {
                 nodep->fileline(), nodep->name(), nullptr, nullptr, nullptr, eventp};
             cgClassp->addMembersp(cgNodep);
         }
+        // Block events, which the parser puts first: the members of such an AstCovergroup
+        AstNode* blockEventsp = nullptr;
+        while (AstCoverBlockEvent* const eventp = VN_CAST(nodep->membersp(), CoverBlockEvent)) {
+            blockEventsp = AstNode::addNextNull(blockEventsp, eventp->unlinkFrBack());
+        }
+        if (blockEventsp) {
+            cgClassp->addMembersp(new AstCovergroup{nodep->fileline(), nodep->name(), nullptr,
+                                                    nullptr, blockEventsp, nullptr});
+        }
 
         // Convert constructor args to member variables
         for (AstNode* const argp : nodep->argspList()) {

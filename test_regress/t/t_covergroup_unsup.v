@@ -61,7 +61,7 @@ module t;
   endgroup
   covergroup cg_withfunction() with function sample (a);
   endgroup
-  covergroup cg_atat() @@ (begin funca or end funcb);
+  covergroup cg_atat() @@ (begin t.funca or end funcb);
   endgroup
   covergroup cg_bracket;
     {}

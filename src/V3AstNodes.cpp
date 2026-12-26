@@ -1654,6 +1654,14 @@ void AstCoverBinsof::dumpJson(std::ostream& str) const {
     Super::dumpJson(str);
     dumpJsonBoolIf(str, "isNegated", isNegated());
 }
+void AstCoverBlockEvent::dump(std::ostream& str) const {
+    Super::dump(str);
+    dumpTreeBoolIf(str, "END", isEnd());
+}
+void AstCoverBlockEvent::dumpJson(std::ostream& str) const {
+    Super::dumpJson(str);
+    dumpJsonBoolIf(str, "isEnd", isEnd());
+}
 void AstCoverCross::dump(std::ostream& str) const { Super::dump(str); }
 void AstCoverCross::dumpJson(std::ostream& str) const { Super::dumpJson(str); }
 string AstCoverCrossBin::verilogKwd() const { return binsType().ascii(); }

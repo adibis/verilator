@@ -1205,6 +1205,26 @@ public:
         return m_name == asamep->m_name && m_isNegated == asamep->m_isNegated;
     }  // LCOV_EXCL_STOP
 };
+class AstCoverBlockEvent final : public AstNode {
+    // A block event of a covergroup, '@@(begin name)' or '@@(end name)' (IEEE 1800-2023 19.3)
+    const string m_name;  // Task or function whose execution it marks
+    const bool m_isEnd;  // At the end of the execution, else at its beginning
+
+public:
+    AstCoverBlockEvent(FileLine* fl, const string& name, bool isEnd)
+        : ASTGEN_SUPER_CoverBlockEvent(fl)
+        , m_name{name}
+        , m_isEnd{isEnd} {}
+    ASTGEN_MEMBERS_AstCoverBlockEvent;
+    void dump(std::ostream& str) const override;
+    void dumpJson(std::ostream& str) const override;
+    string name() const override VL_MT_STABLE { return m_name; }
+    bool isEnd() const { return m_isEnd; }
+    bool sameNode(const AstNode* samep) const override {  // LCOV_EXCL_START
+        const AstCoverBlockEvent* const asamep = VN_DBG_AS(samep, CoverBlockEvent);
+        return m_name == asamep->m_name && m_isEnd == asamep->m_isEnd;
+    }  // LCOV_EXCL_STOP
+};
 class AstCoverCrossBin final : public AstNode {
     // A named cross bin and its selection expression
     // @astgen op1 := selectp : Optional[AstNode]  // Null for unsupported selections

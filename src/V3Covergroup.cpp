@@ -4385,12 +4385,84 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                           new AstConst{fl, AstConst::Null{}}};
     }
 
-    AstNodeStmt* newSampleStmt(FileLine* fl) const {
-        AstMethodCall* const callp = new AstMethodCall{
-            fl, new AstVarRef{fl, m_embeddedVarp, VAccess::READ}, "sample", nullptr};
+    AstNodeStmt* newSampleStmt(FileLine* fl, AstVar* varp) const {
+        AstMethodCall* const callp
+            = new AstMethodCall{fl, new AstVarRef{fl, varp, VAccess::READ}, "sample", nullptr};
         callp->taskp(m_sampleFuncp);
         callp->dtypeSetVoid();
         return callp->makeStmt();
+    }
+
+    // Statements sampling the instance of each variable of the covergroup's type, of the
+    // design unit, or the embedded one, while it holds one and no earlier variable holds the
+    // same (IEEE 1800-2023 19.3); null without such a variable
+    AstNodeStmt* newBlockEventSamples(FileLine* fl) const {
+        if (m_embeddedVarp) {
+            return new AstIf{fl, newEmbeddedVarNonNull(fl), newSampleStmt(fl, m_embeddedVarp)};
+        }
+        AstNodeStmt* stmtsp = nullptr;
+        std::vector<AstVar*> varps;  // Quadratic in the variables of one type, which are few
+        for (AstNode* itemp = m_unitp->stmtsp(); itemp; itemp = itemp->nextp()) {
+            AstVar* const varp = VN_CAST(itemp, Var);
+            const AstClassRefDType* const refp
+                = varp ? VN_CAST(varp->dtypep()->skipRefp(), ClassRefDType) : nullptr;
+            if (!refp || refp->classp() != m_covergroupp) continue;
+            AstNodeExpr* condp = new AstNeq{fl, new AstVarRef{fl, varp, VAccess::READ},
+                                            new AstConst{fl, AstConst::Null{}}};
+            for (AstVar* const otherp : varps) {
+                condp = new AstLogAnd{fl, condp,
+                                      new AstNeq{fl, new AstVarRef{fl, varp, VAccess::READ},
+                                                 new AstVarRef{fl, otherp, VAccess::READ}}};
+            }
+            stmtsp = AstNode::addNextNull(stmtsp, new AstIf{fl, condp, newSampleStmt(fl, varp)});
+            varps.push_back(varp);
+        }
+        return stmtsp;
+    }
+
+    // Sample at each block event (IEEE 1800-2023 19.3): immediately before the first statement
+    // of the task or function, or immediately after its last statement, or a return; not when
+    // it is disabled.  Those of an embedded covergroup are of its enclosing class.
+    void installBlockEvents(AstNode* eventsp) {
+        AstNode* const itemsp = m_embeddedVarp
+                                    ? m_covergroupp->covergroupEnclosingClassp()->membersp()
+                                    : m_unitp->stmtsp();
+        for (AstNode* nodep = eventsp; nodep; nodep = nodep->nextp()) {
+            const AstCoverBlockEvent* const eventp = VN_AS(nodep, CoverBlockEvent);
+            AstNodeFTask* ftaskp = nullptr;
+            for (AstNode* itemp = itemsp; itemp && !ftaskp; itemp = itemp->nextp()) {
+                if (itemp->name() == eventp->name()) ftaskp = VN_CAST(itemp, NodeFTask);
+            }
+            if (!ftaskp) {
+                eventp->v3warn(COVERIGN, "Unsupported: '@@' block event of "
+                                             << eventp->prettyNameQ()
+                                             << ", not a task or function of the covergroup's "
+                                                "scope");
+                continue;
+            }
+            AstNodeStmt* const samplesp = newBlockEventSamples(eventp->fileline());
+            if (!samplesp) continue;
+            if (!eventp->isEnd()) {
+                if (AstNodeStmt* const firstp = ftaskp->stmtsp()) {
+                    firstp->addHereThisAsNext(samplesp);
+                } else {
+                    ftaskp->addStmtsp(samplesp);
+                }
+                continue;
+            }
+            // After the jump block a return leaves.  A task disabled by name runs in a process
+            // of its own, which the disable kills (V3LinkJump), so in that process.
+            AstForkItem* itemp = nullptr;
+            for (AstNode* stmtp = ftaskp->stmtsp(); stmtp; stmtp = stmtp->nextp()) {
+                const AstFork* const forkp = VN_CAST(stmtp, Fork);
+                if (forkp && forkp->forksp()->disableWrapper()) itemp = forkp->forksp();
+            }
+            if (itemp) {
+                itemp->addStmtsp(samplesp);
+            } else {
+                ftaskp->addStmtsp(samplesp);
+            }
+        }
     }
 
     void installEmbeddedEventFork(AstSenTree* eventp,
@@ -4402,7 +4474,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             FileLine* const fl = constructp->fileline();
             AstLoop* const loopp = new AstLoop{fl};
             loopp->addStmtsp(new AstEventControl{fl, eventp->cloneTree(false), nullptr});
-            loopp->addStmtsp(new AstIf{fl, newEmbeddedVarNonNull(fl), newSampleStmt(fl)});
+            loopp->addStmtsp(
+                new AstIf{fl, newEmbeddedVarNonNull(fl), newSampleStmt(fl, m_embeddedVarp)});
             AstFork* const forkp = new AstFork{fl, VJoinType::JOIN_NONE};
             forkp->immediateStart(true);
             forkp->addForksp(new AstForkItem{fl, loopp});
@@ -4471,8 +4544,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             trigger.prevVarp = prevVarp;
             for (AstNodeAssign* const asgnp : assignps) {
                 FileLine* const fl = asgnp->fileline();
-                AstIf* const ifp
-                    = new AstIf{fl, newEventReadyCondition(fl, trigger), newSampleStmt(fl)};
+                AstIf* const ifp = new AstIf{fl, newEventReadyCondition(fl, trigger),
+                                             newSampleStmt(fl, m_embeddedVarp)};
                 ifp->addNextHere(new AstAssign{fl,
                                                new AstVarRef{fl, trigger.prevVarp, VAccess::WRITE},
                                                newEventRead(fl, trigger)});
@@ -4690,13 +4763,17 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             // Extract and store the clocking event from AstCovergroup node
             // The parser creates this node to preserve the event information
             bool hasUnsupportedEvent = false;
+            AstNode* blockEventsp = nullptr;
             for (AstNode* const itemp : nodep->memberspList()) {
                 if (AstCovergroup* const cgp = VN_CAST(itemp, Covergroup)) {
+                    // V3LinkParse creates this sentinel AstCovergroup node for a clocking event,
+                    // or else block events, its members
+                    if (!cgp->eventp()) {
+                        blockEventsp = cgp->membersp();  // Deleted with it, after this visit
+                        VL_DO_DANGLING(pushDeletep(cgp->unlinkFrBack()), cgp);
+                        continue;
+                    }
                     // Store the event in the global map for V3Active to retrieve later
-                    // V3LinkParse only creates this sentinel AstCovergroup node when a clocking
-                    // event exists, so cgp->eventp() is always non-null here.
-                    UASSERT_OBJ(cgp->eventp(), cgp,
-                                "Sentinel AstCovergroup in class must have non-null eventp");
                     if (hasEnclosingEventRef(cgp)) {
                         UASSERT_OBJ(m_embeddedVarp, cgp,
                                     "Embedded covergroup event has no instance variable");
@@ -4765,6 +4842,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             }
             installEmbeddedEventTriggers(embeddedEventTriggers, constructps);
             if (embeddedEventForkp) installEmbeddedEventFork(embeddedEventForkp, constructps);
+            installBlockEvents(blockEventsp);
             processCovergroup();
             // Remove lowered coverpoints/crosses from the class - they have been
             // fully translated into C++ code and must not reach downstream passes
