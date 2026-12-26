@@ -52,12 +52,33 @@ module t;
     endfunction
   endclass
 
+  class StrobeEvt;
+    bit clk;
+    bit [3:0] value;
+
+    covergroup cov_strobe @(posedge clk);
+      type_option.strobe = 1;
+      coverpoint value;
+    endgroup
+
+    function new();
+      cov_strobe = new;
+    endfunction
+
+    function void tick();
+      clk = ~clk;
+    endfunction
+  endclass
+
   ExternalClk ec;
   ComplexEvt cx;
+  StrobeEvt se;
 
   initial begin
     ec = new;
     cx = new;
+    se = new;
+    se.tick();
     $write("*-* All Finished *-*\n");
     $finish;
   end

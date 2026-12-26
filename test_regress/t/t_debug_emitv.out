@@ -1109,6 +1109,7 @@ module t;
     endcovergroup
     covergroup cg_clocked;
     @(posedge clk)function new();
+        type_option.strobe = 1'h1;
         cp_cyc: coverpoint cg_sig;
     endfunction
     static int __Vint;

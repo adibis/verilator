@@ -418,6 +418,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 mergeSet = true;
             } else if (optp->optType() == VCoverOptionType::GET_INST_COVERAGE) {
                 member = "get_inst_coverage";
+            } else if (optp->optType() == VCoverOptionType::STROBE) {
+                member = "strobe";
             } else {
                 UASSERT_OBJ(optp->optType() == VCoverOptionType::WEIGHT, optp,
                             "Unexpected covergroup option reaching V3Covergroup");
@@ -4700,6 +4702,11 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                     if (hasEnclosingEventRef(cgp)) {
                         UASSERT_OBJ(m_embeddedVarp, cgp,
                                     "Embedded covergroup event has no instance variable");
+                        if (cgp->isStrobe()) {
+                            cgp->v3warn(COVERIGN, "Unsupported: 'type_option.strobe' with a"
+                                                  " clocking event on members of the enclosing"
+                                                  " object; strobe ignored");
+                        }
                         if (v3Global.opt.timing().isSetTrue()) {
                             embeddedEventForkp = cgp->eventp()->unlinkFrBack();
                         } else {

@@ -50,4 +50,42 @@ module t;
 
     // NOTE: NO manual .sample() call - relying on automatic sampling!
   end
+
+  // A clocking event samples each time it occurs, but with type_option.strobe once per time
+  // slot, at its end; a procedural sample() samples at once either way (IEEE 1800-2023 19.3)
+  event ev_slot;
+  logic [1:0] slot_data = 0;
+  covergroup cg_slot @(ev_slot);
+    cp_data: coverpoint slot_data {
+      bins zero = {2'b00};
+      bins one = {2'b01};
+      bins two = {2'b10};
+      bins three = {2'b11};
+    }
+  endgroup
+  covergroup cg_strobe @(ev_slot);
+    type_option.strobe = 1;
+    cp_data: coverpoint slot_data {
+      bins zero = {2'b00};
+      bins one = {2'b01};
+      bins two = {2'b10};
+      bins three = {2'b11};
+    }
+  endgroup
+  cg_slot cg_slot_inst = new;
+  cg_strobe cg_strobe_inst = new;
+  initial begin
+    #2;
+    slot_data = 1;
+    ->ev_slot;
+    #0;
+    slot_data = 2;
+    ->ev_slot;
+    #0;
+    slot_data = 3;
+    #2;
+    slot_data = 0;
+    cg_strobe_inst.sample();
+    slot_data = 1;
+  end
 endmodule

@@ -33,6 +33,7 @@
 #include "V3Cfg.h"
 #include "V3Const.h"
 #include "V3Graph.h"
+#include "V3SharedTmps.h"
 #include "V3StaticPrefix.h"
 #include "V3Stats.h"
 
@@ -706,6 +707,7 @@ class CovergroupCollectVisitor final : public VNVisitor {
     // Netlist:
     //  AstClass::user1p()  -> AstCFunc*.    The sample() CFunc for this covergroup class
     //  AstClass::user2p()  -> AstSenTree*.  Owned sampling event template (if any)
+    //  AstClass::user3()   -> bool.         The event samples in the Postponed region
 
     // STATE
     AstClass* m_classp = nullptr;  // Current covergroup class context, or nullptr
@@ -731,6 +733,7 @@ class CovergroupCollectVisitor final : public VNVisitor {
         // Unlink eventp from cgp so it survives cgp's deletion,
         // then store it in user2p for use during the second pass.
         m_classp->user2p(nodep->eventp()->unlinkFrBack());
+        m_classp->user3(nodep->isStrobe());
         nodep->unlinkFrBack();
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
@@ -776,9 +779,11 @@ class CovergroupInjectVisitor final : public VNVisitor {
     // NODE STATE  (set by CovergroupCollectVisitor, consumed here)
     //  AstClass::user1p()  -> AstCFunc*.    The sample() CFunc for this covergroup class
     //  AstClass::user2p()  -> AstSenTree*.  Owned sampling event template (if any)
+    //  AstClass::user3()   -> bool.         The event samples in the Postponed region
 
     // STATE
     ActiveNamer m_namer;  // Reuse active naming infrastructure
+    V3SharedTmps m_strobeTmps{"__VcgStrobe", VVarType::MODULETEMP};  // Pending samples
 
     // VISITORS
     void visit(AstScope* nodep) override {
@@ -833,6 +838,24 @@ class CovergroupInjectVisitor final : public VNVisitor {
         AstActive* const activep = m_namer.getActive(fl, senTreep);
         VL_DO_DANGLING(pushDeletep(senTreep), senTreep);
 
+        if (classp->user3()) {
+            // With type_option.strobe, sample once per time slot, in its Postponed region (IEEE
+            // 1800-2023 19.3), as $strobe displays: the event leaves a sample pending
+            AstVarScope* const pendingp
+                = m_strobeTmps.make(fl, nodep->scopep(), nodep->findBitDType());
+            activep->addProcsp(
+                new AstAlways{fl, VAlwaysKwd::ALWAYS_FF, nullptr,
+                              new AstAssign{fl, new AstVarRef{fl, pendingp, VAccess::WRITE},
+                                            new AstConst{fl, AstConst::BitTrue{}}}});
+            AstIf* const ifp
+                = new AstIf{fl, new AstVarRef{fl, pendingp, VAccess::READ},
+                            new AstAssign{fl, new AstVarRef{fl, pendingp, VAccess::WRITE},
+                                          new AstConst{fl, AstConst::BitFalse{}}}};
+            ifp->addThensp(cmethodCallp->makeStmt());
+            m_namer.makeSpecialActive<AstSenItem::Combo>(fl)->addProcsp(
+                new AstAlwaysPostponed{fl, ifp});
+            return;
+        }
         // Wrap the sample() call in an AstAlways so SchedPartition handles it
         // via visit(AstNodeProcedure*) like any other clocked always block.
         activep->addProcsp(
@@ -864,9 +887,10 @@ void V3Active::activeAll(AstNetlist* nodep) {
     { ActiveVisitor{nodep}; }  // Destruct before checking
     if (v3Global.useCovergroup()) {
         // Add automatic covergroup sampling in two focused passes.
-        // user1p/user2p on AstClass span both passes; guards must outlive both visitors.
+        // user1p/user2p/user3 on AstClass span both passes; guards must outlive both visitors.
         const VNUser1InUse user1InUse;
         const VNUser2InUse user2InUse;
+        const VNUser3InUse user3InUse;
         CovergroupCollectVisitor{nodep};  // Pass 1: collect CFuncs and events into user#p
         CovergroupInjectVisitor{nodep};  // Pass 2: inject sample() calls, delete user2p events
     }

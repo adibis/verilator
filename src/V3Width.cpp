@@ -2570,17 +2570,27 @@ class WidthVisitor final : public VNVisitor {
                 nodep->valuep()->v3warn(COVERIGN, "Ignoring unsupported: non-constant "
                                                   "'option.auto_bin_max'; using default value");
             }
-        } else if (nodep->optType() == VCoverOptionType::MERGE_INSTANCES) {
+        } else if (nodep->optType() == VCoverOptionType::MERGE_INSTANCES
+                   || nodep->optType() == VCoverOptionType::STROBE) {
             // V3Covergroup stores it into type_option; as a type option it is constant
             // (IEEE 1800-2023 19.7.1)
-            iterateCheckBool(nodep, "merge_instances", nodep->valuep(), BOTH);
+            iterateCheckBool(nodep, nodep->optType().ascii(), nodep->valuep(), BOTH);
             V3Const::constifyEdit(nodep->valuep());
             AstNodeExpr* const valuep = nodep->valuep();
             if (!VN_IS(valuep, Const)) {
-                valuep->v3error("Coverage option 'type_option.merge_instances' requires a"
-                                " constant expression (IEEE 1800-2023 19.7.1)");
+                valuep->v3error("Coverage option 'type_option." << nodep->optType().ascii()
+                                                                << "' requires a constant"
+                                                                   " expression (IEEE 1800-2023"
+                                                                   " 19.7.1)");
                 valuep->replaceWith(new AstConst{valuep->fileline(), AstConst::BitFalse{}});
                 VL_DO_DANGLING(pushDeletep(valuep), valuep);
+            }
+            // The clocking event, kept on the sentinel, then samples in the Postponed region
+            if (nodep->optType() == VCoverOptionType::STROBE
+                && !VN_AS(nodep->valuep(), Const)->num().isEqZero()) {
+                for (AstNode* const itemp : cgClassp->memberspList()) {
+                    if (AstCovergroup* const cgp = VN_CAST(itemp, Covergroup)) cgp->isStrobe(true);
+                }
             }
             return;
         } else if (nodep->optType() == VCoverOptionType::GET_INST_COVERAGE) {

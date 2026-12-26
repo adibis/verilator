@@ -634,6 +634,7 @@ module t (/*AUTOARG*/
 
   // Covergroup with clocking event
   covergroup cg_clocked @(posedge clk);
+    type_option.strobe = 1;
     cp_cyc: coverpoint cg_sig;
   endgroup
 

@@ -7,4 +7,8 @@
                                                            : ... note: In instance 't'
    40 |     covergroup cov_cplx @(posedge a or posedge mid.lvl.ev);
       |     ^~~~~~~~~~
+%Warning-COVERIGN: t/t_covergroup_member_event_unsup.v:59:5: Unsupported: 'type_option.strobe' with a clocking event on members of the enclosing object; strobe ignored
+                                                           : ... note: In instance 't'
+   59 |     covergroup cov_strobe @(posedge clk);
+      |     ^~~~~~~~~~
 %Error: Exiting due to

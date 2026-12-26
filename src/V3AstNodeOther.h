@@ -1358,6 +1358,7 @@ class AstCovergroup final : public AstNode {
     // @astgen op3 := eventp : Optional[AstSenTree]
     // @astgen op4 := sampleArgsp : List[AstVar]
     string m_name;  // covergroup name
+    bool m_strobe = false;  // Sentinel: type_option.strobe samples in the Postponed region
 
 public:
     AstCovergroup(FileLine* fl, const string& name, AstVar* argsp, AstVar* sampleArgsp,
@@ -1370,8 +1371,12 @@ public:
         this->eventp(eventp);
     }
     ASTGEN_MEMBERS_AstCovergroup;
+    void dump(std::ostream& str) const override;
+    void dumpJson(std::ostream& str) const override;
     string name() const override VL_MT_STABLE { return m_name; }
     void name(const string& name) override { m_name = name; }
+    bool isStrobe() const { return m_strobe; }
+    void isStrobe(bool flag) { m_strobe = flag; }
     bool maybePointedTo() const override { return true; }
 };
 class AstCoverpointRef final : public AstNode {
