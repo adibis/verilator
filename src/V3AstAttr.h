@@ -992,6 +992,7 @@ static constexpr bool validateArgsDescriptor(const char* descrp) {
     macro(COVERGROUP_CROSS_WITH_TEST,         "withTest",               false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_CROSS_WITH_VALUE,        "withValue",              false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_CROSS_WITH_VALUE_W,      "withValueW",             false,  CLEAN,  false,      "rw") \
+    macro(COVERGROUP_DEFAULT_NAME,            "defaultName",            PURE,   CLEAN,  false,      "") \
     macro(COVERGROUP_FINALIZE_BINS,           "finalizeBins",           false,  CLEAN,  false,      "") \
     macro(COVERGROUP_INCREMENT_BIN,           "incrementBin",           false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_INIT,                    "init",                   false,  CLEAN,  false,      "r+") \

@@ -277,6 +277,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     std::vector<AstCgOptionAssign*> m_cgOptions;  // Covergroup-level options, before lowering
     uint32_t m_cgTypeWeight = 1;  // The covergroup's type_option.weight, a constant
     bool m_cgMergeInstances = false;  // The covergroup's type_option.merge_instances, a constant
+    bool m_cgNamed = false;  // The covergroup declares option.name
     // The covergroup's type_option.merge_instances is, or SystemVerilog may make it, true
     bool m_cgMayMerge = false;
     // type_option members through which SystemVerilog may set type_option.merge_instances,
@@ -418,6 +419,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 mergeSet = true;
             } else if (optp->optType() == VCoverOptionType::GET_INST_COVERAGE) {
                 member = "get_inst_coverage";
+            } else if (optp->optType() == VCoverOptionType::NAME) {
+                member = "name";
+                m_cgNamed = true;
             } else {
                 UASSERT_OBJ(optp->optType() == VCoverOptionType::WEIGHT, optp,
                             "Unexpected covergroup option reaching V3Covergroup");
@@ -526,6 +530,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_cgInstVarp = nullptr;
         m_cgTypeWeight = 1;
         m_cgMergeInstances = false;
+        m_cgNamed = false;
         m_cgMayMerge = false;
 
         lowerCovergroupOptions();
@@ -1199,6 +1204,13 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_constructorp->addStmtsp(itemCall(fl, m_cgInstVarp, VCMethod::COVERGROUP_LEND_WEIGHT,
                                            {weightAddrp, fileLineDebug(fl)}, /*usePtr=*/false)
                                       ->makeStmt());
+        // Undeclared, option.name is a unique name the tool chooses (IEEE 1800-2023 19.7)
+        if (!m_cgNamed) {
+            AstCMethodHard* const namep = instanceCall(fl, VCMethod::COVERGROUP_DEFAULT_NAME);
+            namep->dtypeSetString();
+            m_constructorp->addStmtsp(new AstAssign{
+                fl, newOptionSel(fl, optionVar(false), "name", VAccess::WRITE), namep});
+        }
     }
 
     // A '__Vcg_inst.p()-><method>()' call on the covergroup's instance node

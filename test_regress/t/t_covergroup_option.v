@@ -46,9 +46,11 @@ module t;
   cg cov1;
   cg2 cov2;
   cg3 cov3;
+  cg3 cov3b;
 
   initial begin
     cov1 = new;
+    `checks(cov1.option.name, "decl_name");
     cov1.option.name = "new_cov1_name";
     `checks(cov1.option.name, "new_cov1_name");
 
@@ -65,6 +67,11 @@ module t;
     cov2.sample();
 
     cov3 = new;
+    cov3b = new;
+    // Without a declared name, each instance has a unique one
+    `checks(cov2.option.name, "inst1");
+    `checks(cov3.option.name, "inst1");
+    `checks(cov3b.option.name, "inst2");
     data = 3;
     cov3.sample();
     data = 10;

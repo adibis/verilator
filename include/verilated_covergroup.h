@@ -675,6 +675,8 @@ public:
     // ---- introspection ----
     VlCovergroupType* typep() const { return m_typep; }
     uint32_t instId() const { return m_instId; }
+    /// The default option.name: unique among the instances of the type (IEEE 1800-2023 19.7)
+    std::string defaultName() const { return "inst" + std::to_string(m_instId + 1); }
     // True once retired but kept alive because the coverage database holds raw
     // pointers into this node's bin counts (VM_COVERAGE); see retire().
     bool retained() const { return m_retained; }
