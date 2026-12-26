@@ -236,7 +236,7 @@
 %Warning-COVERIGN: t/t_covergroup_autobins_bad.v:258:12: Unsupported: array 'bins' of a real coverpoint covering more than 1024 values; bin 'over_limit' ignored.
                                                        : ... note: In instance 't'
                                                        : ... Suggest a larger --coverage-max-real-bins
-  258 |       bins over_limit[] = {[0 : 1024]};   
+  258 |       bins over_limit[] = {[0 : 1025]};   
       |            ^~~~~~~~~~
 %Error: t/t_covergroup_autobins_bad.v:265:21: Non-constant expression in array bins value list; values must be constants (IEEE 1800-2023 19.5)
                                             : ... note: In instance 't'

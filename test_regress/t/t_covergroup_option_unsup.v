@@ -14,6 +14,16 @@ module t;
     cp1: coverpoint cp_expr {option.detect_overlap = 1;}
   endgroup
 
+  real real_expr;
+  real interval;
+  covergroup cg_real;
+    cp: coverpoint real_expr {
+      type_option.real_interval = interval;
+      bins b[] = {[0.0 : 1.0]};
+    }
+  endgroup
+
   cg cg_inst = new;
+  cg_real cg_real_inst = new;
   initial $finish;
 endmodule

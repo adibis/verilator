@@ -31,7 +31,7 @@ module t;
     }
     cp_real: coverpoint rdata {
       bins at_limit[] = {[1 : 2]};
-      bins over_limit[] = {[1 : 3]};  // Warning (COVERIGN): 3 values
+      bins over_limit[] = {[1 : 4]};  // Warning (COVERIGN): 3 intervals
     }
     // Warning (COVERIGN): a wildcard ignore array of more values than the limit, as one bin
     cp_wild_ignore: coverpoint data {

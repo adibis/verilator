@@ -398,10 +398,11 @@ Summary:
 
 .. option:: --coverage-max-real-bins <value>
 
-   Rarely needed. Specifies the maximum number of values of one array of
+   Rarely needed. Specifies the maximum number of bins of one array of
    bins of a coverpoint of a ``real`` expression, such as
-   ``bins b[] = {[1:10]}``, each of which is a bin compared separately.
-   Defaults to 1024, and may be at most 4294967295 (``2**32 - 1``).
+   ``bins b[] = {[1:10]}``: a bin for each value, and for each interval
+   of a range. Defaults to 1024, and may be at most 4294967295
+   (``2**32 - 1``).
 
    A larger array of bins is ignored with a :option:`COVERIGN` warning.
    Increasing the limit increases the size of the generated code, which

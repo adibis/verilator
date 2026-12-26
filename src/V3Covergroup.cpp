@@ -283,6 +283,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
+    double m_cgRealInterval = 1.0;  // Covergroup type_option.real_interval, a constant
 
     struct EmbeddedEventTrigger final {
         FileLine* eventFl;  // Clocking-event source location
@@ -412,7 +413,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             // V3Width left the type options constant, and type_option.weight non-negative
             const AstConst* const constp = VN_CAST(optp->valuep(), Const);
             std::string member = "weight";
-            if (optp->optType() == VCoverOptionType::MERGE_INSTANCES) {
+            if (optp->optType() == VCoverOptionType::REAL_INTERVAL) {
+                member = "real_interval";
+                m_cgRealInterval = realValue(constp);  // The coverpoints' default
+            } else if (optp->optType() == VCoverOptionType::MERGE_INSTANCES) {
                 member = "merge_instances";
                 m_cgMergeInstances = !constp->num().isEqZero();
                 mergeSet = true;
@@ -527,6 +531,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_cgTypeWeight = 1;
         m_cgMergeInstances = false;
         m_cgMayMerge = false;
+        m_cgRealInterval = 1.0;
 
         lowerCovergroupOptions();
 
@@ -720,16 +725,13 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return checkCount(sizep, "Bins array size", "19.5.1");
     }
 
-    // Check the size of a sized array of bins, which drops an invalid array.  A real coverpoint's
-    // are unsupported, and treated as arrays of a bin per value.  False unless it stays sized.
-    bool checkBinsArraySize(const AstCoverpoint* coverpointp, AstCoverBin* binp, bool integral) {
-        AstNodeExpr* const sizep = binp->arraySizep();
+    // Check the size of a sized array of bins, which drops an invalid array, and a real
+    // coverpoint's, which are unsupported.  False unless it stays sized.
+    bool checkBinsArraySize(AstCoverpoint* coverpointp, AstCoverBin* binp, bool integral) {
         if (checkBinsArrayCount(binp)) {
             if (integral) return true;
-            binp->v3warn(COVERIGN, "Unsupported: 'bins' explicit array size of a real "
-                                   "coverpoint (treated as '[]')");
-            VL_DO_DANGLING(pushDeletep(sizep->unlinkFrBack()), sizep);
-            return false;
+            binp->v3warn(E_UNSUPPORTED, "Unsupported: sized array 'bins' of a real coverpoint");
+            if (binp->binsType().binIsNormal()) coverpointp->user2(true);
         }
         dropBins(coverpointp, binp);
         return false;
@@ -1473,31 +1475,33 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return true;
     }
 
-    // Individual equality targets of an array bin (bins b[] = {values/ranges}) of a real
-    // coverpoint, in order; integral coverpoints generate array bins as runs (see arrayBinRuns).
-    // An open-ended bound ('$', AstUnbounded) resolves to the coverpoint domain: '[lo:$]'
-    // covers [lo:maxVal] and '[$:hi]' covers [0:hi].  One target is produced per value; ranges
-    // whose resolved size would exceed --coverage-max-real-bins (e.g. an open '[lo:$]') are
-    // unsupported -- emits COVERIGN, sets unsupportedOut, yields nothing.
-    std::vector<AstNodeExpr*> extractArrayValues(AstCoverBin* arrayBinp, AstNodeExpr* exprp,
+    // The bins of an array bin (bins b[] = {values/ranges}) of a real coverpoint, in order: a bin
+    // per value, and per interval of a range, identical intervals being one bin (IEEE 1800-2023
+    // 19.5.1); integral coverpoints generate array bins as runs (see arrayBinRuns).  More bins
+    // than --coverage-max-real-bins are unsupported -- emits COVERIGN, sets unsupportedOut,
+    // yields nothing.
+    std::vector<AstNodeExpr*> extractArrayValues(AstCoverBin* arrayBinp, double interval,
                                                  bool& unsupportedOut) {
         unsupportedOut = false;
-        const int width = exprp->width();
-        const uint64_t maxVal = (width >= 64) ? UINT64_MAX : ((1ULL << width) - 1);
         std::vector<AstNodeExpr*> values;
+        std::set<std::pair<double, double>> intervals;  // Those so far
         for (AstNode* rangep = arrayBinp->rangesp(); rangep; rangep = rangep->nextp()) {
             rangep = V3Const::constifyEdit(rangep);
             if (!checkArrayBinElement(arrayBinp, rangep)) return values;
             if (AstInsideRange* const irp = VN_CAST(rangep, InsideRange)) {
-                const bool loUnb = VN_IS(irp->lhsp(), Unbounded);
-                const bool hiUnb = VN_IS(irp->rhsp(), Unbounded);
-                const uint64_t lo = loUnb ? 0 : VN_AS(irp->lhsp(), Const)->toUQuad();
-                const uint64_t hi = hiUnb ? maxVal : VN_AS(irp->rhsp(), Const)->toUQuad();
+                // A range holds every real within it: in intervals of real_interval, each
+                // holding its low value and the last its high value too; or if open with '$',
+                // in one interval (IEEE 1800-2023 19.5.1).  Counting allows for the rounding of
+                // the division, so a range of a whole number of intervals has as many.
+                const AstConst* const lop = VN_CAST(irp->lhsp(), Const);
+                const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
+                const double lo = lop ? realValue(lop) : -std::numeric_limits<double>::infinity();
+                const double hi = hip ? realValue(hip) : std::numeric_limits<double>::infinity();
                 if (hi < lo) continue;  // empty range contributes no bins
-                // Guard against a '$'-bounded or otherwise huge range exploding the bin count.
-                const uint64_t span = hi - lo;  // == valueCount - 1 (no overflow: hi >= lo)
-                if (span >= v3Global.opt.coverageMaxRealBins()
-                    || values.size() + span + 1 > v3Global.opt.coverageMaxRealBins()) {
+                static constexpr double ROUNDING = 1e-9;  // In intervals
+                const double count
+                    = lop && hip ? std::max(1.0, std::ceil((hi - lo) / interval - ROUNDING)) : 1.0;
+                if (values.size() + count > v3Global.opt.coverageMaxRealBins()) {
                     arrayBinp->v3warn(COVERIGN,
                                       "Unsupported: array 'bins' of a real coverpoint "
                                       "covering more than "
@@ -1510,14 +1514,40 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                     values.clear();
                     return values;
                 }
-                for (uint64_t v = lo; v <= hi; ++v)
-                    values.push_back(new AstConst{irp->fileline(), AstConst::WidthedValue{}, width,
-                                                  static_cast<uint32_t>(v)});
+                FileLine* const fl = irp->fileline();
+                for (uint32_t i = 0; i < count; ++i) {
+                    // An interval before the last ends below the next interval's low value
+                    const double low = lo + i * interval;
+                    const double high
+                        = i + 1 < count ? std::nextafter(lo + (i + 1) * interval, lo) : hi;
+                    if (!intervals.emplace(low, high).second) continue;
+                    values.push_back(
+                        new AstInsideRange{fl, new AstConst{fl, AstConst::RealDouble{}, low},
+                                           new AstConst{fl, AstConst::RealDouble{}, high}});
+                }
             } else {
                 values.push_back(VN_AS(rangep->cloneTree(false), NodeExpr));
             }
         }
         return values;
+    }
+
+    // The type_option.real_interval of a coverpoint, a constant: its own, else its covergroup's
+    // (IEEE 1800-2023 19.7.1 Tables 19-3 and 19-4)
+    double realInterval(AstCoverpoint* coverpointp) {
+        double interval = m_cgRealInterval;
+        for (AstNode* const nodep : VNList<AstNode>{coverpointp->optionsp()}) {
+            AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            if (!(optp->optType() == VCoverOptionType::REAL_INTERVAL)) continue;
+            if (const AstConst* const constp
+                = VN_CAST(V3Const::constifyEdit(optp->valuep()), Const)) {
+                interval = realValue(constp);
+            } else {
+                optp->v3warn(COVERIGN, "Ignoring unsupported coverage option: '"
+                                           << optp->optType().ascii() << "'");
+            }
+        }
+        return interval;
     }
 
     static int runWidth(const AstNodeExpr* exprp) { return exprp->width() + 1; }
@@ -2307,6 +2337,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         FileLine* const fl = coverpointp->fileline();
         const bool dynamic = m_runtimePoints.count(coverpointp);
         UINFO(4, "  Generating VlCoverpoint member: " << coverpointp->name());
+        const double realIntervalValue = realInterval(coverpointp);
 
         // Size the hit list to the gen-time max bin overlap (1 unless cross-fed with
         // overlapping ranges), so no cross hit is ever dropped and storage is minimal.
@@ -2441,7 +2472,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 // Only integral coverpoints have runtime value metadata (m_runtimePoints)
                 UASSERT_OBJ(!dynamic, cbinp, "Runtime value metadata for a real coverpoint");
                 bool unsupported = false;
-                std::vector<AstNodeExpr*> values = extractArrayValues(cbinp, exprp, unsupported);
+                std::vector<AstNodeExpr*> values
+                    = extractArrayValues(cbinp, realIntervalValue, unsupported);
                 if (unsupported) {  // bin ignored (COVERIGN emitted); reserve no slot
                     m_droppedBins[coverpointp].push_back(cbinp->name());
                     continue;
@@ -2577,12 +2609,17 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return constp;
     }
 
-    // A real copy of a real or integral range bound, for comparing with a real coverpoint.
-    static AstConst* newRealConst(AstConst* constp) {
-        if (constp->num().isDouble()) return constp->cloneTree(false);
+    // The value of a real or integral constant, as a real
+    static double realValue(const AstConst* constp) {
+        if (constp->num().isDouble()) return constp->num().toDouble();
         V3Number real{&constp->num(), 64};
         real.opIToRD(constp->num(), constp->isSigned());
-        return new AstConst{constp->fileline(), real};
+        return real.toDouble();
+    }
+
+    // A real copy of a real or integral range bound, for comparing with a real coverpoint.
+    static AstConst* newRealConst(AstConst* constp) {
+        return new AstConst{constp->fileline(), AstConst::RealDouble{}, realValue(constp)};
     }
 
     // Clone a constant node, widening to targetWidth if needed (zero-extend).
@@ -4129,6 +4166,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     AstNodeExpr* buildValueCondition(AstCoverBin* binp, AstNodeExpr* exprp, AstNode* valuep) {
         FileLine* const fl = valuep->fileline();
         if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked()) {
+            if (AstInsideRange* const irp = VN_CAST(valuep, InsideRange)) {
+                return makeRangeCondition(fl, exprp, irp->lhsp(), irp->rhsp());
+            }
             return new AstEq{fl, exprp->cloneTree(false),
                              VN_AS(valuep, NodeExpr)->cloneTree(false)};
         }

@@ -152,6 +152,41 @@ module t;
     }
   endgroup
 
+  // cg16: and one bin per interval of 1.0 of a range, each holding its low value and the last
+  // its high value too, identical intervals being one bin, or one bin for a range open with '$'
+  // (IEEE 1800-2023 19.5.1)
+  covergroup cg16;
+    cp_intervals: coverpoint rdata {
+      bins r[] = {[1.0 : 5.0]};  // [1.0:2.0), [2.0:3.0), [3.0:4.0), [4.0:5.0]
+    }
+    cp_small: coverpoint rdata {
+      bins s[] = {[0.75 : 0.85]};
+    }
+    cp_open: coverpoint rdata {
+      bins o[] = {7.5, [10.0 : $]};
+    }
+    cp_merged: coverpoint rdata {
+      bins m[] = {[1.0 : 4.0], [1.0 : 3.5]};  // [1.0:2.0) and [2.0:3.0) are one bin each
+    }
+  endgroup
+
+  // cg17: type_option.real_interval sets the width of the intervals, the covergroup's being the
+  // default of its coverpoints (IEEE 1800-2023 19.7.1)
+  covergroup cg17;
+    type_option.real_interval = 0.5;
+    cp_own: coverpoint rdata {
+      type_option.real_interval = 0.01;
+      bins b[] = {[0.75 : 0.85]};  // 10 bins
+    }
+    cp_tenth: coverpoint rdata {
+      type_option.real_interval = 0.1;
+      bins t[] = {[0.1 : 0.4]};  // 3 bins
+    }
+    cp_default: coverpoint rdata {
+      bins c[] = {[1.0 : 3.0]};  // [1.0:1.5), [1.5:2.0), [2.0:2.5), [2.5:3.0]
+    }
+  endgroup
+
   initial begin
     cg cg_inst;
     cg2 cg2_inst;
@@ -168,6 +203,8 @@ module t;
     cg13 cg13_inst;
     cg14 cg14_inst;
     cg15 cg15_inst;
+    cg16 cg16_inst;
+    cg17 cg17_inst;
 
     cg_inst = new();
     cg2_inst = new();
@@ -184,6 +221,8 @@ module t;
     cg13_inst = new();
     cg14_inst = new();
     cg15_inst = new();
+    cg16_inst = new();
+    cg17_inst = new();
 
     // Hit first array bin value (1)
     data = 1;
@@ -305,6 +344,36 @@ module t;
     rdata = 2.5;
     cg15_inst.sample();
     `checkr(cg15_inst.get_inst_coverage(), 50.0);
+
+    // Hit cg16: r[1] holds 2.0, r[3] 4.5 and 5.0, o[1] 1.0e6
+    rdata = 2.0;
+    cg16_inst.sample();
+    rdata = 4.5;
+    cg16_inst.sample();
+    rdata = 5.0;
+    cg16_inst.sample();
+    rdata = 1.0e6;
+    cg16_inst.sample();
+    `checkr(cg16_inst.cp_intervals.get_inst_coverage(), 50.0);
+    `checkr(cg16_inst.cp_small.get_inst_coverage(), 0.0);
+    `checkr(cg16_inst.cp_open.get_inst_coverage(), 50.0);
+    `checkr(cg16_inst.cp_merged.get_inst_coverage(), 25.0);
+
+    // Hit cg17: b[0] holds 0.755, t[0] to t[2] 0.15, 0.25 and 0.35, c[3] 2.75
+    rdata = 0.755;
+    cg17_inst.sample();
+    rdata = 0.15;
+    cg17_inst.sample();
+    rdata = 0.25;
+    cg17_inst.sample();
+    rdata = 0.35;
+    cg17_inst.sample();
+    rdata = 2.75;
+    cg17_inst.sample();
+    `checkr(cg17_inst.cp_own.get_inst_coverage(), 10.0);
+    `checkr(cg17_inst.cp_tenth.get_inst_coverage(), 100.0);
+    `checkr(cg17_inst.cp_default.get_inst_coverage(), 25.0);
+    `checkr(cg17::type_option.real_interval, 0.5);
 
     $write("*-* All Finished *-*\n");
     $finish;

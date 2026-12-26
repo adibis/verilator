@@ -2587,6 +2587,10 @@ class WidthVisitor final : public VNVisitor {
             // V3Covergroup stores it into option, as the constructor evaluates it
             iterateCheckBool(nodep, "get_inst_coverage", nodep->valuep(), BOTH);
             return;
+        } else if (nodep->optType() == VCoverOptionType::REAL_INTERVAL) {
+            // V3Covergroup takes a constant type_option.real_interval as the coverpoints' default
+            userIterateAndNext(nodep->valuep(), WidthVP{SELF, BOTH}.p());
+            if (VN_IS(V3Const::constifyEdit(nodep->valuep()), Const)) return;
         } else if (nodep->optType() == VCoverOptionType::DISTRIBUTE_FIRST) {
             // A bins 'with' filter applies before the values are distributed to the bins
             // (IEEE 1800-2023 19.5.1.1)

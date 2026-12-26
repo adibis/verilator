@@ -3,4 +3,8 @@
       |                              ^~~~~~
                    ... For warning description see https://verilator.org/warn/COVERIGN?v=latest
                    ... Use "/* verilator lint_off COVERIGN */" and lint_on around source to disable this message.
+%Warning-COVERIGN: t/t_covergroup_option_unsup.v:21:7: Ignoring unsupported coverage option: 'real_interval'
+                                                     : ... note: In instance 't'
+   21 |       type_option.real_interval = interval;
+      |       ^~~~~~~~~~~
 %Error: Exiting due to

@@ -1609,6 +1609,7 @@ class LinkParseVisitor final : public VNVisitor {
                 optp->unlinkFrBack();
                 if (optp->optType() == VCoverOptionType::AT_LEAST
                     || optp->optType() == VCoverOptionType::AUTO_BIN_MAX
+                    || optp->optType() == VCoverOptionType::REAL_INTERVAL
                     || optp->optType() == VCoverOptionType::WEIGHT) {
                     nodep->addOptionsp(new AstCoverOption{optp->fileline(), optp->typeOption(),
                                                           optp->optType(),

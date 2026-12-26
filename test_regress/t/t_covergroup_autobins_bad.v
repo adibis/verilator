@@ -254,8 +254,8 @@ module t;
       bins auto[4];
     }
     cp_array: coverpoint cp_real {
-      bins at_limit[] = {[0 : 1023]};
-      bins over_limit[] = {[0 : 1024]};  // Warning (COVERIGN): 1025 values
+      bins at_limit[] = {[0 : 1024]};
+      bins over_limit[] = {[0 : 1025]};  // Warning (COVERIGN): 1025 intervals
     }
   endgroup
 
