@@ -1160,6 +1160,11 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     std::string covergroupProtectedName() const {
         return VIdProtect::protectWordsIf(m_covergroupName, v3Global.opt.protectIds());
     }
+    // The name of a coverpoint, cross or bin in the coverage database, an escaped identifier
+    // written as in the covergroup's name (IEEE 1800-2023 23.6)
+    static std::string databaseName(const std::string& name) {
+        return VIdProtect::protectWordsIf(AstNode::vpiName(name), v3Global.opt.protectIds());
+    }
 
     // The name of the covergroup's type, which keys the coverage registry and database: as
     // $typename names it (IEEE 1800-2023 20.6.1), so apart for covergroups of distinct scopes and
@@ -1751,8 +1756,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             // A bin of a wildcard array is named by its value (IEEE 1800-2023 19.5.1)
             AstNodeStmt* stmtsp = nullptr;
             for (const std::string& value : valueNames) {
-                const std::string name
-                    = VIdProtect::protectWordsIf(binp->name(), prot) + "[" + value + "]";
+                const std::string name = databaseName(binp->name()) + "[" + value + "]";
                 stmtsp = AstNode::addNext(
                     stmtsp,
                     itemCall(fl, cpVarp, VCMethod::COVERGROUP_ADD_SINGLE_NAMER,
@@ -1766,7 +1770,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         std::vector<AstNodeExpr*> args{ctext(fl, binp->binsType().binSetEnum())};
         if (!single) args.push_back(cnum(fl, static_cast<uint32_t>(count)));  // value array bin
-        args.push_back(ctext(fl, quoted(VIdProtect::protectWordsIf(binp->name(), prot))));
+        args.push_back(ctext(fl, quoted(databaseName(binp->name()))));
         args.push_back(ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->lineno())));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->firstColumn())));
@@ -1999,7 +2003,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // A filter's bins have the limit it began with
         if (!withp) args.push_back(cnum(fl, v3Global.opt.coverageMaxBins()));
         const bool prot = v3Global.opt.protectIds();
-        args.push_back(ctext(fl, quoted(VIdProtect::protectWordsIf(binp->name(), prot))));
+        args.push_back(ctext(fl, quoted(databaseName(binp->name()))));
         args.push_back(ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->lineno())));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->firstColumn())));
@@ -2515,7 +2519,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // unit page).  No-ops when --protect-ids is off.
         const bool prot = v3Global.opt.protectIds();
         const std::string hier
-            = VIdProtect::protectWordsIf(m_covergroupName + "." + coverpointp->name(), prot);
+            = covergroupProtectedName() + "." + databaseName(coverpointp->name());
         m_constructorp->addStmtsp(
             itemCall(fl, cpVarp, VCMethod::COVERGROUP_INIT,
                      {ctext(fl, quoted(hier)), cnum(fl, static_cast<uint32_t>(atLeastValue)),
@@ -3558,7 +3562,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_constructorp->addStmtsp(
             itemCall(fl, cxp, VCMethod::COVERGROUP_CROSS_WITH_BEGIN,
                      {ctext(fl, "{" + dims + "}"), count.first, count.second,
-                      ctext(fl, quoted(VIdProtect::protectWordsIf(binp->name(), prot))),
+                      ctext(fl, quoted(databaseName(binp->name()))),
                       ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))),
                       cnum(fl, static_cast<uint32_t>(fl->lineno()))})
                 ->makeStmt());
@@ -3685,7 +3689,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             m_constructorp->addStmtsp(
                 itemCall(fl, cxp, VCMethod::COVERGROUP_SELECT_BIN,
                          {ctext(fl, binp->binsType().binSetEnum()),
-                          ctext(fl, quoted(VIdProtect::protectWordsIf(binp->name(), protect))),
+                          ctext(fl, quoted(databaseName(binp->name()))),
                           ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), protect))),
                           cnum(fl, fl->lineno()), cnum(fl, fl->firstColumn()),
                           cnum(fl, static_cast<uint32_t>(bins.size()))})
@@ -3870,7 +3874,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             m_constructorp->addStmtsp(
                 itemCall(fl, cxVarp, VCMethod::COVERGROUP_ADD_BIN,
                          {ctext(fl, binp->binsType().binSetEnum()), ctext(fl, mask),
-                          ctext(fl, quoted(VIdProtect::protectWordsIf(binp->name(), prot))),
+                          ctext(fl, quoted(databaseName(binp->name()))),
                           ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))),
                           cnum(fl, static_cast<uint32_t>(fl->lineno())),
                           cnum(fl, static_cast<uint32_t>(fl->firstColumn()))})
@@ -3939,8 +3943,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         // Constructor: init (after the coverpoints, which generate earlier) then registration.
         // Obfuscate the hierarchy/filename/page under --protect-ids as for coverpoints above.
         const bool prot = v3Global.opt.protectIds();
-        const std::string hier
-            = VIdProtect::protectWordsIf(m_covergroupName + "." + crossp->name(), prot);
+        const std::string hier = covergroupProtectedName() + "." + databaseName(crossp->name());
         m_constructorp->addStmtsp(makeCrossCpsCall(
             fl, cpVars,
             itemCall(fl, cxVarp, VCMethod::COVERGROUP_INIT,

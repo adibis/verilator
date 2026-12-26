@@ -38,7 +38,7 @@ def encode(name):
 # the identifiers of generated C++ would, which differs for escaped identifiers, as 'cg+symbol'.
 names = ('First', 'Second', 'Holder', 'Param', 'Untyped', 'Outer', 'inner', 'sub_a', 'sub_b',
          'sub_e', 'sub_p', 'gen_e', 'gen_esc', 'gen_esc.cg', 'Klass!', 'cg+symbol', 'cg@symbol2',
-         'pack+gen', '$unit')
+         'pack+gen', '$unit', 'cp[0]', 'b.1', 'x.y')
 scopes = '|'.join(sorted({re.escape(form) for name in names for form in (name, encode(name))}))
 test.file_grep_not(test.coverage_filename, scopes)
 for filename in test.glob_some(test.obj_dir + '/*.cpp'):

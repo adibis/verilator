@@ -22,6 +22,14 @@ $unit::Untyped#(8'shfb)::cg.cp.auto_0: 0
 $unit::Untyped#(8'shfb)::cg.cp.auto_1: 0
 $unit::\cg+symbol .cp.auto_0: 1
 $unit::\cg+symbol .cp.auto_1: 1
+$unit::cg_esc_items.\cp[0] .\b.1 : 1
+$unit::cg_esc_items.\cp[0] .two: 0
+$unit::cg_esc_items.\x.y .<\b.1 ,auto_0> [cross]: 0
+$unit::cg_esc_items.\x.y .<\b.1 ,auto_1> [cross]: 1
+$unit::cg_esc_items.\x.y .<two,auto_0> [cross]: 0
+$unit::cg_esc_items.\x.y .<two,auto_1> [cross]: 0
+$unit::cg_esc_items.cp1.auto_0: 0
+$unit::cg_esc_items.cp1.auto_1: 1
 pkg::Holder::cg.cp.auto_0: 1
 pkg::Holder::cg.cp.auto_1: 1
 sub_a.cg.cp.auto_0: 1

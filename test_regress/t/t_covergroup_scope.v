@@ -115,6 +115,16 @@ covergroup \cg+symbol with function sample (bit v);
   cp: coverpoint v;
 endgroup
 
+// Escaped names of a coverpoint, a bin and a cross, kept as the covergroup's are
+covergroup cg_esc_items with function sample (bit [1:0] v);
+  \cp[0] : coverpoint v {
+    bins \b.1 = {1};
+    bins two = {2};
+  }
+  cp1: coverpoint v[0];
+  \x.y : cross \cp[0] , cp1;
+endgroup
+
 // Covergroups of one name in two modules
 module sub_a;
   covergroup cg with function sample (bit v);
@@ -216,6 +226,7 @@ module t;
   Outer outer;
   Outer::inner nested;
   \cg+symbol unit_sym = new;
+  cg_esc_items esc_items = new;
 
   initial begin
     first = new;
@@ -261,6 +272,7 @@ module t;
     esc_inst.sample(1);
     unit_sym.sample(0);
     unit_sym.sample(1);
+    esc_items.sample(1);
     outer.v = 0;
     outer.\inner.cg .sample();
     outer.v = 1;

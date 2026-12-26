@@ -23,15 +23,15 @@ t.cg_cross.xx.sized_one [cross]: 4
 t.cg_cross.xx.two [cross]: 3
 t.cg_default.cp.gated: 1
 t.cg_default.cp.remaining [default]: 6
+t.cg_domain.\cp[0] .excluded [ignore]: 2
+t.cg_domain.\cp[0] .remaining [default]: 9
+t.cg_domain.\cp[0] .selected: 2
 t.cg_domain.cp.ignored [ignore]: 1
 t.cg_domain.cp.illegal [illegal]: 0
 t.cg_domain.cp.selected[0]: 1
 t.cg_domain.cp.selected[1]: 1
 t.cg_domain.cp.selected[2]: 1
 t.cg_domain.cp.selected[3]: 1
-t.cg_domain.cp__05b0__05d.excluded [ignore]: 2
-t.cg_domain.cp__05b0__05d.remaining [default]: 9
-t.cg_domain.cp__05b0__05d.selected: 2
 t.cg_domain.wild.ignored [ignore]: 1
 t.cg_domain.wild.ignored_set [ignore]: 0
 t.cg_domain.wild.illegal [illegal]: 0

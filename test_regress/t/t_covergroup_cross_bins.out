@@ -40,11 +40,11 @@ t.cg_overlap.cx.combined [cross]: 8
 t.cg_overlap.cx.entire [cross]: 8
 t.cg_overlap.cx.forbidden [illegal,cross]: 0
 t.cg_overlap.cx.ignored [ignore,cross]: 4
+t.cg_static_cross.\cross.ref .entire [cross]: 8
 t.cg_static_cross.cp_a.auto_0: 4
 t.cg_static_cross.cp_a.auto_1: 4
 t.cg_static_cross.cp_b.auto_0: 4
 t.cg_static_cross.cp_b.auto_1: 4
-t.cg_static_cross.cross__02eref.entire [cross]: 8
 t.cg_static_cross.xx.entire [cross]: 8
 t.cg_static_cross.xx.grouped [cross]: 6
 t.cg_static_cross.xx.guarded [cross]: 4
