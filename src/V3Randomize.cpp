@@ -191,6 +191,13 @@ static void checkRandTypeEligibility(AstNode* contextp, AstNodeDType* dtypep, bo
     }
 }
 
+// Type of the elements of dtypep, an array of any kind, or dtypep itself
+static const AstNodeDType* arrayElementDTypep(const AstNodeDType* dtypep) {
+    dtypep = dtypep->skipRefp();
+    while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+    return dtypep;
+}
+
 // True if any operand is marked as random-dependent
 static bool anyOpRandDependent(const AstNode* nodep) {
     return (nodep->op1p() && nodep->op1p()->user1()) || (nodep->op2p() && nodep->op2p()->user1())
@@ -355,6 +362,32 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 }
             }
         }
+    }
+    // Mark classp as having its randomize() called, and clone the constraints of its rand
+    // members whose classes are randomized globally
+    void markRandomizedClass(AstClass* const classp, FileLine* const fl) {
+        if (!classp->user1()) classp->user1(IS_RANDOMIZED);
+        markMembers(classp);
+        // Clone constraints from all IS_RANDOMIZED_GLOBAL members
+        classp->foreachMember([&](AstClass* const containingClassp, AstVar* const memberVarp) {
+            if (!memberVarp->rand().isRandomizable()) return;
+            const AstNodeDType* const dtypep = memberVarp->dtypep()->skipRefp();
+            const AstClassRefDType* const classRefp = VN_CAST(dtypep, ClassRefDType);
+            if (!classRefp || !classRefp->classp()) return;
+            AstClass* const memberClassp = classRefp->classp();
+            if (memberClassp->user1() != IS_RANDOMIZED_GLOBAL) return;
+            memberVarp->globalConstrained(true);
+            // Clone constraints from this IS_RANDOMIZED_GLOBAL member class
+            AstVarRef* rootVarRefp
+                = new AstVarRef{fl, containingClassp, memberVarp, VAccess::READ};
+            std::vector<AstVar*> emptyPath;
+            // The owning class is seeded so a cycle back to it is not cloned again
+            ActiveSet activeClasses{classp, memberClassp};
+            cloneNestedConstraintsRecurse(rootVarRefp, memberClassp, emptyPath, classp,
+                                          activeClasses);
+            // Delete the temporary VarRef created for constraint cloning
+            VL_DO_DANGLING(rootVarRefp->deleteTree(), rootVarRefp);
+        });
     }
     void markDerived(const AstClass* nodep) {
         const auto it = m_baseToDerivedMap.find(nodep);
@@ -738,34 +771,18 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 classp = classRefp->classp();
             }
         }
-        if (classp) {
-            if (!classp->user1()) classp->user1(IS_RANDOMIZED);
-            markMembers(classp);
-            // Clone constraints from all IS_RANDOMIZED_GLOBAL members
-            classp->foreachMember([&](AstClass* const containingClassp, AstVar* const memberVarp) {
-                if (!memberVarp->rand().isRandomizable()) return;
-                const AstNodeDType* const dtypep = memberVarp->dtypep()->skipRefp();
-                const AstClassRefDType* const classRefp = VN_CAST(dtypep, ClassRefDType);
-                if (!classRefp || !classRefp->classp()) return;
-                AstClass* const memberClassp = classRefp->classp();
-                if (memberClassp->user1() != IS_RANDOMIZED_GLOBAL) return;
-                memberVarp->globalConstrained(true);
-                // Clone constraints from this IS_RANDOMIZED_GLOBAL member class
-                AstVarRef* rootVarRefp = new AstVarRef{nodep->fileline(), containingClassp,
-                                                       memberVarp, VAccess::READ};
-                std::vector<AstVar*> emptyPath;
-                // The owning class is seeded so a cycle back to it is not cloned again
-                ActiveSet activeClasses{classp, memberClassp};
-                cloneNestedConstraintsRecurse(rootVarRefp, memberClassp, emptyPath, classp,
-                                              activeClasses);
-                // Delete the temporary VarRef created for constraint cloning
-                VL_DO_DANGLING(rootVarRefp->deleteTree(), rootVarRefp);
-            });
-        }
+        if (classp) markRandomizedClass(classp, nodep->fileline());
         if (nodep->classOrPackagep()->name() == "std") {
             m_stdRandCallp = nullptr;
             for (AstArg* const argp : nodep->argspList()) {
                 handleRandomizeArgument(argp->exprp(), nullptr, true);
+                // The objects of a handle argument are randomized by their own randomize()
+                const AstNodeDType* const argDtypep = argp->exprp()->dtypep();
+                if (const AstClassRefDType* const classRefp
+                    = argDtypep ? VN_CAST(arrayElementDTypep(argDtypep), ClassRefDType)
+                                : nullptr) {
+                    markRandomizedClass(classRefp->classp(), nodep->fileline());
+                }
             }
             return;
         }
@@ -1827,12 +1844,27 @@ class RandomizeVisitor final : public VNVisitor {
     AstNodeStmt* newStdBasicStmtsp(FileLine* const fl, AstVar* const stdrandp, AstVar* const fvarp,
                                    AstNodeExpr* const exprp) {
         AstNodeDType* const dtypep = exprp->dtypep()->skipRefp();
-        AstNodeDType* elemDtypep = dtypep;
-        while (elemDtypep->isNonPackedArray()) elemDtypep = elemDtypep->subDTypep()->skipRefp();
+        const AstNodeDType* const elemDtypep = arrayElementDTypep(dtypep);
         const AstStructDType* const structp = VN_CAST(elemDtypep, StructDType);
-        if (structp && !structp->packed()) {
+        const AstClassRefDType* const classRefDtp = VN_CAST(elemDtypep, ClassRefDType);
+        if ((structp && !structp->packed()) || classRefDtp) {
             if (elemDtypep != dtypep) {
                 return createArrayForeachLoop(fl, dtypep, exprp, fvarp, stdrandp);
+            }
+            if (classRefDtp) {
+                // The object of a handle is randomized by its own randomize(), as on the class
+                // path (IEEE 1800-2023 18.4)
+                AstFunc* const funcp
+                    = V3Randomize::newRandomizeFunc(m_memberMap, classRefDtp->classp());
+                AstMethodCall* const callp
+                    = new AstMethodCall{fl, exprp->cloneTree(false), "randomize"};
+                callp->taskp(funcp);
+                callp->dtypeFrom(funcp);
+                return new AstIf{
+                    fl,
+                    new AstNeq{fl, exprp->cloneTree(false), new AstConst{fl, AstConst::Null{}}},
+                    new AstAssign{fl, new AstVarRef{fl, fvarp, VAccess::WRITE},
+                                  new AstAnd{fl, new AstVarRef{fl, fvarp, VAccess::READ}, callp}}};
             }
             AstNodeStmt* stmtsp = nullptr;
             for (AstMemberDType* const memberp : structp->memberspList()) {
@@ -2702,8 +2734,18 @@ class RandomizeVisitor final : public VNVisitor {
                 refvarp->setStdRandomizeArg();
                 // Replace argument occurrences in 'with' clause with __Varg* reference.
                 if (withp) {
+                    // The objects of a handle argument are randomized by their own randomize()
+                    const bool handleArg
+                        = VN_IS(arrayElementDTypep(exprp->dtypep()), ClassRefDType);
+                    bool handleReadReported = false;
                     withp->foreach([&](AstNodeExpr* exp) {
                         if (isSimilarNode(exp, exprp)) {
+                            if (handleArg && !handleReadReported) {
+                                handleReadReported = true;
+                                exp->v3warn(E_UNSUPPORTED,
+                                            "Unsupported: 'std::randomize() with' constraint "
+                                            "reading through a class handle argument");
+                            }
                             AstVarRef* const replaceVarp
                                 = new AstVarRef{exprp->fileline(), refvarp, VAccess::READ};
                             exp->replaceWith(replaceVarp);

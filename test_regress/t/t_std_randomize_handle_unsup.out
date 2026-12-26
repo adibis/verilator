@@ -1,0 +1,14 @@
+%Error-UNSUPPORTED: t/t_std_randomize_handle_unsup.v:17:34: Unsupported: 'std::randomize() with' constraint reading through a class handle argument
+                                                          : ... note: In instance 't'
+   17 |     ok = std::randomize(h) with {h.x == 3;};
+      |                                  ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_std_randomize_handle_unsup.v:18:35: Unsupported: 'std::randomize() with' constraint reading through a class handle argument
+                                                          : ... note: In instance 't'
+   18 |     ok = std::randomize(ha) with {ha[0].x == 1;};
+      |                                   ^~
+%Error-UNSUPPORTED: t/t_std_randomize_handle_unsup.v:19:35: Unsupported: 'std::randomize() with' constraint reading through a class handle argument
+                                                          : ... note: In instance 't'
+   19 |     ok = std::randomize(hq) with {hq.size() == 2;};
+      |                                   ^~
+%Error: Exiting due to
