@@ -1247,7 +1247,8 @@ public:
     static AstConst* parseParamLiteral(FileLine* fl, const string& literal);
 };
 class AstConstCast final : public AstNodeExpr {
-    // const'(lhs) in a select position in a constraint, which V3Width replaces by lhs
+    // const'(lhs) in a constraint, its value at the call, as state (IEEE 1800-2023 6.24.1);
+    // V3Width puts it back around the widthed lhs, and V3Randomize replaces it by lhs
     // @astgen op1 := lhsp : AstNodeExpr
 public:
     AstConstCast(FileLine* fl, AstNodeExpr* lhsp)
@@ -1257,7 +1258,7 @@ public:
     ASTGEN_MEMBERS_AstConstCast;
     string emitVerilog() override { V3ERROR_NA_RETURN(""); }
     string emitC() override { V3ERROR_NA_RETURN(""); }
-    bool cleanOut() const override { V3ERROR_NA_RETURN(true); }
+    bool cleanOut() const override { return false; }
 };
 class AstConstraintRef final : public AstNodeExpr {
     // A reference to a constraint identifier

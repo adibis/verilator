@@ -906,6 +906,9 @@ package p;
 endpackage
 
 class ClsParamExt extends ClsParam #(bit, 2);
+  rand int rext1;
+  rand int rext2;
+  constraint const_c {rext2 != const'(rext1);}
 endclass
 
 `verilator_config

@@ -201,6 +201,25 @@ module t;
       $display("Test 11 passed: a=%0d", a);
     end
 
+    // Test: A const cast of an argument reads its value at the call
+    begin
+      bit [6:0] a;
+      bit [6:0] b;
+      int randomize_result;
+      for (int i = 0; i < 3; ++i) begin
+        a = 7'(3 + i);
+        randomize_result = std::randomize(
+            a, b
+        ) with {
+          b == const'(a);
+          a == 7'd90;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(b, 7'(3 + i));
+        `checkd(a, 7'd90);
+      end
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

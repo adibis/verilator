@@ -130,6 +130,17 @@ class NoParen;
   rand int b;
 endclass
 
+// A const cast in a constraint reads its operand at the call, as state
+class ConstCast;
+  static rand bit [6:0] s;
+  rand bit [6:0] x;
+  rand bit [6:0] y;
+  rand bit [6:0] z;
+  rand int w;
+  bit use_cls;
+  constraint cls_c {use_cls -> z == const'(y) + 7'd1;}
+endclass
+
 module mwith ();
   submodule sub1 ();
   submodule sub2 ();
@@ -225,6 +236,89 @@ module mwith ();
       automatic Cls target = new;
       caller.check(target, 43, 7);
       caller.check(target, -17, 3);
+    end
+
+    begin
+      automatic ConstCast cc = new;
+      automatic int randomize_result;
+      for (int i = 0; i < 3; ++i) begin
+        cc.y = 7'(7 + i);
+        randomize_result = cc.randomize() with {
+          x == const'(y);
+          y == 7'd30;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'(7 + i));
+        `checkd(cc.y, 7'd30);
+        cc.y = 7'(10 + i);
+        randomize_result = cc.randomize() with {
+          x == const'(y + 7'd1);
+          y == 7'd50;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'(11 + i));
+        ConstCast::s = 7'(20 + i);
+        randomize_result = cc.randomize() with {x == const'(s);};
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'(20 + i));
+        cc.y = 7'(70 + i);
+        randomize_result = cc.randomize() with {
+          soft x == const'(y);
+          y == 7'd90;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'(70 + i));
+        // A weight read at the call is zero, so the value is never picked
+        cc.w = 0;
+        randomize_result = cc.randomize() with {
+          x dist {
+            7'd1 := const'(w),
+            7'd2 := 1
+          };
+          w == 100;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'd2);
+        // A soft constraint reading y only through a const cast does not reference y
+        cc.y = 7'(80 + i);
+        randomize_result = cc.randomize() with {
+          soft x == const'(y);
+          disable soft y;
+          y == 7'd90;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'(80 + i));
+        cc.use_cls = 1;
+        cc.y = 7'(40 + i);
+        randomize_result = cc.randomize() with {y == 7'd60;};
+        `checkd(randomize_result, 1);
+        `checkd(cc.z, 7'(41 + i));
+        cc.use_cls = 0;
+        // Without a const cast the variable is solved
+        randomize_result = cc.randomize() with {
+          x == y;
+          y == 7'd30;
+        };
+        `checkd(randomize_result, 1);
+        `checkd(cc.x, 7'd30);
+      end
+    end
+
+    begin
+      automatic ConstCast cc = new;
+      automatic int randomize_result;
+      automatic int kept = 0;
+      for (int i = 0; i < 20; ++i) begin
+        cc.y = 7'(i);
+        randomize_result = cc.randomize() with {
+          soft x == const'(y);
+          disable soft x;
+        };
+        `checkd(randomize_result, 1);
+        if (cc.x == 7'(i)) kept++;
+      end
+      // Disabled, so x is not always the value of y at the call
+      `checkd(kept < 20, 1);
     end
 
     $write("*-* All Finished *-*\n");

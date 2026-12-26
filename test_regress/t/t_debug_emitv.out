@@ -1853,6 +1853,12 @@ typedef enum int{
     UNIT_B = 32'h1
 } unit_e;
 class ClsParamExt extends ClsParam__Tz7d09f080_P2;
+    rand int rext1;
+    rand int rext2;
+    constraint const_c {
+
+        ???? // CONSTRAINTEXPR
+        (rext2 != const'(rext1))}
     function new();
         new();
     endfunction

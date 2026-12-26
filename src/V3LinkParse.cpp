@@ -1785,13 +1785,11 @@ public:
 };
 
 //######################################################################
-// Remove each const' cast but one in the position of a select in a constraint, which V3Width
-// reads
+// Remove each const' cast but those in a constraint, which V3Width reads
 
 class LinkParseConstCastVisitor final : public VNVisitor {
     // STATE
     bool m_inConstraint = false;  // Under a constraint expression
-    bool m_inPosition = false;  // Under the position of a select in a constraint
 
     // METHODS
     void removeCast(AstConstCast* nodep) {
@@ -1814,15 +1812,6 @@ class LinkParseConstCastVisitor final : public VNVisitor {
         iterateAndNextNull(nodep->thensp());
         iterateAndNextNull(nodep->elsesp());
     }
-    void visit(AstNodePreSel* nodep) override {
-        iterateAndNextNull(nodep->fromp());
-        {
-            VL_RESTORER(m_inPosition);
-            m_inPosition = m_inConstraint;
-            iterateAndNextNull(nodep->rhsp());
-        }
-        iterateAndNextNull(nodep->thsp());
-    }
     void visit(AstDot* nodep) override {
         // V3LinkDot resolves no cast in the reference a dot reads from
         AstNode* fromp = nodep->lhsp();
@@ -1832,7 +1821,7 @@ class LinkParseConstCastVisitor final : public VNVisitor {
     }
     void visit(AstConstCast* nodep) override {
         iterateChildren(nodep);
-        if (!m_inPosition) removeCast(nodep);
+        if (!m_inConstraint) removeCast(nodep);
     }
     void visit(AstNode* nodep) override { iterateChildren(nodep); }
 

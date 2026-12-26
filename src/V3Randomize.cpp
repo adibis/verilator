@@ -196,6 +196,8 @@ static void checkRandTypeEligibility(AstNode* contextp, AstNodeDType* dtypep, bo
 
 // True if any operand is marked as random-dependent
 static bool anyOpRandDependent(const AstNode* nodep) {
+    // A const cast reads its operand at the call, as state (IEEE 1800-2023 6.24.1)
+    if (VN_IS(nodep, ConstCast)) return false;
     return (nodep->op1p() && nodep->op1p()->user1()) || (nodep->op2p() && nodep->op2p()->user1())
            || (nodep->op3p() && nodep->op3p()->user1())
            || (nodep->op4p() && nodep->op4p()->user1());
@@ -2938,13 +2940,15 @@ class RandomizeVisitor final : public VNVisitor {
                                                  VAccess::READ},
                                    basicMethodp}});
             }
-            if (basicStmtsp) randomizeFuncp->addStmtsp(basicStmtsp);
+            if (basicStmtsp && !withp) randomizeFuncp->addStmtsp(basicStmtsp);
             if (withp) {
                 FileLine* const fl = nodep->fileline();
                 withCapturep = std::make_unique<CaptureVisitor>(withp->exprp(), m_modp, nullptr);
                 withCapturep->addFunctionArguments(randomizeFuncp);
                 AstNodeExpr* const solverCallp = m_solverp->lowerStdRandomizeWith(
                     nodep, randomizeFuncp, withp->exprp()->unlinkFrBackWithNext(), stdrandp);
+                // The constraints read state, such as a const cast of an argument, at the call
+                if (basicStmtsp) randomizeFuncp->addStmtsp(basicStmtsp);
                 AstVar* const fvarp = randomizeFuncp->fvarp();
                 AstNodeExpr* const andExprp
                     = new AstAnd{fl, new AstVarRef{fl, fvarp, VAccess::READ}, solverCallp};
@@ -3135,6 +3139,13 @@ void V3Randomize::randomizeNetlist(AstNetlist* nodep) {
             VL_DO_DANGLING(lsbp->unlinkFrBack()->deleteTree(), lsbp);
         }
     });
+    // Constraints are lowered, so a const cast left in code, as a dist weight, is its operand
+    std::vector<AstConstCast*> castps;
+    nodep->foreach([&](AstConstCast* castp) { castps.push_back(castp); });
+    for (AstConstCast* const castp : castps) {
+        castp->replaceWith(castp->lhsp()->unlinkFrBack());
+        VL_DO_DANGLING(castp->deleteTree(), castp);
+    }
     V3Global::dumpCheckGlobalTree("randomize", 0, dumpTreeEitherLevel() >= 3);
 }
 

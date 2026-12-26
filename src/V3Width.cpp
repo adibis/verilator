@@ -404,6 +404,9 @@ class WidthVisitor final : public VNVisitor {
     AstNodeModule* m_modep = nullptr;  // Current module
     const AstConstraint* m_constraintp = nullptr;  // Current constraint
     bool m_inConstraintExpr = false;  // Under a constraint expression, not in a weight or function
+    bool m_inConstraintItem = false;  // Under a constraint expression or weight, not in a function
+    std::vector<AstNodeExpr*>
+        m_constCastExprps;  // Widthed operands of const casts, see wrapConstCasts
     AstNodeProcedure* m_procedurep = nullptr;  // Current final/always
     const AstNode* m_writerp = nullptr;  // Assign, release or driving pin whose lvalue is iterated
     const AstWith* m_withp = nullptr;  // Current 'with' statement
@@ -3936,11 +3939,30 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->lhsp(), WidthVP{nodep->dtypep(), BOTH, STREAM_USE_CAST}.p());
     }
     void visit(AstConstCast* nodep) override {
-        // The value as it is (IEEE 1800-2023 6.24.1)
+        // The value as it is (IEEE 1800-2023 6.24.1), widthed in place of the cast
+        userIterateAndNext(nodep->lhsp(), m_vup);
         AstNodeExpr* const lhsp = nodep->lhsp()->unlinkFrBack();
         nodep->replaceWith(lhsp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
-        userIterate(lhsp, m_vup);
+        // A constraint reads it as state; not a constant, which is, nor an element an array
+        // method's 'with' reads, which the solver reads per element
+        if (m_inConstraintItem && !VN_IS(lhsp, Const)
+            && !(m_withp && !VN_IS(m_withp->exprp(), NodeConstraintItem))) {
+            m_constCastExprps.push_back(lhsp);
+        }
+    }
+    // Put the casts of a constraint item back around their operands, once widthed as if no cast
+    // were there, unless widthing replaced the operand
+    void wrapConstCasts() {
+        for (AstNodeExpr* const exprp : m_constCastExprps) {
+            if (!exprp->backp()) continue;
+            VNRelinker relinker;
+            exprp->unlinkFrBack(&relinker);
+            AstConstCast* const castp = new AstConstCast{exprp->fileline(), exprp};
+            castp->dtypeFrom(exprp);
+            relinker.relink(castp);
+        }
+        m_constCastExprps.clear();
     }
     void castSized(AstNode* nodep, AstNode* underp, int width) {
         const AstBasicDType* underDtp = VN_CAST(underp->dtypep(), BasicDType);
@@ -4316,7 +4338,10 @@ class WidthVisitor final : public VNVisitor {
         // A disable soft matches the text of a soft constraint, so its selects keep their form
         VL_RESTORER(m_inConstraintExpr);
         m_inConstraintExpr = !nodep->isSoft();
+        VL_RESTORER(m_inConstraintItem);
+        m_inConstraintItem = true;
         userIterateAndNext(nodep->exprp(), WidthVP{SELF, BOTH}.p());
+        wrapConstCasts();
     }
     void visit(AstConstraintForeach* nodep) override {
         if (nodep->didWidth()) return;
@@ -4329,7 +4354,10 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->elsesp(), nullptr);
         VL_RESTORER(m_inConstraintExpr);
         m_inConstraintExpr = true;
+        VL_RESTORER(m_inConstraintItem);
+        m_inConstraintItem = true;
         iterateCheckBool(nodep, "If", nodep->condp(), BOTH);
+        wrapConstCasts();
     }
     void visit(AstConstraintUnique* nodep) override {
         userIterateAndNext(nodep->rangesp(), WidthVP{SELF, BOTH}.p());
@@ -8954,6 +8982,8 @@ class WidthVisitor final : public VNVisitor {
         m_underCast = false;  // A called function's body is outside the cast expression.
         VL_RESTORER(m_inConstraintExpr);
         m_inConstraintExpr = false;  // And outside the constraint
+        VL_RESTORER(m_inConstraintItem);
+        m_inConstraintItem = false;
         // Grab width from the output variable (if it's a function)
         if (nodep->didWidth()) return;
         if (nodep->doingWidth()) {
