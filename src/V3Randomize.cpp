@@ -562,6 +562,8 @@ class RandomizeMarkVisitor final : public VNVisitor {
                 randMode.usesMode = true;
                 randVarp->user1(randMode.asUQuad);
                 backp->user1(IS_RANDOMIZED_INLINE);
+                // The members the arguments leave out are state, so they need a rand_mode
+                markMembers(VN_AS(backp, Class));
             }
         }
     }

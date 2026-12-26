@@ -66,6 +66,34 @@ class Qux;
   endfunction
 endclass
 
+// Members of an object on a randomize() argument path that the arguments leave out are state
+class Leaf;
+  rand int v;
+  rand int w;
+  rand int u;
+  constraint c_w {w inside {[1 : 9]};}
+endclass
+
+class Mid;
+  rand Leaf g;
+
+  function new;
+    g = new;
+  endfunction
+endclass
+
+class Root;
+  rand Leaf h;
+  rand Mid m;
+  static rand Leaf sh;
+  rand int x;
+
+  function new;
+    h = new;
+    m = new;
+  endfunction
+endclass
+
 class Boo extends Bar;
   rand int five;
 endclass
@@ -78,6 +106,58 @@ module t;
     automatic logic [2:0] ok = '0;
 
     bar.test;
+
+    begin
+      automatic Root root = new;
+      Root::sh = new;
+      root.h.w = 5;
+      root.h.u = 6;
+      root.x = 7;
+      for (int i = 0; i < 20; i++) begin
+        if (root.randomize(h.v) != 1) $stop;
+        if (root.h.v != 1) ok[0] = 1;
+        if (root.h.w != 5) $stop;
+        if (root.h.u != 6) $stop;
+        if (root.x != 7) $stop;
+        root.h.v = 1;
+      end
+      if (!ok[0]) $stop;
+      ok = '0;
+      // A member left out still meets its constraint as state
+      root.h.w = 50;
+      if (root.randomize(h.v) != 0) $stop;
+      if (root.h.w != 50) $stop;
+      root.h.w = 5;
+      root.h.u.rand_mode(0);
+      for (int i = 0; i < 20; i++) begin
+        if (root.randomize(h.v) != 1) $stop;
+        if (root.h.u != 6) $stop;
+      end
+      if (root.h.u.rand_mode() != 0) $stop;
+      root.h.u.rand_mode(1);
+      root.m.g.w = 4;
+      root.m.g.u = 3;
+      for (int i = 0; i < 20; i++) begin
+        if (root.randomize(m.g.v) != 1) $stop;
+        if (root.m.g.v != 1) ok[0] = 1;
+        if (root.m.g.w != 4) $stop;
+        if (root.m.g.u != 3) $stop;
+        root.m.g.v = 1;
+      end
+      if (!ok[0]) $stop;
+      ok = '0;
+      Root::sh.w = 2;
+      Root::sh.u = 8;
+      for (int i = 0; i < 20; i++) begin
+        if (root.randomize(sh.v) != 1) $stop;
+        if (Root::sh.v != 1) ok[0] = 1;
+        if (Root::sh.w != 2) $stop;
+        if (Root::sh.u != 8) $stop;
+        Root::sh.v = 1;
+      end
+      if (!ok[0]) $stop;
+      ok = '0;
+    end
 
     bar.zero = 1000;
     bar.one = 2000;
