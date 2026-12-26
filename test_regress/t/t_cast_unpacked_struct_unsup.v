@@ -60,10 +60,8 @@ module t;
     s16 = s16_t'(obj);  // Class handle
     {>>{rs, word}} = 104'h0;  // Real member in a stream target with other values
     {>>{{<<8{rs}}}} = 72'h0;  // Or in another stream
-    que = bq_t'(b2);  // Fixed-size array as a queue, of the same elements
-    dyn = bd_t'(b2);  // Or as a dynamic array
-    b2 = b2_t'(dyn);  // Or the other way
-    que = bq_t'(words);  // Also of other elements
+    b2 = b2_t'(dyn);  // Dynamic array as a fixed-size array
+    que = bq_t'(words);  // Fixed-size array of other elements as a queue
   end
 
 endmodule

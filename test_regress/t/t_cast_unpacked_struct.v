@@ -466,6 +466,56 @@ module t (
     `checkh(D, 32'h9abcdef0);
   end
 
+  typedef int ints_dyn_t[];
+  typedef int ints_queue_t[$];
+  typedef int ints_assoc_t[int];
+  typedef int ints_assoc2_t[int];
+
+  // Casts to dynamic arrays, queues and associative arrays are the value as assigned
+  // (IEEE 1800-2023 6.24.1, 7.6, 7.9.9)
+  always @(posedge clk) begin
+    automatic ints_dyn_t d = '{crc[39:8]};
+    automatic ints_queue_t q = '{crc[31:0], crc[63:32]};
+    automatic int fixed[2] = '{crc[47:16], crc[55:24]};
+    automatic ints_assoc_t a;
+    automatic ints_dyn_t got;
+    automatic ints_dyn_t assigned;
+    automatic ints_queue_t got_queue;
+    automatic ints_queue_t assigned_queue;
+    automatic ints_assoc_t got_assoc;
+    automatic ints_assoc2_t got_assoc2;
+    automatic int key = int'(crc[7:0]);
+    a[key] = crc[31:0];
+    got = ints_dyn_t'(d);
+    `checkh(got == d, 1'b1);
+    got = ints_dyn_t'(q);
+    assigned = q;
+    `checkh(got == assigned, 1'b1);
+    `checkd(got.size(), 2);
+    got = ints_dyn_t'(fixed);
+    assigned = fixed;
+    `checkh(got == assigned, 1'b1);
+    `checkh(got[1], crc[55:24]);
+    got_queue = ints_queue_t'(fixed);
+    assigned_queue = fixed;
+    `checkh(got_queue == assigned_queue, 1'b1);
+    got_queue = ints_queue_t'(d);
+    assigned_queue = d;
+    `checkh(got_queue == assigned_queue, 1'b1);
+    `checkh(got_queue[0], crc[39:8]);
+    // Braces are an unpacked array concatenation, as if assigned
+    got = ints_dyn_t'({q, d});
+    assigned = {q, d};
+    `checkh(got == assigned, 1'b1);
+    `checkd(got.size(), 3);
+    got_assoc = ints_assoc_t'(a);
+    `checkd(got_assoc.num(), 1);
+    `checkh(got_assoc[key], crc[31:0]);
+    got_assoc2 = ints_assoc2_t'(a);
+    `checkd(got_assoc2.num(), 1);
+    `checkh(got_assoc2[key], crc[31:0]);
+  end
+
 `ifdef VERILATOR
   // As in an assigned stream, a real member streams as its 64 bits, an extension of the standard
   typedef struct {

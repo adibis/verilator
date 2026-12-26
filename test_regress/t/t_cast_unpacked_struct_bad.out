@@ -80,4 +80,16 @@
                                             : ... note: In instance 't'
    72 |       b2 = b2_t'({2{i[7:0]}});   
       |                    ^
+%Error: t/t_cast_unpacked_struct_bad.v:79:19: Bit-stream cast to 'byte$[int]' from 'int', but an associative array or class is illegal in the destination type (IEEE 1800-2023 6.24.3).
+                                            : ... note: In instance 't'
+   79 |       aa = assoc_t'(i);   
+      |                   ^
+%Error: t/t_cast_unpacked_struct_bad.v:80:19: Bit-stream cast to 'byte$[int]' from 'byte$[$]', but an associative array or class is illegal in the destination type (IEEE 1800-2023 6.24.3).
+                                            : ... note: In instance 't'
+   80 |       aa = assoc_t'(q);   
+      |                   ^
+%Error: t/t_cast_unpacked_struct_bad.v:81:21: Bit-stream cast to 'byte$[string]' from 'byte$[int]', but an associative array or class is illegal in the destination type (IEEE 1800-2023 6.24.3).
+                                            : ... note: In instance 't'
+   81 |       as = assoc_s_t'(aa);   
+      |                     ^
 %Error: Exiting due to

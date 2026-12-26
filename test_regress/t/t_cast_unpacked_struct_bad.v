@@ -71,6 +71,15 @@ module t;
       b2_t b2;
       b2 = b2_t'({2{i[7:0]}});  // Bad: replication in an unpacked array concatenation
     end
+    begin
+      typedef byte bytes_q_t[$];
+      typedef byte assoc_s_t[string];
+      bytes_q_t q;
+      assoc_s_t as;
+      aa = assoc_t'(i);  // Bad: an associative array destination, of an integral value
+      aa = assoc_t'(q);  // Bad: an associative array destination, of a queue
+      as = assoc_s_t'(aa);  // Bad: an associative array of another index type
+    end
   end
 
 endmodule

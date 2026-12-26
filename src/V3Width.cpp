@@ -3645,8 +3645,9 @@ class WidthVisitor final : public VNVisitor {
                 m_underCast = nodep->dtypep()->skipRefp()->isIntegralOrPacked();
                 // Braces, parsed as a replication, cast to an unpacked array are an unpacked
                 // array concatenation, as if assigned (IEEE 1800-2023 10.8, 10.10.2)
+                const AstNodeDType* const toDtp = nodep->dtypep()->skipRefp();
                 if (VN_IS(nodep->fromp(), Replicate)
-                    && VN_IS(nodep->dtypep()->skipRefp(), UnpackArrayDType)) {
+                    && (VN_IS(toDtp, UnpackArrayDType) || VN_IS(toDtp, DynArrayDType))) {
                     userIterateAndNext(
                         nodep->fromp(),
                         WidthVP{nodep->dtypep(), PRELIM, STREAM_USE_NONE, true}.p());
@@ -3674,21 +3675,35 @@ class WidthVisitor final : public VNVisitor {
                 return;
             }
             const auto castable = AstNode::computeCastable(toDtp, fromDtp, nodep->fromp());
+            // A dynamic array or unbounded queue is assignment compatible with another unpacked
+            // array kind of equivalent elements (IEEE 1800-2023 7.6); a bounded queue has another
+            // C++ type. Not in computeCastable, as other users, e.g. ?:, do not convert.
+            const AstQueueDType* const toQueuep = VN_CAST(toDtp, QueueDType);
+            const AstQueueDType* const fromQueuep = VN_CAST(fromDtp, QueueDType);
+            const bool dynamicAssignable
+                = (VN_IS(toDtp, DynArrayDType) || (toQueuep && !toQueuep->boundp()))
+                  && (VN_IS(fromDtp, UnpackArrayDType) || VN_IS(fromDtp, DynArrayDType)
+                      || (fromQueuep && !fromQueuep->boundp() && !toQueuep))
+                  && AstNode::computeCastable(toDtp->subDTypep(), fromDtp->subDTypep(), nullptr)
+                         .isSameish();
             // An equivalent array is assignment compatible, so cast as assigned
             // (IEEE 1800-2023 6.24.1), but otherwise casting an unpacked array or struct is a
             // bit-stream cast
-            const bool assignable = castable.isSameish()
+            const bool assignable = castable.isSameish() || dynamicAssignable
                                     || (castable.isCompatible() && VN_IS(toDtp, UnpackArrayDType));
             // A string is a dynamic array of bytes in a bit-stream cast (IEEE 1800-2023 6.24.3)
             const bool stringBytes = (fromDtp->isString() && isByteArrayDType(toDtp, false))
                                      || (toDtp->isString() && isByteArrayDType(fromDtp, true));
+            // Another cast to an associative array is a bit-stream cast, of which it may not be
+            // the destination (IEEE 1800-2023 6.24.3)
             const bool bitstream
                 = !assignable && !stringBytes
-                  && (isUnpackedArrayOrUOrStruct(toDtp) || isUnpackedArrayOrUOrStruct(fromDtp));
+                  && (isUnpackedArrayOrUOrStruct(toDtp) || isUnpackedArrayOrUOrStruct(fromDtp)
+                      || VN_IS(toDtp, AssocArrayDType));
             // No follow-on errors for an operand that reported an error
-            const bool bad
-                = nodep->fromp()->fileline()->erroringOn()
-                  || (!stringBytes && castError(nodep, toDtp, fromDtp, castable, bitstream));
+            const bool bad = nodep->fromp()->fileline()->erroringOn()
+                             || (!stringBytes && !dynamicAssignable
+                                 && castError(nodep, toDtp, fromDtp, castable, bitstream));
             // For now, replace it ASAP, so widthing can propagate easily
             // The cast may change signing, but we don't know the sign yet.  Make it so.
             // Note we don't sign fromp() that would make the algorithm O(n^2) if lots of casting.
@@ -3728,6 +3743,16 @@ class WidthVisitor final : public VNVisitor {
                 // the cast type, e.g. with other bounds
                 newp = convertUnpackedOrder(nodep->fromp(), nodep->dtypep())->unlinkFrBack();
                 newp->dtypeFrom(nodep);
+                nodep->replaceWith(newp);
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                return;
+            } else if (dynamicAssignable
+                       || (castable.isSameish() && VN_IS(toDtp, AssocArrayDType))) {
+                // The value as assigned, a fixed-size array's converted (IEEE 1800-2023 6.24.1)
+                newp = nodep->fromp()->unlinkFrBack();
+                if (VN_IS(fromDtp, UnpackArrayDType)) {
+                    newp = new AstCvtUnpackToQueue{nodep->fileline(), newp, nodep->dtypep()};
+                }
                 nodep->replaceWith(newp);
                 VL_DO_DANGLING(pushDeletep(nodep), nodep);
                 return;

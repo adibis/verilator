@@ -45,20 +45,12 @@
 %Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:62:14: Unsupported: real in a streaming concatenation target with other values, or in another streaming concatenation.
    62 |     {>>{{<<8{rs}}}} = 72'h0;   
       |              ^~
-%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:63:15: Unsupported: bit-stream cast to 'byte$[$]' from 'byte$[0:1]', involving a class object, string, or dynamically sized array.
+%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:63:14: Unsupported: bit-stream cast to 'byte$[0:1]' from 'byte$[]', involving a class object, string, or dynamically sized array.
                                                           : ... note: In instance 't'
-   63 |     que = bq_t'(b2);   
-      |               ^
-%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:64:15: Unsupported: bit-stream cast to 'byte$[]' from 'byte$[0:1]', involving a class object, string, or dynamically sized array.
-                                                          : ... note: In instance 't'
-   64 |     dyn = bd_t'(b2);   
-      |               ^
-%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:65:14: Unsupported: bit-stream cast to 'byte$[0:1]' from 'byte$[]', involving a class object, string, or dynamically sized array.
-                                                          : ... note: In instance 't'
-   65 |     b2 = b2_t'(dyn);   
+   63 |     b2 = b2_t'(dyn);   
       |              ^
-%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:66:15: Unsupported: bit-stream cast to 'byte$[$]' from 'int$[0:1]', involving a class object, string, or dynamically sized array.
+%Error-UNSUPPORTED: t/t_cast_unpacked_struct_unsup.v:64:15: Unsupported: bit-stream cast to 'byte$[$]' from 'int$[0:1]', involving a class object, string, or dynamically sized array.
                                                           : ... note: In instance 't'
-   66 |     que = bq_t'(words);   
+   64 |     que = bq_t'(words);   
       |               ^
 %Error: Exiting due to
