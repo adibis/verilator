@@ -5705,8 +5705,26 @@ class WidthVisitor final : public VNVisitor {
                 nodep->fileline()->modifyWarnOff(V3ErrorCode::WIDTHEXPAND, true);
                 iterateCheckUInt32(nodep, "argument", stepp, BOTH);
                 if (!VN_IS(stepp, Const)) {
-                    stepp->v3warn(E_UNSUPPORTED,
-                                  "Unsupported: enum next/prev with non-constant argument");
+                    // Not a step with a 'with' clause, whose random reads a constraint takes as
+                    // state
+                    const bool withStep
+                        = methodArg(nodep, 0)->exists([](const AstWith*) { return true; });
+                    if (AstNodeExpr* const newp
+                        = withStep ? nullptr
+                                   : newEnumStepSelect(nodep, adtypep,
+                                                       attrType == VAttrType::ENUM_PREV)) {
+                        nodep->replaceWith(newp);
+                        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                        return;
+                    }
+                    if (withStep) {
+                        stepp->v3warn(E_UNSUPPORTED,
+                                      "Unsupported: enum next/prev with non-constant argument");
+                    } else {
+                        stepp->v3warn(E_UNSUPPORTED,
+                                      "Unsupported: enum next/prev with non-constant argument on"
+                                      " enum with non-consecutive values");
+                    }
                     AstNodeExpr* const newp = new AstConst{stepp->fileline(), 1};
                     stepp->replaceWith(newp);
                     VL_DO_DANGLING(pushDeletep(stepp), stepp);
@@ -12120,6 +12138,51 @@ class WidthVisitor final : public VNVisitor {
             newp->dtypeFrom(adtypep);  // To prevent a later ENUMVALUE
         }
         return newp;
+    }
+    // Item 'N' items after (prev: before) the receiver's item, wrapping at the ends, for an
+    // enum whose item values are consecutive in declaration order; nullptr for other enums.
+    // "If the given value is not a member of the enumeration, the next() method returns the
+    // default initial value for the enumeration" (IEEE 1800-2023 6.19.5.3, 6.19.5.4 for prev)
+    AstNodeExpr* newEnumStepSelect(AstMethodCall* nodep, AstEnumDType* adtypep, bool prev) {
+        const int width = adtypep->width();
+        V3Number firstNum{nodep, width};
+        uint32_t items = 0;
+        for (const AstEnumItem* const itemp : adtypep->originalOrThisDTypep()->itemspList()) {
+            const V3Number& num = VN_AS(itemp->valuep(), Const)->num();
+            if (!items) firstNum.opAssign(num);
+            V3Number itemNum{nodep, width};
+            itemNum.opAdd(firstNum, V3Number{nodep, width, items});
+            if (num.isAnyXZ() || !num.isCaseEq(itemNum)) return nullptr;
+            ++items;
+        }
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* valuep = nodep->fromp()->unlinkFrBack();
+        AstExprStmt* const capturep = valuep->isPure() ? nullptr : newEnumCapture(valuep, adtypep);
+        if (capturep) valuep = capturep->resultp()->unlinkFrBack();
+        // Wide enough for the 32-bit step and for an offset below twice the items
+        const int calcWidth = std::max(width, 32) + 1;
+        const auto calcConstp
+            = [&](uint32_t value) { return new AstConst{fl, V3Number{nodep, calcWidth, value}}; };
+        // Unsigned offset from the first item, so a value below it lands past the last item
+        AstNodeExpr* const offsetp = new AstExtend{
+            fl, new AstSub{fl, new AstSel{fl, valuep, 0, width}, new AstConst{fl, firstNum}},
+            calcWidth};
+        AstNodeExpr* stepp
+            = new AstModDiv{fl, new AstExtend{fl, methodArg(nodep, 0)->unlinkFrBack(), calcWidth},
+                            calcConstp(items)};
+        if (prev) stepp = new AstSub{fl, calcConstp(items), stepp};
+        AstNodeExpr* const posp = new AstModDiv{
+            fl, new AstAdd{fl, offsetp->cloneTreePure(false), stepp}, calcConstp(items)};
+        AstNodeExpr* const newp = new AstCast{
+            fl,
+            new AstCond{fl, new AstLt{fl, offsetp, calcConstp(items)},
+                        new AstAdd{fl, new AstSel{fl, posp, 0, width}, new AstConst{fl, firstNum}},
+                        new AstConst{fl, V3Number{nodep, width, 0}}},
+            adtypep};
+        if (!capturep) return newp;
+        capturep->resultp(newp);
+        capturep->dtypeFrom(adtypep);
+        return capturep;
     }
     AstNodeExpr* enumTestValid(AstNodeExpr* valp, AstEnumDType* enumDtp) {
         const uint64_t maxval = enumMaxValue(enumDtp);

@@ -113,6 +113,81 @@ module t (
   typedef enum {O5 = 5} o_t;
   o_t o;
 
+  // Next and prev by a variable step, on enums of consecutive values (IEEE 1800-2023 6.19.5.3)
+  typedef enum {
+    A0,
+    A1,
+    A2,
+    A3,
+    A4
+  } a_t;
+  typedef enum bit [3:0] {
+    F5 = 5,
+    F6,
+    F7
+  } f_t;
+  typedef enum logic signed [7:0] {
+    SM2 = -2,
+    SM1,
+    S0,
+    S1
+  } s_t;
+  int stepCalls;
+  function automatic a_t stepFrom();
+    ++stepCalls;
+    return A3;
+  endfunction
+  initial begin
+    automatic a_t a = A1;
+    automatic f_t f = F6;
+    automatic s_t sv = SM1;
+    automatic o_t ov = O5;
+    automatic int unsigned n;
+    n = 0;
+    `checkh(a.next(n), A1);
+    `checkh(a.prev(n), A1);
+    n = 1;
+    `checkh(a.next(n), A2);
+    `checkh(a.prev(n), A0);
+    n = 4;
+    `checkh(a.next(n), A0);
+    `checkh(a.prev(n), A2);
+    n = 5;
+    `checkh(a.next(n), A1);
+    `checkh(a.prev(n), A1);
+    n = 6;
+    `checkh(a.next(n), A2);
+    `checkh(a.prev(n), A0);
+    n = 32'h8000_0003;
+    `checkh(a.next(n), A2);
+    `checkh(a.prev(n), A0);
+    n = 2;
+    `checkh(f.next(n), F5);
+    `checkh(f.prev(n), F7);
+    n = 3;
+    `checkh(sv.next(n), SM2);
+    `checkh(sv.prev(n), S0);
+    n = 7;
+    `checkh(ov.next(n), O5);
+    `checkh(ov.prev(n), O5);
+    // A value below the first item or above the last is not an item: the default value
+    n = 1;
+    f = f_t'(4);
+    `checkh(f.next(n), 0);
+    `checkh(f.prev(n), 0);
+    f = f_t'(8);
+    `checkh(f.next(n), 0);
+    `checkh(f.prev(n), 0);
+    sv = s_t'(-3);
+    `checkh(sv.next(n), 0);
+    sv = s_t'(2);
+    `checkh(sv.prev(n), 0);
+    // The receiver is evaluated once
+    n = 3;
+    `checkh(stepFrom().next(n), A1);
+    `checkh(stepCalls, 1);
+  end
+
   // Check runtime
   always @(posedge clk) begin
     cyc <= cyc + 1;

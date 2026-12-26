@@ -25,4 +25,14 @@ module t (/*AUTOARG*/
     $finish;
   end
 
+  typedef enum {W0, W1, W2} w_t;
+  class StepWith;
+    rand int x;
+    rand w_t y;
+    w_t ne = W0;
+    int na[2];
+    constraint c {y == ne.next(na.sum() with (x));}
+  endclass
+  StepWith sw = new;
+
 endmodule

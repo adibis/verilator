@@ -29,9 +29,47 @@ class withoutConstraint;
   rand enum_t f;
 endclass
 
+// Next and prev by a random step, of a state and of a solved enum (IEEE 1800-2023 6.19.5.3)
+class withStep;
+  rand int unsigned x;
+  rand int y;
+  rand enum_t re;
+  rand enum_t rn;
+  rand enum_t rp;
+  enum_t ne = FOUR;
+
+  constraint c {
+    x < 20;
+    y == int'(ne.next(x));
+    rn == re.next(x);
+    rp == re.prev(x);
+  }
+endclass
+
 module t;
   withConstraint wc;
   withoutConstraint woc;
+
+  initial begin
+    automatic withStep ws = new;
+    automatic int rand_result;
+    automatic int wraps = 0;
+    repeat (20) begin
+      rand_result = ws.randomize();
+      `checkd(rand_result, 1);
+      `checkd(ws.y, int'(ws.ne.next(ws.x)));
+      `checkd(ws.rn, ws.re.next(ws.x));
+      `checkd(ws.rp, ws.re.prev(ws.x));
+      if (ws.x >= 5) wraps++;
+    end
+    if (wraps == 0) `stop;
+    rand_result = ws.randomize() with {
+      re == FIVE;
+      rn == TWO;
+    };
+    `checkd(rand_result, 1);
+    `checkd(ws.x % 5, 2);
+  end
 
   initial begin
     int rand_result;
