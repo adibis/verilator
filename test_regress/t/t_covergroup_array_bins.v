@@ -187,6 +187,21 @@ module t;
     }
   endgroup
 
+  // cg18: a fixed number of bins holds B of the values and intervals each, B their number over
+  // the number of bins but at least 1, and the last bin the rest; bins beyond them are empty,
+  // and not counted (IEEE 1800-2023 19.5.1, 19.11.1)
+  covergroup cg18;
+    cp_fewer: coverpoint rdata {
+      bins f[4] = {[1.0 : 4.0], [2.0 : 5.0], 1.0, 4.0, 7.0};  // B = 9 / 4 = 2
+    }
+    cp_equal: coverpoint rdata {
+      bins e[4] = {[1.0 : 3.0], 7.0, 9.0};  // [1.0:2.0), [2.0:3.0], 7.0, 9.0
+    }
+    cp_more: coverpoint rdata {
+      bins m[6] = {[1.0 : 3.0], 7.0, 9.0};  // m[4] and m[5] are empty
+    }
+  endgroup
+
   initial begin
     cg cg_inst;
     cg2 cg2_inst;
@@ -205,6 +220,7 @@ module t;
     cg15 cg15_inst;
     cg16 cg16_inst;
     cg17 cg17_inst;
+    cg18 cg18_inst;
 
     cg_inst = new();
     cg2_inst = new();
@@ -223,6 +239,7 @@ module t;
     cg15_inst = new();
     cg16_inst = new();
     cg17_inst = new();
+    cg18_inst = new();
 
     // Hit first array bin value (1)
     data = 1;
@@ -374,6 +391,16 @@ module t;
     `checkr(cg17_inst.cp_tenth.get_inst_coverage(), 100.0);
     `checkr(cg17_inst.cp_default.get_inst_coverage(), 25.0);
     `checkr(cg17::type_option.real_interval, 0.5);
+
+    // Hit cg18: f[1] and f[2] hold 3.5, f[3], e[2] and m[2] 7.0
+    rdata = 3.5;
+    cg18_inst.sample();
+    `checkr(cg18_inst.cp_fewer.get_inst_coverage(), 50.0);
+    rdata = 7.0;
+    cg18_inst.sample();
+    `checkr(cg18_inst.cp_fewer.get_inst_coverage(), 75.0);
+    `checkr(cg18_inst.cp_equal.get_inst_coverage(), 25.0);
+    `checkr(cg18_inst.cp_more.get_inst_coverage(), 25.0);
 
     $write("*-* All Finished *-*\n");
     $finish;

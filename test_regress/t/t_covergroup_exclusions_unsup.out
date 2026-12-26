@@ -15,9 +15,9 @@
                                                            : ... note: In instance 't'
    17 |       bins text_sized[2] = {TEXT};
       |                             ^~~~
-%Error-UNSUPPORTED: t/t_covergroup_exclusions_unsup.v:30:12: Unsupported: sized array 'bins' of a real coverpoint
+%Error-UNSUPPORTED: t/t_covergroup_exclusions_unsup.v:30:12: Unsupported: sized array 'bins' of a real coverpoint with a non-constant size
                                                            : ... note: In instance 't'
-   30 |       bins sized[2] = {1.0, 2.0};
+   30 |       bins sized[n] = {1.0, 2.0};
       |            ^~~~~
 %Error-UNSUPPORTED: t/t_covergroup_exclusions_unsup.v:27:29: Unsupported: non-integral value in a coverage bin of an integral coverpoint.
                                                            : ... note: In instance 't'

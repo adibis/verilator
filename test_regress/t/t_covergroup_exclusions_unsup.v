@@ -21,13 +21,13 @@ module t;
   endgroup
 
   // A sized array of bins with a non-integral bound given to the constructor, and of a real
-  // coverpoint, which is treated as an array of a bin per value
-  covergroup cg_sized(real lo);
+  // coverpoint with a size given to it
+  covergroup cg_sized(real lo, int n);
     cp: coverpoint value {
       bins real_bound[2] = {[lo : 5]};
     }
     cp_real: coverpoint real_value {
-      bins sized[2] = {1.0, 2.0};
+      bins sized[n] = {1.0, 2.0};
     }
   endgroup
 
@@ -83,7 +83,7 @@ module t;
   // verilog_format: on
 
   cg_values values_cov = new;
-  cg_sized sized_cov = new(1.0);
+  cg_sized sized_cov = new(1.0, 2);
   cg_wild_runs wild_runs_cov = new;
   cg_wild wild_cov = new;
   cg_transition transition_cov = new;

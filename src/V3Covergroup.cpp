@@ -284,6 +284,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     const std::set<const AstVar*>& m_mergeableTypeOptions;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
     double m_cgRealInterval = 1.0;  // Covergroup type_option.real_interval, a constant
+    // Sizes of the sized array bins of real coverpoints, constant
+    std::map<const AstCoverBin*, uint32_t> m_realArraySizes;
 
     struct EmbeddedEventTrigger final {
         FileLine* eventFl;  // Clocking-event source location
@@ -532,6 +534,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_cgMergeInstances = false;
         m_cgMayMerge = false;
         m_cgRealInterval = 1.0;
+        m_realArraySizes.clear();
 
         lowerCovergroupOptions();
 
@@ -725,12 +728,20 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return checkCount(sizep, "Bins array size", "19.5.1");
     }
 
-    // Check the size of a sized array of bins, which drops an invalid array, and a real
-    // coverpoint's, which are unsupported.  False unless it stays sized.
+    // Check the size of a sized array of bins, which drops an invalid array.  A real coverpoint's
+    // generates with its values (see extractArrayValues) if of a constant size, and is otherwise
+    // unsupported.  False unless it stays sized.
     bool checkBinsArraySize(AstCoverpoint* coverpointp, AstCoverBin* binp, bool integral) {
         if (checkBinsArrayCount(binp)) {
             if (integral) return true;
-            binp->v3warn(E_UNSUPPORTED, "Unsupported: sized array 'bins' of a real coverpoint");
+            AstNodeExpr* const sizep = binp->arraySizep();
+            if (const AstConst* const constp = VN_CAST(sizep, Const)) {
+                m_realArraySizes.emplace(binp, static_cast<uint32_t>(constCount(constp)));
+                VL_DO_DANGLING(pushDeletep(sizep->unlinkFrBack()), sizep);
+                return false;
+            }
+            binp->v3warn(E_UNSUPPORTED, "Unsupported: sized array 'bins' of a real coverpoint "
+                                        "with a non-constant size");
             if (binp->binsType().binIsNormal()) coverpointp->user2(true);
         }
         dropBins(coverpointp, binp);
@@ -1475,14 +1486,15 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return true;
     }
 
-    // The bins of an array bin (bins b[] = {values/ranges}) of a real coverpoint, in order: a bin
-    // per value, and per interval of a range, identical intervals being one bin (IEEE 1800-2023
-    // 19.5.1); integral coverpoints generate array bins as runs (see arrayBinRuns).  More bins
-    // than --coverage-max-real-bins are unsupported -- emits COVERIGN, sets unsupportedOut,
-    // yields nothing.
+    // The items of an array bin (bins b[] = {values/ranges}) of a real coverpoint, in order: each
+    // value, and each interval of a range, identical intervals being one item unless the array is
+    // sized (IEEE 1800-2023 19.5.1); integral coverpoints generate array bins as runs (see
+    // arrayBinRuns).  More items than --coverage-max-real-bins are unsupported -- emits COVERIGN,
+    // sets unsupportedOut, yields nothing.
     std::vector<AstNodeExpr*> extractArrayValues(AstCoverBin* arrayBinp, double interval,
                                                  bool& unsupportedOut) {
         unsupportedOut = false;
+        const bool merge = !m_realArraySizes.count(arrayBinp);
         std::vector<AstNodeExpr*> values;
         std::set<std::pair<double, double>> intervals;  // Those so far
         for (AstNode* rangep = arrayBinp->rangesp(); rangep; rangep = rangep->nextp()) {
@@ -1520,7 +1532,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                     const double low = lo + i * interval;
                     const double high
                         = i + 1 < count ? std::nextafter(lo + (i + 1) * interval, lo) : hi;
-                    if (!intervals.emplace(low, high).second) continue;
+                    if (merge && !intervals.emplace(low, high).second) continue;
                     values.push_back(
                         new AstInsideRange{fl, new AstConst{fl, AstConst::RealDouble{}, low},
                                            new AstConst{fl, AstConst::RealDouble{}, high}});
@@ -2331,6 +2343,31 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         addSampleStmt(new AstIf{fl, new AstVarRef{fl, hitVarp, VAccess::READ}, actionp, nullptr});
     }
 
+    // Emit the bins of a sized array bin of a real coverpoint, of 'count' bins: each holds B of
+    // its items in order, B the number of items over the number of bins but at least 1, and the
+    // last bin the rest.  The bins without items, the last, are no bins (IEEE 1800-2023 19.5.1,
+    // 19.11.1).
+    void emitRealSizedArray(AstCoverpoint* coverpointp, AstCoverBin* binp, AstVar* cpVarp,
+                            AstNodeExpr* exprp, const std::vector<AstNodeExpr*>& items,
+                            uint32_t count, std::vector<AstNodeStmt*>& namerStmts, uint64_t& idx) {
+        const size_t per = std::max<size_t>(1, items.size() / count);
+        const uint64_t first = idx;
+        for (uint32_t bin = 0; bin < count && bin * per < items.size(); ++bin) {
+            const size_t end
+                = bin + 1 < count ? std::min(items.size(), (bin + 1) * per) : items.size();
+            AstNodeExpr* condp = nullptr;
+            for (size_t item = bin * per; item < end; ++item) {
+                AstNodeExpr* const itemCondp = buildValueCondition(binp, exprp, items[item]);
+                condp = condp ? new AstOr{binp->fileline(), condp, itemCondp} : itemCondp;
+            }
+            emitConvHitIf(coverpointp, binp, cpVarp,
+                          cnum(binp->fileline(), static_cast<uint32_t>(idx++)), condp);
+        }
+        namerStmts.push_back(makeNamer(cpVarp, binp, static_cast<int64_t>(idx - first),
+                                       static_cast<uint32_t>(first)));
+        for (AstNodeExpr* itemp : items) VL_DO_DANGLING(pushDeletep(itemp), itemp);
+    }
+
     // Route a coverpoint through a VlCoverpoint member: emit the member, its sample()
     // increments, the constructor configuration (init + namers), and registration.
     void generateCoverpoint(AstCoverpoint* coverpointp, AstNodeExpr* exprp, int atLeastValue) {
@@ -2476,6 +2513,12 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                     = extractArrayValues(cbinp, realIntervalValue, unsupported);
                 if (unsupported) {  // bin ignored (COVERIGN emitted); reserve no slot
                     m_droppedBins[coverpointp].push_back(cbinp->name());
+                    continue;
+                }
+                const auto sized = m_realArraySizes.find(cbinp);
+                if (sized != m_realArraySizes.end()) {
+                    emitRealSizedArray(coverpointp, cbinp, cpVarp, exprp, values, sized->second,
+                                       namerStmts, idx);
                     continue;
                 }
                 namerStmts.push_back(makeNamer(cpVarp, cbinp, static_cast<int64_t>(values.size()),
