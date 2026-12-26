@@ -322,6 +322,35 @@ class RandomizeMarkVisitor final : public VNVisitor {
         ActiveSet visited;
         return !hierarchyReaches(m_constraintClassp, declClassp, visited);
     }
+    // The rand class handle variable returned by 'callp', if its function is pure, not virtual
+    // (IEEE 1800-2023 8.20) and made of that return statement only, else nullptr
+    AstVarRef* returnedRandHandlep(AstNodeFTaskRef* callp) const {
+        AstFunc* const funcp = VN_CAST(callp->taskp(), Func);
+        if (!funcp || !callp->isPure()) return nullptr;
+        AstVarRef* refp = nullptr;
+        int assignCount = 0;  // The result's initializer and its return statement
+        funcp->foreach([&](AstAssign* assignp) {
+            const AstVarRef* const lhsp = VN_CAST(assignp->lhsp(), VarRef);
+            if (!lhsp || lhsp->varp() != funcp->fvarp()) return;
+            refp = VN_CAST(assignp->rhsp(), VarRef);
+            ++assignCount;
+        });
+        if (assignCount > 2 || !refp || !refp->varp()->rand().isRandomizable()
+            || !VN_IS(refp->varp()->dtypep()->skipRefp(), ClassRefDType)) {
+            return nullptr;
+        }
+        const AstMethodCall* const methodCallp = VN_CAST(callp, MethodCall);
+        const AstClass* const classp
+            = methodCallp
+                  ? VN_AS(methodCallp->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp()
+                  : m_classp;
+        if (classp && classp->existsMember([&](const AstClass*, const AstNodeFTask* ftaskp) {
+                return ftaskp->isVirtual() && ftaskp->name() == funcp->name();
+            })) {
+            return nullptr;
+        }
+        return refp;
+    }
     void markMembers(const AstClass* nodep) {
         for (const AstClass* classp = nodep; classp;
              classp = classp->extendsp() ? classp->extendsp()->classp() : nullptr) {
@@ -842,6 +871,26 @@ class RandomizeMarkVisitor final : public VNVisitor {
     void visit(AstMemberRef* nodep) override {
         if (!m_constraintExprGenp) return;
         iterateChildrenConst(nodep);
+        // A leaf member read through a call that returns a rand class handle reads through that
+        // handle: the handle is state (IEEE 1800-2023 18.5.11), its object is randomized (18.4)
+        AstNodeFTaskRef* const callp = VN_CAST(nodep->fromp(), NodeFTaskRef);
+        if (callp && !callp->user1() && nodep->varp()->rand().isRandomizable()
+            && !handleClassp(nodep->varp())) {
+            if (AstVarRef* const handleRefp = returnedRandHandlep(callp)) {
+                AstNodeExpr* newp;
+                if (AstMethodCall* const methodCallp = VN_CAST(callp, MethodCall)) {
+                    newp
+                        = new AstMemberRef{callp->fileline(), methodCallp->fromp()->unlinkFrBack(),
+                                           handleRefp->varp()};
+                } else {
+                    newp = handleRefp->cloneTree(false);
+                    newp->fileline(callp->fileline());
+                }
+                callp->replaceWith(newp);
+                VL_DO_DANGLING(pushDeletep(callp), callp);
+                iterateConst(newp);
+            }
+        }
         const bool randObject = nodep->fromp()->user1() || VN_IS(nodep->fromp(), LambdaArgRef);
         const bool randMember = nodep->varp()->rand().isRandomizable();
         const bool inStdWith = m_inStdWith && m_stdRandCallp;
