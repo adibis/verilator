@@ -1678,6 +1678,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         iterate(zerop);
     }
     void handlePow(AstNodeBiop* nodep) {
+        // A base without random variables may be a constant expression, as (-1)
+        if (!nodep->lhsp()->user1()) V3Const::constifyEdit(nodep->lhsp());
         if (AstConst* const exponentp = VN_CAST(nodep->rhsp(), Const)) {
             FileLine* const fl = nodep->fileline();
             AstNodeExpr* const basep = nodep->lhsp();
@@ -1743,8 +1745,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 VL_DO_DANGLING(nodep->deleteTree(), nodep);
                 iterate(resultp);
             } else if (!expandNarrowPow(nodep)) {
-                nodep->v3warn(CONSTRAINTIGN,
-                              "Unsupported: Power (**) expression with non-2 base in constraint");
+                expandConstBasePow(nodep, basep);
             }
         } else if (!expandNarrowPow(nodep)) {
             nodep->v3warn(
@@ -1790,6 +1791,44 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         editSMT(nodep, nodep->lhsp(), nodep->rhsp(), nullptr, smtExpr + ")");
         return true;
+    }
+    // Constant base: for each set exponent bit multiply by the base's power b^(2^i), folded
+    // here; a negative exponent gives 1 for b == 1, the sign by parity for b == -1, else 0
+    // (IEEE 1800-2023 11.4.3, Table 11-4)
+    void expandConstBasePow(AstNodeBiop* nodep, const AstConst* basep) {
+        const int width = nodep->width();
+        const bool signedExp = VN_IS(nodep, PowSS) || VN_IS(nodep, PowUS);
+        const int valueBits = signedExp ? nodep->rhsp()->width() - 1 : nodep->rhsp()->width();
+        const auto bits
+            = [nodep](const V3Number& num) { return "#b" + num.displayed(nodep, "%b"); };
+        const V3Number one{nodep, width, 1};
+        V3Number power{nodep, width};
+        power.opAssignNonXZ(basep->num(), true);
+        const bool minusOne = VN_IS(nodep, PowSS) && power.isEqAllOnes();
+        std::string smtExpr = "(let ((__Vpow_e %r) (__Vpow_q0 " + bits(one) + ")) ";
+        int lets = 1;
+        for (int i = 0; i < valueBits; ++i) {
+            if (!power.isEqOne()) {
+                const std::string prev = "__Vpow_q" + std::to_string(lets - 1);
+                smtExpr += "(let ((__Vpow_q" + std::to_string(lets) + " (ite (= ((_ extract "
+                           + std::to_string(i) + " " + std::to_string(i)
+                           + ") __Vpow_e) #b1) (bvmul " + prev + " " + bits(power) + ") " + prev
+                           + "))) ";
+                ++lets;
+            }
+            const V3Number square{power};
+            power.opMul(square, square);
+        }
+        const std::string productp = "__Vpow_q" + std::to_string(lets - 1);
+        if (signedExp && !minusOne) {
+            const V3Number negPower{nodep, width, basep->num().isEqOne() ? 1U : 0U};
+            smtExpr += "(ite (= ((_ extract " + std::to_string(valueBits) + " "
+                       + std::to_string(valueBits) + ") __Vpow_e) #b1) " + bits(negPower) + " "
+                       + productp + ")";
+        } else {
+            smtExpr += productp;
+        }
+        editSMT(nodep, nullptr, nodep->rhsp(), nullptr, smtExpr + std::string(lets, ')'));
     }
     void visit(AstPow* nodep) override { handlePow(nodep); }
     void visit(AstPowSS* nodep) override { handlePow(nodep); }

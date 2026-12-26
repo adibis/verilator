@@ -40,6 +40,24 @@ class PowSolve;
   constraint c { b ** e == 8'd81; b > 1; e > 1; }
 endclass
 
+class PowConstWide;
+  rand int x;
+  rand int y;
+  rand int z;
+  rand int v;
+  rand int w;
+  rand int unsigned n;
+  rand int unsigned r;
+  constraint c {
+    x inside {[-40 : 40]};
+    y == (-1) ** x;
+    z == (-3) ** x;
+    v == 1 ** x;
+    w == 0 ** x;
+    r == 3 ** n;
+  }
+endclass
+
 class PowNested;
   rand bit [3:0] e, r;
   constraint c { r == e ** (e ** (e ** (e ** (e ** (e ** e))))); }
@@ -140,6 +158,41 @@ module t;
         seen[int'(pn.e)] = 1;
       end
       if (seen.size() < 4) `stop;
+    end
+    begin
+      automatic PowConstWide pw = new;
+      automatic int negs = 0;
+      automatic int ok;
+      repeat (40) begin
+        ok = pw.randomize();
+        `checkd(ok, 1);
+        `checkd(pw.y, (-1) ** pw.x);
+        `checkd(pw.z, (-3) ** pw.x);
+        `checkd(pw.v, 1);
+        `checkd(pw.w, 0 ** pw.x);
+        `checkd(pw.r, 3 ** pw.n);
+        if (pw.x < 0) negs++;
+      end
+      if (negs == 0) `stop;
+      // Negative exponents (IEEE 1800-2023 Table 11-4)
+      ok = pw.randomize() with {x == -3;};
+      `checkd(ok, 1);
+      `checkd(pw.y, -1);
+      `checkd(pw.z, 0);
+      `checkd(pw.w, 0);
+      ok = pw.randomize() with {x == -2;};
+      `checkd(ok, 1);
+      `checkd(pw.y, 1);
+      ok = pw.randomize() with {
+        x == 3;
+        n == 20;
+      };
+      `checkd(ok, 1);
+      `checkd(pw.z, -27);
+      `checkd(pw.r, 32'd3486784401);
+      ok = pw.randomize() with {z == 81;};
+      `checkd(ok, 1);
+      `checkd(pw.x, 4);
     end
     $write("*-* All Finished *-*\n");
     $finish;
