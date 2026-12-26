@@ -1,0 +1,26 @@
+%Error: t/t_covergroup_item_dup_bad.v:13:9: Duplicate declaration of coverpoint: 'c1'
+   13 |     c1: coverpoint b;   
+      |         ^~~~~~~~~~
+        t/t_covergroup_item_dup_bad.v:12:9: ... Location of original declaration
+   12 |     c1: coverpoint a;
+      |         ^~~~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_covergroup_item_dup_bad.v:15:8: Duplicate declaration of coverpoint: 'a'
+   15 |     a: coverpoint b;   
+      |        ^~~~~~~~~~
+        t/t_covergroup_item_dup_bad.v:14:5: ... Location of original declaration
+   14 |     coverpoint a;
+      |     ^~~~~~~~~~
+%Error: t/t_covergroup_item_dup_bad.v:17:8: Duplicate declaration of cross: 'x'
+   17 |     x: cross a, c1;   
+      |        ^~~~~
+        t/t_covergroup_item_dup_bad.v:16:8: ... Location of original declaration
+   16 |     x: cross c1, a;
+      |        ^~~~~
+%Error: t/t_covergroup_item_dup_bad.v:18:9: Duplicate declaration of cross: 'c1'
+   18 |     c1: cross a, c1;   
+      |         ^~~~~
+        t/t_covergroup_item_dup_bad.v:12:9: ... Location of original declaration
+   12 |     c1: coverpoint a;
+      |         ^~~~~~~~~~
+%Error: Exiting due to

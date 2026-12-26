@@ -1542,10 +1542,25 @@ class LinkParseVisitor final : public VNVisitor {
         VL_RESTORER(m_coverpointNum);
         VL_RESTORER_CLEAR(m_coverpoints);
         m_coverpointNum = 0;
-        for (const AstNode* const declp : newFuncp->declspList()) {
-            if (const AstCoverpoint* const pointp = VN_CAST(declp, Coverpoint)) {
-                m_coverpoints.emplace(coverpointName(pointp), pointp);
+        // Coverpoints and crosses share their covergroup's name space (IEEE 1800-2023 19.5)
+        std::unordered_map<string, const AstNode*> items;
+        for (AstNode* const declp : newFuncp->declspList()) {
+            const AstCoverpoint* const pointp = VN_CAST(declp, Coverpoint);
+            if (!pointp && !VN_IS(declp, CoverCross)) continue;
+            const string name = pointp ? coverpointName(pointp) : declp->name();
+            const auto pair = items.emplace(name, declp);
+            if (!pair.second && !name.empty()) {
+                const AstNode* const firstp = pair.first->second;
+                declp->v3error("Duplicate declaration of "
+                               << (pointp ? "coverpoint" : "cross") << ": "
+                               << AstNode::prettyNameQ(name) << '\n'
+                               << declp->warnContextPrimary() << '\n'
+                               << firstp->warnOther() << "... Location of original declaration\n"
+                               << firstp->warnContextSecondary());
+                VL_DO_DANGLING(pushDeletep(declp->unlinkFrBack()), declp);
+                continue;
             }
+            if (pointp) m_coverpoints.emplace(name, pointp);
         }
         nodep->replaceWith(cgClassp);
         VL_DO_DANGLING(nodep->deleteTree(), nodep);
