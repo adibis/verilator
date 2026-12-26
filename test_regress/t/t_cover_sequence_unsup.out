@@ -21,16 +21,22 @@
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:33:21: Ignoring unsupported: cover sequence with this ranged cycle delay
    33 |   cover sequence (a ##[1:2] b [*2]);
       |                     ^~
-%Warning-COVERIGN: t/t_cover_sequence_unsup.v:36:21: Ignoring unsupported: cover sequence with a goto repetition
-   36 |   cover sequence (a [-> 2]);
-      |                     ^~~
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:37:21: Ignoring unsupported: cover sequence with a goto repetition
-   37 |   cover sequence (a [-> 2: 3]);
+   37 |   cover sequence (a [-> 2] ##1 b);
       |                     ^~~
-%Warning-COVERIGN: t/t_cover_sequence_unsup.v:40:30: Ignoring unsupported: cover sequence with this ranged cycle delay
-   40 |   cover sequence ((a [*1:2]) ##[1:258] b);
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:38:38: Ignoring unsupported: cover sequence with a goto repetition
+   38 |   cover sequence ((a [* 1: 2]) ##1 b [-> 1]);
+      |                                      ^~~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:39:34: Ignoring unsupported: cover sequence with a goto repetition
+   39 |   cover sequence (c throughout b [-> 1]);
+      |                                  ^~~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:40:21: Ignoring unsupported: cover sequence with a goto repetition
+   40 |   cover sequence (b [-> 1] and c);
+      |                     ^~~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:43:30: Ignoring unsupported: cover sequence with this ranged cycle delay
+   43 |   cover sequence ((a [*1:2]) ##[1:258] b);
       |                              ^~
-%Warning-COVERIGN: t/t_cover_sequence_unsup.v:41:30: Ignoring unsupported: cover sequence with this ranged cycle delay
-   41 |   cover sequence ((a [*1:2]) ##[1:3] b);
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:44:30: Ignoring unsupported: cover sequence with this ranged cycle delay
+   44 |   cover sequence ((a [*1:2]) ##[1:3] b);
       |                              ^~
 %Error: Exiting due to

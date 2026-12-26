@@ -22,6 +22,9 @@ module t (
   sequence s_or;
     @(posedge clk) (a ##1 b) or (a ##2 b);
   endsequence
+  sequence s_goto;
+    @(posedge clk) a [-> 2];
+  endsequence
   // verilog_format: on
 
   // Legal: p is never asserted, so s_ref stays referenced outside any
@@ -32,5 +35,6 @@ module t (
 
   initial begin
     @s_or;
+    @s_goto;
   end
 endmodule

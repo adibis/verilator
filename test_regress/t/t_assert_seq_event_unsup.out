@@ -2,6 +2,9 @@
    23 |     @(posedge clk) (a ##1 b) or (a ##2 b);
       |                              ^~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_assert_seq_event_unsup.v:26:22: Unsupported: sequence used as an event control with a goto repetition
+   26 |     @(posedge clk) a [-> 2];
+      |                      ^~~
 %Error-UNSUPPORTED: t/t_assert_seq_event_unsup.v:16:12: Unsupported: sequence referenced outside assertion property
                                                       : ... note: In instance 't'
    16 |   sequence s_ref;

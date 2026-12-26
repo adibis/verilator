@@ -905,30 +905,56 @@ class SvaNfaBuilder final {
         return {currentp, propp, {}};
     }
 
-    BuildResult buildGotoRep(AstSGotoRep* repp, SvaStateVertex* entryVtxp) {
+    // True if two threads can reach vtxp on one tick, as a vertex before it joins paths
+    static bool threadsMayJoin(const SvaStateVertex* vtxp) {
+        if (vtxp->inEdges().size() > 1) return true;
+        for (const V3GraphEdge& edger : vtxp->inEdges()) {
+            if (threadsMayJoin(static_cast<const SvaTransEdge&>(edger).fromVtxp())) return true;
+        }
+        return false;
+    }
+
+    BuildResult buildGotoRep(AstSGotoRep* repp, SvaStateVertex* entryVtxp, bool isTopLevelStep) {
         FileLine* const flp = repp->fileline();
         AstNodeExpr* const exprp = repp->exprp();
         const unsigned minN = getConstUInt(repp->countp());
         if (minN == 0) return BuildResult::fail();
         const bool hasMax = repp->maxCountp() != nullptr;
         const unsigned maxN = hasMax ? getConstUInt(repp->maxCountp()) : minN;
-        if (m_isCoverSeq) {
-            // Several attempts may coalesce in the one-bit wait vertex before reaching the ring,
-            // so a cover sequence action block could run too few times.
+        // A cover sequence counts the waiting attempts only where the repetition ends the
+        // sequence outside a throughout and each attempt enters it on one thread
+        if (m_isCoverSeq
+            && (m_isSeqEvent || !isTopLevelStep || m_inSequencePrefix
+                || !m_temporalGuardStack.empty() || threadsMayJoin(entryVtxp))) {
             warnEndpointUnsupported(flp, "a goto repetition");
             return BuildResult::failWithError();
         }
 
         AstVar* const hoistVarp = tryHoistSampled(exprp, flp, 2);
 
-        // The first guardedEdge is the ##1 before waiting for a match. In the wait state, false
-        // takes the clocked self-loop, while true takes the zero-delay guardedLink on that tick.
-        SvaStateVertex* const waitVtxp = scopedCreateVertex();
-        guardedEdge(entryVtxp, waitVtxp);
-        guardedEdge(waitVtxp, waitVtxp,
-                    new AstLogNot{flp, sampledRefOrClone(hoistVarp, exprp, flp)});
-        SvaStateVertex* currentp = scopedCreateVertex();
-        guardedLink(waitVtxp, currentp, sampledRefOrClone(hoistVarp, exprp, flp));
+        SvaStateVertex* currentp;
+        if (m_isCoverSeq) {
+            // A one-slot ring counts the attempts waiting together. The first occurrence may be
+            // on the entry tick (IEEE 1800-2023 16.9.2)
+            SvaStateVertex* const waitRingp = scopedCreateVertex();
+            waitRingp->m_delayRingSize = 1;
+            currentp = scopedCreateVertex();
+            for (SvaStateVertex* const fromp : {entryVtxp, waitRingp}) {
+                guardedLink(fromp, waitRingp,
+                            new AstLogNot{flp, sampledRefOrClone(hoistVarp, exprp, flp)});
+                guardedLink(fromp, currentp, sampledRefOrClone(hoistVarp, exprp, flp));
+            }
+        } else {
+            // The first guardedEdge is the ##1 before waiting for a match. In the wait state,
+            // false takes the clocked self-loop, while true takes the zero-delay guardedLink on
+            // that tick.
+            SvaStateVertex* const waitVtxp = scopedCreateVertex();
+            guardedEdge(entryVtxp, waitVtxp);
+            guardedEdge(waitVtxp, waitVtxp,
+                        new AstLogNot{flp, sampledRefOrClone(hoistVarp, exprp, flp)});
+            currentp = scopedCreateVertex();
+            guardedLink(waitVtxp, currentp, sampledRefOrClone(hoistVarp, exprp, flp));
+        }
 
         if (minN > 1) {
             SvaStateVertex* const ringVtxp = addDelayChain(
@@ -1645,7 +1671,7 @@ public:
             return buildPropAlways(alwaysp, entryVtxp, isTopLevelStep);
         }
         if (AstSGotoRep* const repp = VN_CAST(nodep, SGotoRep)) {
-            return buildGotoRep(repp, entryVtxp);
+            return buildGotoRep(repp, entryVtxp, isTopLevelStep);
         }
         if (AstSThroughout* const throughoutp = VN_CAST(nodep, SThroughout)) {
             return buildThroughout(throughoutp, entryVtxp, isTopLevelStep, wantBoolLeaf);

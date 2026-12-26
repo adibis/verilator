@@ -32,9 +32,12 @@ module t (
   cover sequence ((a ##[1:2] b) ##1 c);
   cover sequence (a ##[1:2] b [*2]);
 
-  // Goto repetition coalesces multiple live attempts into one NFA state.
-  cover sequence (a [-> 2]);
-  cover sequence (a [-> 2: 3]);
+  // A goto repetition followed by a later step, entered by merged threads, under a throughout,
+  // or as an operand.
+  cover sequence (a [-> 2] ##1 b);
+  cover sequence ((a [* 1: 2]) ##1 b [-> 1]);
+  cover sequence (c throughout b [-> 1]);
+  cover sequence (b [-> 1] and c);
 
   // Simultaneous prefix endpoints are not preserved by concatenation.
   cover sequence ((a [*1:2]) ##[1:258] b);

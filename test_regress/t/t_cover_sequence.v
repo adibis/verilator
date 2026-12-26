@@ -112,6 +112,35 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // A goto repetition matches at the Nth occurrence, the first possibly on the start tick
+  // (IEEE 1800-2023 16.9.2), for every waiting attempt. With ga at 40 and 42 and gb at 41 to 43,
+  // the attempt at 40 matches at 42. With gd at 43 to 45 and gc at 45, the attempts at 43 to 45
+  // all match at 45, the one at 45 on its start tick; with gf at 45 and 47 they match at 47,
+  // and with gh at 45, 47 and 48 at 47 and 48.
+  wire ga = cyc == 40 || cyc == 42;
+  wire gb = cyc >= 41 && cyc <= 43;
+  wire gd = cyc >= 43 && cyc <= 45;
+  wire gc = cyc == 45;
+  wire gf = cyc == 45 || cyc == 47;
+  wire gh = cyc == 45 || cyc == 47 || cyc == 48;
+  int hit_goto = 0;
+  int hit_goto_together = 0;
+  int hit_goto_first_tick = 0;
+  int hit_goto_2 = 0;
+  int hit_goto_range = 0;
+  cover sequence (ga ##1 gb [-> 2]) hit_goto++;
+  cover sequence (gd ##0 gc [-> 1]) hit_goto_together++;
+  cover sequence ((cyc == 45) ##0 gc [-> 1]) hit_goto_first_tick++;
+  cover sequence (gd ##0 gf [-> 2]) hit_goto_2++;
+  cover sequence (gd ##0 gh [-> 2: 3]) hit_goto_range++;
+  final begin
+    `checkd(hit_goto, 1);
+    `checkd(hit_goto_together, 3);
+    `checkd(hit_goto_first_tick, 1);
+    `checkd(hit_goto_2, 3);
+    `checkd(hit_goto_range, 6);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);
