@@ -150,6 +150,23 @@ module t;
     end
     if (ok != 'b111) $stop;
 
+    // randomize() with arguments in an array locator method's with clause runs per element
+    begin
+      automatic Bar locBar = new;
+      automatic int q[$] = '{1, 2, 3};
+      automatic int found[$];
+      automatic bit changed = 0;
+      locBar.zero = 1000;
+      for (int i = 0; i < 20; i++) begin
+        locBar.one = 2000;
+        found = q.find(e) with (locBar.randomize(one) != 0 && e > 1);
+        if (found.size() != 2) $stop;
+        if (locBar.zero != 1000) $stop;
+        if (locBar.one != 2000) changed = 1;
+      end
+      if (!changed) $stop;
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

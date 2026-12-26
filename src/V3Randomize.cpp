@@ -258,8 +258,16 @@ class RandomizeMarkVisitor final : public VNVisitor {
     std::set<AstNodeVarRef*> m_staticRefs;  // References to static variables under `with` clauses
     AstWith* m_withp = nullptr;  // Current 'with' constraint node
     const AstClass* m_constraintClassp = nullptr;  // Class of the current class constraint
+    bool m_inArrayWith = false;  // Under an array method that has a 'with' clause
 
     // METHODS
+    // Whether stmtp makes a call that is neither callp nor made within it
+    static bool hasOtherCall(AstNode* stmtp, AstNode* callp) {
+        int calls = 0;
+        stmtp->foreach([&](const AstNodeFTaskRef*) { ++calls; });
+        callp->foreach([&](const AstNodeFTaskRef*) { --calls; });
+        return calls > 0;
+    }
     // Mark all rand variables in IS_RANDOMIZED_GLOBAL classes as globalConstrained
     void markGlobalConstrainedVars(AstClass* classp) {
         for (const AstClass* cp = classp; cp;
@@ -769,6 +777,13 @@ class RandomizeMarkVisitor final : public VNVisitor {
             }
             return;
         }
+        // The arguments set rand modes for the whole statement, where other calls see them
+        if (m_inArrayWith && nodep->argsp() && !VN_IS(nodep->argsp()->exprp(), Const)
+            && hasOtherCall(m_stmtp, nodep)) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: randomize() with arguments in an array"
+                                         " method's 'with' clause, in a statement with other"
+                                         " calls");
+        }
         for (AstArg* const argp : nodep->argspList()) {
             // randomize(null): handle before IS_RANDOMIZED_INLINE so the
             // check-only path does not allocate unused __Vrandmode slots.
@@ -892,6 +907,11 @@ class RandomizeMarkVisitor final : public VNVisitor {
         m_inStdWith = false;
     }
 
+    void visit(AstCMethodHard* nodep) override {
+        VL_RESTORER(m_inArrayWith);
+        if (nodep->withp()) m_inArrayWith = true;
+        visit(static_cast<AstNodeExpr*>(nodep));
+    }
     void visit(AstNodeExpr* nodep) override {
         iterateChildrenConst(nodep);
         if (!m_constraintExprGenp && !m_inStdWith) return;
@@ -954,6 +974,7 @@ class CaptureVisitor final : public VNVisitor {
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
     const bool m_randomizesThis;  // True for randomize() in class method
+    bool m_inWith = false;  // Under a 'with' clause of the captured expression
 
     // METHODS
 
@@ -1165,6 +1186,20 @@ class CaptureVisitor final : public VNVisitor {
         nodep->replaceWith(taskRefp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
         m_ignore.emplace(taskRefp);
+    }
+    void visit(AstWith* nodep) override {
+        VL_RESTORER(m_inWith);
+        m_inWith = true;
+        iterateChildren(nodep);
+    }
+    void visit(AstLambdaArgRef* nodep) override {
+        // Outside the expression's own 'with' clauses it is the item of an array method around
+        // the call, which is not captured
+        if (!m_inWith) {
+            nodep->v3warn(E_UNSUPPORTED, "Unsupported: Inline constraint referencing the item"
+                                         " of an enclosing array method");
+        }
+        visit(static_cast<AstNodeExpr*>(nodep));
     }
     void visit(AstNodeExpr* nodep) override {
         iterateChildren(nodep);

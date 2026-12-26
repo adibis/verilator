@@ -1,0 +1,12 @@
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:24:31: Unsupported: randomize() with arguments in an array method's 'with' clause, in a statement with other calls
+                                                         : ... note: In instance 't'
+   24 |     found = q.find(e) with (c.randomize(y) != 0 && c.get() > e);
+      |                               ^~~~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:21:54: Unsupported: Inline constraint referencing the item of an enclosing array method
+   21 |     found = q.find(e) with (c.randomize() with {x == e;} != 0);
+      |                                                      ^
+%Error-UNSUPPORTED: t/t_randomize_with_item_unsup.v:22:55: Unsupported: Inline constraint referencing the item of an enclosing array method
+   22 |     found = q.find(e) with (c.randomize(y) with {y == e;} != 0);
+      |                                                       ^
+%Error: Exiting due to

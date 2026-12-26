@@ -3985,6 +3985,11 @@ class LinkDotResolveVisitor final : public VNVisitor {
     bool randTargetUnresolved() const {
         return m_statep->forPrimary() && m_currentWithp && m_randMethodCallp && !m_randSymp;
     }
+    // Whether withp is the inline constraint of a randomize() call
+    static bool isRandomizeWith(const AstWith* withp) {
+        const AstNodeFTaskRef* const callp = VN_CAST(withp->backp(), NodeFTaskRef);
+        return callp && callp->name() == "randomize";
+    }
     // Is 'nodep', found in a class, read through an object (member variable or method)?
     static bool isObjectMember(const AstNode* nodep) {
         if (const AstVar* const varp = VN_CAST(nodep, Var)) return !varp->isParam();
@@ -5881,10 +5886,14 @@ class LinkDotResolveVisitor final : public VNVisitor {
         VL_RESTORER_COPY(m_ds);
         VL_RESTORER(m_randSymp);
         VL_RESTORER(m_randMethodCallp);
+        VL_RESTORER(m_currentWithp);
         {
             m_ds.init(m_curSymp);
             if (nodep->name() == "randomize" && (nodep->argsp() || nodep->withp())) {
                 m_randMethodCallp = nodep;
+                // The 'with' clause of an enclosing array method does not scope this call's
+                // arguments
+                if (m_currentWithp && !isRandomizeWith(m_currentWithp)) m_currentWithp = nullptr;
                 const AstNodeDType* fromDtp = nodep->fromp()->dtypep();
                 if (!fromDtp) {
                     if (const AstNodeVarRef* const varRefp = VN_CAST(nodep->fromp(), NodeVarRef)) {
