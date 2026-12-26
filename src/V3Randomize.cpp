@@ -2335,16 +2335,28 @@ class RandomizeVisitor final : public VNVisitor {
         AstNodeStmt* setStmtsp = nullptr;
         AstNodeStmt* restoreStmtsp = nullptr;
         AstMethodCall* const callp = VN_CAST(nodep, MethodCall);
+        // A $monitor or $strobe argument is evaluated again later, away from its statement, so
+        // there the save and restore go in a function of the module, called with the object
+        const AstDisplay* const dispp = VN_CAST(m_stmtp, Display);
+        const bool inFunc = callp && nodep->argsp() && !nodep->withp() && VN_IS(m_modp, Module)
+                            && dispp
+                            && (dispp->displayType() == VDisplayType::DT_MONITOR
+                                || dispp->displayType() == VDisplayType::DT_STROBE);
         // A call without a result, a call whose expression later passes copy, and a call in a
         // continuous assignment keep the save and restore around the whole statement
         const bool aroundStmt
-            = VN_IS(nodep, TaskRef) || !m_stmtp || m_inCopiedExpr || m_inContAssign;
+            = !inFunc && (VN_IS(nodep, TaskRef) || !m_stmtp || m_inCopiedExpr || m_inContAssign);
         AstVar* objVarp = nullptr;  // The object, evaluated once
         if (callp && nodep->argsp() && !aroundStmt) {
             objVarp = new AstVar{callp->fromp()->fileline(), VVarType::BLOCKTEMP,
                                  m_modeUniqueNames.get("obj"), callp->fromp()->dtypep()};
             objVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
-            tmpVarps = objVarp;
+            if (inFunc) {
+                objVarp->funcLocal(true);
+                objVarp->direction(VDirection::INPUT);
+            } else {
+                tmpVarps = objVarp;
+            }
         }
         for (AstArg* const argp : nodep->argspList()) {
             AstNodeExpr* exprp = argp->exprp();
@@ -2404,6 +2416,39 @@ class RandomizeVisitor final : public VNVisitor {
         }
         if (tmpVarps) {  // Save, set and restore the rand_mode arrays around the call
             UASSERT_OBJ(storeStmtsp && setStmtsp && restoreStmtsp, nodep, "Should have stmts");
+            if (inFunc) {
+                FileLine* const fl = nodep->fileline();
+                AstFunc* const funcp
+                    = new AstFunc{fl, m_modeUniqueNames.get("randomize_args"), nodep->dtypep()};
+                funcp->classMethod(true);
+                funcp->isStatic(true);
+                funcp->addDeclsp(objVarp);
+                for (AstVar* const varp : VNList<AstVar>{tmpVarps}) varp->funcLocal(true);
+                funcp->addDeclsp(tmpVarps);
+                AstNodeExpr* const objExprp = callp->fromp()->unlinkFrBack();
+                callp->fromp(new AstVarRef{fl, objVarp, VAccess::READ});
+                VNRelinker relinker;
+                nodep->unlinkFrBack(&relinker);
+                // This if guards a null object; user4 stops a second guard
+                nodep->user4(true);
+                AstVar* const fvarp = funcp->fvarp();
+                storeStmtsp->addNext(setStmtsp);
+                storeStmtsp->addNext(
+                    new AstIf{fl,
+                              new AstNeq{fl, new AstVarRef{fl, objVarp, VAccess::READ},
+                                         new AstConst{fl, AstConst::Null{}}},
+                              new AstAssign{fl, new AstVarRef{fl, fvarp, VAccess::WRITE}, nodep},
+                              new AstAssign{fl, new AstVarRef{fl, fvarp, VAccess::WRITE},
+                                            new AstConst{fl, 0}}});
+                storeStmtsp->addNext(restoreStmtsp);
+                funcp->addStmtsp(storeStmtsp);
+                m_modp->addStmtsp(funcp);
+                AstFuncRef* const funcRefp
+                    = new AstFuncRef{fl, funcp, new AstArg{fl, "", objExprp}};
+                funcRefp->dtypeFrom(funcp->dtypep());
+                relinker.relink(funcRefp);
+                return;
+            }
             if (objVarp) {
                 FileLine* const fl = callp->fromp()->fileline();
                 AstNodeStmt* const objAssignp
