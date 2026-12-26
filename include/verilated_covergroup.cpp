@@ -2383,6 +2383,12 @@ void VlCovergroupType::retire(VlCovergroupInst* instp) {
 #endif
 }
 
+void VlCovergroupType::countsZeroed() {
+    for (const auto& instp : m_insts) {
+        for (const auto& itemp : instp->m_items) itemp->countsZeroed();
+    }
+}
+
 uint32_t VlCovergroupType::liveInstanceCount() const {
     uint32_t live = 0;
     // Under VM_COVERAGE m_insts also holds retained (dead) nodes; otherwise
@@ -2485,6 +2491,10 @@ double VlCovRegistry::typeCoverage(const char* typeName, IData typeWeight, bool 
                                    VlFileLineDebug fileline) {
     // Also for a type never instantiated, whose node then remembers type_option.weight
     return findOrCreateType(typeName)->coverage(typeWeight, mergeInstances, fileline);
+}
+
+void VlCovRegistry::countsZeroed() {
+    for (const auto& typep : m_types) typep->countsZeroed();
 }
 
 // A covergroup object can outlive the registry: models must be destroyed before

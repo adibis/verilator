@@ -490,6 +490,7 @@ public:
         covered = m_atLeast ? m_numCovered : total;
     }
     void mergeInto(VlCovMergedItems& items) const override;
+    void countsZeroed() override { m_numCovered = 0; }
 };
 
 //=============================================================================
@@ -803,6 +804,8 @@ public:
     /// is the item's get_coverage() with type_option.merge_instances (IEEE 1800-2023 19.11.3),
     /// in 0..100.  The bins of the instances that have died count if the type may merge them.
     double mergedCoverage(const std::string& name) const;
+    // The coverage database zeroed the bin counts of every instance
+    void countsZeroed();
 
     // ---- introspection ----
     // Test and debug only; generated code never calls these, and SV reaches them
@@ -856,6 +859,8 @@ public:
     /// mergeInstances its type_option.merge_instances.
     double typeCoverage(const char* typeName, IData typeWeight, bool mergeInstances,
                         VlFileLineDebug fileline);
+    /// The coverage database zeroed every bin count registered with it
+    void countsZeroed();
 
     // ---- introspection (see VlCovergroupType) ----
     // typeName is the obfuscated generated name, so a test using these under

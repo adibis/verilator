@@ -27,6 +27,7 @@
 
 #include "verilated.h"
 #include "verilated_cov_key.h"
+#include "verilated_covergroup.h"
 
 #include <deque>
 #include <fstream>
@@ -278,6 +279,9 @@ public:
         Verilated::quiesce();
         const VerilatedLockGuard lock{m_mutex};
         for (const VerilatedCovImpItem* const itemp : m_items) itemp->zero();
+        // Covergroup items that count their covered bins as they are hit must count anew
+        VlCovRegistry* const registryp = m_contextp->covergroupRegistryp();
+        registryp->countsZeroed();
     }
 
     // We assume there's always call to i/f/p in that order

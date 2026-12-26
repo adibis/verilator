@@ -112,6 +112,8 @@ public:
     /// Merge this item's coverable bins into its entry in 'items', the covergroup type's
     /// items merged over the instances
     virtual void mergeInto(VlCovMergedItems& items) const = 0;
+    /// The coverage database zeroed the bin counts this item registered with it
+    virtual void countsZeroed() {}
 };
 
 #endif  // Guard

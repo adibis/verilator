@@ -1,0 +1,37 @@
+t.cg.cp_a.auto_0: 1
+t.cg.cp_a.auto_1: 1
+t.cg.cp_a.auto_2: 0
+t.cg.cp_a.auto_3: 0
+t.cg.cp_b.auto_0: 0
+t.cg.cp_b.auto_1: 0
+t.cg.cp_b.auto_2: 1
+t.cg.cp_b.auto_3: 1
+t.cg.x.<auto_0,auto_0> [cross]: 0
+t.cg.x.<auto_0,auto_1> [cross]: 0
+t.cg.x.<auto_0,auto_2> [cross]: 0
+t.cg.x.<auto_0,auto_3> [cross]: 1
+t.cg.x.<auto_1,auto_0> [cross]: 0
+t.cg.x.<auto_1,auto_1> [cross]: 0
+t.cg.x.<auto_1,auto_2> [cross]: 1
+t.cg.x.<auto_1,auto_3> [cross]: 0
+t.cg.x.<auto_2,auto_0> [cross]: 0
+t.cg.x.<auto_2,auto_1> [cross]: 0
+t.cg.x.<auto_2,auto_2> [cross]: 0
+t.cg.x.<auto_2,auto_3> [cross]: 0
+t.cg.x.<auto_3,auto_0> [cross]: 0
+t.cg.x.<auto_3,auto_1> [cross]: 0
+t.cg.x.<auto_3,auto_2> [cross]: 0
+t.cg.x.<auto_3,auto_3> [cross]: 0
+t.cg.y.<auto_1,auto_0> [cross]: 0
+t.cg.y.<auto_1,auto_1> [cross]: 0
+t.cg.y.<auto_1,auto_2> [cross]: 1
+t.cg.y.<auto_1,auto_3> [cross]: 0
+t.cg.y.<auto_2,auto_0> [cross]: 0
+t.cg.y.<auto_2,auto_1> [cross]: 0
+t.cg.y.<auto_2,auto_2> [cross]: 0
+t.cg.y.<auto_2,auto_3> [cross]: 0
+t.cg.y.<auto_3,auto_0> [cross]: 0
+t.cg.y.<auto_3,auto_1> [cross]: 0
+t.cg.y.<auto_3,auto_2> [cross]: 0
+t.cg.y.<auto_3,auto_3> [cross]: 0
+t.cg.y.lo [cross]: 1
