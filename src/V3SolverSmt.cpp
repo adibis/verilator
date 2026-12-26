@@ -3684,8 +3684,12 @@ class SolverSmtLowering final : public V3SolverLowering {
         }
         AstNodeExpr* const rand64p = new AstRand{fl, nullptr, false};
         rand64p->dtypeSetUInt64();
+        AstNodeExpr* const modp = new AstModDiv{fl, rand64p, rangeSzp};
+        // A C cast holds at most 64 bits, so a wider expression takes the offset extended
         AstNodeExpr* const offsetp
-            = new AstCCast{fl, new AstModDiv{fl, rand64p, rangeSzp}, distWidth};
+            = distWidth > VL_QUADSIZE
+                  ? static_cast<AstNodeExpr*>(new AstExtend{fl, modp, distWidth})
+                  : new AstCCast{fl, modp, distWidth};
         AstNodeExpr* const valuep = new AstAdd{fl, irp->lhsp()->cloneTreePure(false), offsetp};
         AstNodeExpr* const eqp = new AstEq{fl, distExprCopyp, valuep};
         eqp->user1(true);

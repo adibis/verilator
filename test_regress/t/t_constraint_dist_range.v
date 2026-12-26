@@ -113,6 +113,20 @@ class DistUnboundedEach;
   }
 endclass
 
+// Items wider than 64 bits: the range is drawn at their width
+//   x dist {100 := 1, [-2:2] :/ 1}  ->  100: 50%,  -2..2: 50%
+class DistWide;
+  rand bit signed [63:0] x;
+  // verilator lint_off WIDTHEXPAND
+  constraint c {
+    x dist {
+      65'sd100 := 1,
+      [-65'sd2 : 65'sd2] :/ 1
+    };
+  }
+  // verilator lint_on WIDTHEXPAND
+endclass
+
 module t;
   parameter int N = 2000;  // randomize() calls per test
   parameter int TOL_PCT = 30;  // +-% tolerance on expected counts
@@ -278,6 +292,25 @@ module t;
         if (obj.x <= 31) cnt_low++;
       end
       `check_tol(cnt_low, N / 4)
+    end
+
+    // --- Items wider than 64 bits ---
+    // The single value gets half the samples, and every value of the range is drawn
+    begin
+      automatic DistWide obj = new();
+      automatic int cnt_single = 0;
+      int seen[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x == 100) cnt_single++;
+        else begin
+          `check_range(obj.x, -2, 2);
+          seen[int'(obj.x)] = 1;
+        end
+      end
+      `check_tol(cnt_single, N / 2)
+      `checkd(seen.size(), 5)
     end
 
     $write("*-* All Finished *-*\n");
