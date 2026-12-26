@@ -64,6 +64,7 @@ struct SvaVertexData final {
     AstNodeExpr* stateCountOverflowSigp = nullptr;  // Count overflow; OWNED during lowering
     std::vector<AstNodeExpr*> impliedGuardps;  // Guards holding whenever the vertex is active
     bool delayRingCounts = false;  // Ring slots hold cover-sequence match counts
+    bool delayRingShifts = false;  // Packed ring shifted one slot per tick, without index or head
     bool needsReg = false;  // True if vertex has incoming clocked edge
 };
 
@@ -1932,6 +1933,14 @@ class SvaNfaLowering final {
                          new AstConst{flp, AstConst::WidthedValue{}, 32, size - 1}};
     }
     static AstNodeExpr* delayRingOutputCount(FileLine* const flp, SvaStateVertex* const vtxp) {
+        if (vtxp->datap()->delayRingShifts) {
+            // The thread leaving the ring is in its top slot
+            AstVar* const ringp = vtxp->datap()->delayRingVarp;
+            return new AstExtend{
+                flp,
+                new AstSel{flp, new AstVarRef{flp, ringp, VAccess::READ}, ringp->width() - 1, 1},
+                32};
+        }
         AstVar* const idxp = vtxp->datap()->delayRingIdxVarp;
         const uint32_t size = vtxp->m_delayRingSize;
         AstNodeExpr* outgoingValidp
@@ -2086,13 +2095,27 @@ class SvaNfaLowering final {
                 = storesCounts ? incomingp->cloneTreePure(false)
                                : new AstExtend{c.flp, incomingp->cloneTreePure(false),
                                                m_u32DTypep->width()};
-            // Only this block accesses the storage. Other processes read the cached head, so
-            // the ring can be updated in place without an NBA shadow copy.
-            AstAssign* const writeIncomingp = new AstAssign{
-                c.flp,
-                delayRingSlot(c.flp, vtxp, new AstVarRef{c.flp, idxp, VAccess::READ},
-                              VAccess::WRITE),
-                incomingp};
+            const bool shifts = vtxp->datap()->delayRingShifts;
+            AstVar* const ringp = vtxp->datap()->delayRingVarp;
+            AstNodeStmt* writeIncomingp;
+            if (shifts) {
+                // ring <= {ring, incoming};
+                const int width = ringp->width();
+                AstNodeExpr* const shiftedp
+                    = new AstShiftL{c.flp, new AstVarRef{c.flp, ringp, VAccess::READ},
+                                    new AstConst{c.flp, AstConst::WidthedValue{}, 32, 1}, width};
+                writeIncomingp = new AstAssignDly{
+                    c.flp, new AstVarRef{c.flp, ringp, VAccess::WRITE},
+                    new AstOr{c.flp, shiftedp, new AstExtend{c.flp, incomingp, width}}};
+            } else {
+                // Only this block accesses the storage. Other processes read the cached head,
+                // so the ring can be updated in place without an NBA shadow copy.
+                writeIncomingp = new AstAssign{
+                    c.flp,
+                    delayRingSlot(c.flp, vtxp, new AstVarRef{c.flp, idxp, VAccess::READ},
+                                  VAccess::WRITE),
+                    incomingp};
+            }
             AstNodeStmt* updateBodyp = writeIncomingp;
             // live_count <= live_count - outgoing_count + incoming_count;
             AstNodeExpr* const outgoingp = delayRingOutputCount(c.flp, vtxp);
@@ -2109,27 +2132,32 @@ class SvaNfaLowering final {
             } else {
                 VL_DO_DANGLING(oldAfterOutgoingp->deleteTree(), oldAfterOutgoingp);
             }
-            // Cache the outgoing slot for the next index after the write. Reading after
-            // writing also handles one-slot rings and two-slot range rings without alias cases.
-            AstNodeExpr* nextHeadIdxp
-                = nextRingIndex(c.flp, new AstVarRef{c.flp, idxp, VAccess::READ}, size);
-            if (!vtxp->m_isFixedDelayRing) {
-                nextHeadIdxp = nextRingIndex(c.flp, nextHeadIdxp, size);
+            if (!shifts) {
+                // Cache the outgoing slot for the next index after the write. Reading after
+                // writing also handles one-slot rings and two-slot range rings without alias
+                // cases.
+                AstNodeExpr* nextHeadIdxp
+                    = nextRingIndex(c.flp, new AstVarRef{c.flp, idxp, VAccess::READ}, size);
+                if (!vtxp->m_isFixedDelayRing) {
+                    nextHeadIdxp = nextRingIndex(c.flp, nextHeadIdxp, size);
+                }
+                updateBodyp->addNext(new AstAssignDly{
+                    c.flp, new AstVarRef{c.flp, vtxp->datap()->delayRingHeadVarp, VAccess::WRITE},
+                    delayRingSlot(c.flp, vtxp, nextHeadIdxp)});
             }
             updateBodyp->addNext(new AstAssignDly{
-                c.flp, new AstVarRef{c.flp, vtxp->datap()->delayRingHeadVarp, VAccess::WRITE},
-                delayRingSlot(c.flp, vtxp, nextHeadIdxp)});
-            updateBodyp->addNext(new AstAssignDly{
                 c.flp, new AstVarRef{c.flp, liveCountVarp, VAccess::WRITE}, nextLiveCountp});
-            // wrapped <= wrapped || idx == size - 1;
-            updateBodyp->addNext(
-                new AstAssignDly{c.flp, new AstVarRef{c.flp, wrappedp, VAccess::WRITE},
-                                 new AstLogOr{c.flp, new AstVarRef{c.flp, wrappedp, VAccess::READ},
-                                              delayRingAtLastIndex(c.flp, idxp, size)}});
-            // idx <= next_idx;
-            updateBodyp->addNext(new AstAssignDly{
-                c.flp, new AstVarRef{c.flp, idxp, VAccess::WRITE},
-                nextRingIndex(c.flp, new AstVarRef{c.flp, idxp, VAccess::READ}, size)});
+            if (!shifts) {
+                // wrapped <= wrapped || idx == size - 1;
+                updateBodyp->addNext(new AstAssignDly{
+                    c.flp, new AstVarRef{c.flp, wrappedp, VAccess::WRITE},
+                    new AstLogOr{c.flp, new AstVarRef{c.flp, wrappedp, VAccess::READ},
+                                 delayRingAtLastIndex(c.flp, idxp, size)}});
+                // idx <= next_idx;
+                updateBodyp->addNext(new AstAssignDly{
+                    c.flp, new AstVarRef{c.flp, idxp, VAccess::WRITE},
+                    nextRingIndex(c.flp, new AstVarRef{c.flp, idxp, VAccess::READ}, size)});
+            }
             if (vtxp->m_delayRingAdvanceCondp) {
                 updateBodyp
                     = new AstIf{c.flp, sampledClone(vtxp->m_delayRingAdvanceCondp), updateBodyp};
@@ -2151,12 +2179,18 @@ class SvaNfaLowering final {
             AstAssignDly* const clearCountp
                 = new AstAssignDly{c.flp, new AstVarRef{c.flp, liveCountVarp, VAccess::WRITE},
                                    newTypedConstp(c.flp, liveCountVarp->dtypep(), 0)};
-            clearCountp->addNext(new AstAssignDly{c.flp,
-                                                  new AstVarRef{c.flp, wrappedp, VAccess::WRITE},
-                                                  new AstConst{c.flp, AstConst::BitFalse{}}});
-            clearCountp->addNext(new AstAssignDly{c.flp,
-                                                  new AstVarRef{c.flp, idxp, VAccess::WRITE},
-                                                  newTypedConstp(c.flp, idxp->dtypep(), 0)});
+            if (shifts) {
+                clearCountp->addNext(new AstAssignDly{c.flp,
+                                                      new AstVarRef{c.flp, ringp, VAccess::WRITE},
+                                                      newTypedConstp(c.flp, ringp->dtypep(), 0)});
+            } else {
+                clearCountp->addNext(
+                    new AstAssignDly{c.flp, new AstVarRef{c.flp, wrappedp, VAccess::WRITE},
+                                     new AstConst{c.flp, AstConst::BitFalse{}}});
+                clearCountp->addNext(new AstAssignDly{c.flp,
+                                                      new AstVarRef{c.flp, idxp, VAccess::WRITE},
+                                                      newTypedConstp(c.flp, idxp->dtypep(), 0)});
+            }
             updateBodyp = new AstIf{c.flp, clearCondp, clearCountp, updateBodyp};
 
             addStateAlways(c, updateBodyp, asyncDisable ? clearCountp->cloneTree(true) : nullptr);
@@ -2784,6 +2818,11 @@ public:
             if (vtx[i]->m_delayRingSize) {
                 const std::string base = baseName + "__d" + std::to_string(i);
                 const bool storesCounts = countMatches && ringNeedsMultiplicity[i];
+                // A packed ring that fits a machine word shifts one slot per tick; a wider one
+                // writes one indexed slot rather than moving them all. A range ring does not store
+                // the slot written this tick, so a one-slot range ring cannot shift.
+                const int width = vtx[i]->m_delayRingSize - (vtx[i]->m_isFixedDelayRing ? 0 : 1);
+                const bool shifts = !storesCounts && width >= 1 && width <= VL_QUADSIZE;
                 AstNodeDType* ringDTypep = nullptr;
                 if (storesCounts) {
                     // int unsigned ring [size];
@@ -2793,8 +2832,8 @@ public:
                     v3Global.rootp()->typeTablep()->addTypesp(ringDTypep);
                 } else {
                     // bit [size-1:0] ring;
-                    ringDTypep = m_modp->findBitDType(vtx[i]->m_delayRingSize,
-                                                      vtx[i]->m_delayRingSize, VSigning::UNSIGNED);
+                    const int bits = shifts ? width : vtx[i]->m_delayRingSize;
+                    ringDTypep = m_modp->findBitDType(bits, bits, VSigning::UNSIGNED);
                 }
                 AstVar* const ringp
                     = new AstVar{flp, VVarType::MODULETEMP, base + "_ring", ringDTypep};
@@ -2802,24 +2841,28 @@ public:
                 m_modp->addStmtsp(ringp);
                 vtx[i]->datap()->delayRingVarp = ringp;
                 vtx[i]->datap()->delayRingCounts = storesCounts;
-                AstVar* const headp
-                    = new AstVar{flp, VVarType::MODULETEMP, base + "_head",
-                                 storesCounts ? m_u32DTypep : m_modp->findBitDType()};
-                headp->lifetime(VLifetime::STATIC_EXPLICIT);
-                m_modp->addStmtsp(headp);
-                vtx[i]->datap()->delayRingHeadVarp = headp;
-                // int unsigned idx;
-                AstVar* const idxp
-                    = new AstVar{regFlp, VVarType::MODULETEMP, base + "_idx", m_u32DTypep};
-                idxp->lifetime(VLifetime::STATIC_EXPLICIT);
-                m_modp->addStmtsp(idxp);
-                vtx[i]->datap()->delayRingIdxVarp = idxp;
+                vtx[i]->datap()->delayRingShifts = shifts;
+                if (!shifts) {
+                    AstVar* const headp
+                        = new AstVar{flp, VVarType::MODULETEMP, base + "_head",
+                                     storesCounts ? m_u32DTypep : m_modp->findBitDType()};
+                    headp->lifetime(VLifetime::STATIC_EXPLICIT);
+                    m_modp->addStmtsp(headp);
+                    vtx[i]->datap()->delayRingHeadVarp = headp;
+                    // int unsigned idx;
+                    AstVar* const idxp
+                        = new AstVar{regFlp, VVarType::MODULETEMP, base + "_idx", m_u32DTypep};
+                    idxp->lifetime(VLifetime::STATIC_EXPLICIT);
+                    m_modp->addStmtsp(idxp);
+                    vtx[i]->datap()->delayRingIdxVarp = idxp;
+                }
                 // int unsigned live_count;
                 AstVar* const liveCountVarp
                     = new AstVar{regFlp, VVarType::MODULETEMP, base + "_liveCount", m_u32DTypep};
                 liveCountVarp->lifetime(VLifetime::STATIC_EXPLICIT);
                 m_modp->addStmtsp(liveCountVarp);
                 vtx[i]->datap()->delayRingLiveCountVarp = liveCountVarp;
+                if (shifts) continue;
                 AstVar* const wrappedp = new AstVar{regFlp, VVarType::MODULETEMP,
                                                     base + "_wrapped", m_modp->findBitDType()};
                 wrappedp->lifetime(VLifetime::STATIC_EXPLICIT);
