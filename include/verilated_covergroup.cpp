@@ -2184,6 +2184,8 @@ void VlCoverpointIf::lendWeight(const IData* weightp, VlFileLineDebug fileline) 
 }
 
 void VlCoverpointIf::unlendWeight() {
+    loadTypeWeight();
+    m_typeWeightp = nullptr;
     if (!m_weightp) return;
     loadWeight();
     m_weightp = nullptr;
@@ -2193,6 +2195,18 @@ void VlCoverpointIf::loadWeight() const {
     if (!m_weightp || *m_weightp == m_loadedWeight) return;
     m_loadedWeight = *m_weightp;
     m_weight = _vl_cov_load_weight("option.weight", m_loadedWeight, m_fileline);
+}
+
+void VlCoverpointIf::lendTypeWeight(const IData* typeWeightp) {
+    m_typeWeightp = typeWeightp;
+    m_loadedTypeWeight = *typeWeightp;
+    m_typeWeight = _vl_cov_load_weight("type_option.weight", m_loadedTypeWeight, m_fileline);
+}
+
+void VlCoverpointIf::loadTypeWeight() const {
+    if (!m_typeWeightp || *m_typeWeightp == m_loadedTypeWeight) return;
+    m_loadedTypeWeight = *m_typeWeightp;
+    m_typeWeight = _vl_cov_load_weight("type_option.weight", m_loadedTypeWeight, m_fileline);
 }
 
 double VlCoverpointIf::coverage() const {

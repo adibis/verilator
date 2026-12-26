@@ -313,6 +313,7 @@ class AstNodeFuncCovItem VL_NOT_FINAL : public AstNode {
     // Base class for functional coverage items (coverpoints, crosses)
     // @astgen ptr := m_instCoveragep : Optional[AstFunc]  // [V3Width] Its get_inst_coverage()
     // @astgen ptr := m_optionVarp : Optional[AstVar]  // Generated option struct member
+    // @astgen ptr := m_typeOptionVarp : Optional[AstVar]  // [V3Width] Static type_option member
 protected:
     string m_name;  // Item name
 
@@ -330,6 +331,8 @@ public:
     void instCoveragep(AstFunc* funcp) { m_instCoveragep = funcp; }
     AstVar* optionVarp() const { return m_optionVarp; }
     void optionVarp(AstVar* varp) { m_optionVarp = varp; }
+    AstVar* typeOptionVarp() const { return m_typeOptionVarp; }
+    void typeOptionVarp(AstVar* varp) { m_typeOptionVarp = varp; }
 };
 class AstNodeGen VL_NOT_FINAL : public AstNode {
     // Generate construct

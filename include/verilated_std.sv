@@ -292,14 +292,14 @@ package std;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
-    real real_interval;
+    real real_interval = 1.0;
   } vl_coverpoint_type_options_t;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
   } vl_cross_type_options_t;
 

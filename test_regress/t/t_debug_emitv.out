@@ -2296,13 +2296,13 @@ package std;
     } vl_covergroup_type_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        real real_interval;
+        real real_interval = 1.0;
     } vl_coverpoint_type_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
     } vl_cross_type_options_t;
 endpackage

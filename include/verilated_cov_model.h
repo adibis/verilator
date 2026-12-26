@@ -58,11 +58,14 @@ class VlCoverpointIf VL_NOT_FINAL {
     const IData* m_weightp = nullptr;  // Borrowed option.weight member
     mutable IData m_loadedWeight = 1;  // Last option.weight loaded through m_weightp
     mutable int32_t m_weight = 1;  // option.weight; never negative
-    int32_t m_typeWeight = 1;  // type_option.weight; never negative
+    const IData* m_typeWeightp = nullptr;  // Borrowed static type_option.weight member
+    mutable IData m_loadedTypeWeight = 1;  // Last type_option.weight loaded via m_typeWeightp
+    mutable int32_t m_typeWeight = 1;  // type_option.weight; never negative
     std::string m_hier;  // "covergroup.item"
     VlFileLineDebug m_fileline;  // Item declaration, where a negative weight is reported
 
     void loadWeight() const;
+    void loadTypeWeight() const;
 
 public:
     // CONSTRUCTORS
@@ -95,20 +98,27 @@ public:
     }
     /// Read the current type weight from a coverage database registration callback.
     static int32_t databaseTypeWeight(const void* objp) {
-        return static_cast<const VlCoverpointIf*>(objp)->m_typeWeight;
+        return static_cast<const VlCoverpointIf*>(objp)->typeWeight();
     }
     /// Load option.weight, as evaluated by the covergroup constructor.  A negative
     /// weight is reported as an error, and counts as zero.
     void weight(uint32_t value, VlFileLineDebug fileline);
     /// Lend the coverpoint or cross option.weight member so procedural writes are observed.
     void lendWeight(const IData* weightp, VlFileLineDebug fileline);
-    /// Stop reading the option member when its owning covergroup object is destroyed.
+    /// Stop reading the option and type_option members when its owning covergroup object is
+    /// destroyed.
     void unlendWeight();
     /// Weight of this item in its covergroup type's coverage when the instances are merged
     /// (type_option.weight, IEEE 1800-2023 19.11.3)
-    int32_t typeWeight() const { return m_typeWeight; }
+    int32_t typeWeight() const {
+        loadTypeWeight();
+        return m_typeWeight;
+    }
     /// Load type_option.weight, a constant that verilation checked is not negative
     void typeWeight(uint32_t value) { m_typeWeight = static_cast<int32_t>(value); }
+    /// Lend the coverpoint or cross type_option.weight member, which is static, so procedural
+    /// writes are observed
+    void lendTypeWeight(const IData* typeWeightp);
     /// Merge this item's coverable bins into its entry in 'items', the covergroup type's
     /// items merged over the instances
     virtual void mergeInto(VlCovMergedItems& items) const = 0;

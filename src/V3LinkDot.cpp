@@ -5566,6 +5566,33 @@ class LinkDotResolveVisitor final : public VNVisitor {
         }
         if (start) m_ds = lastStates;
     }
+    // In 'cg::item::member', 'item' is a coverpoint or cross of covergroup 'cg', and 'member'
+    // one of its static members: type_option or get_coverage() (IEEE 1800-2023 19.5, 19.8).
+    // If so, make 'item' a member of 'cg::', which V3Width resolves as for 'g.item.member', and
+    // return true.
+    bool linkCoverItemScope(AstClassOrPackageRef* nodep) {
+        AstClass* const classp = VN_CAST(m_ds.m_dotSymp->nodep(), Class);
+        if (m_ds.m_dotPos != DP_PACKAGE || !classp || !classp->isCovergroup()) return false;
+        // Until V3Covergroup, the constructor holds the coverpoints and crosses
+        bool isItem = false;
+        const AstFunc* const newp = VN_AS(m_ds.m_dotSymp->findIdFlat("new")->nodep(), Func);
+        for (const AstNode* const declp : newp->declspList()) {
+            isItem |= VN_IS(declp, NodeFuncCovItem) && declp->name() == nodep->name();
+        }
+        const AstDot* const dotp = VN_CAST(m_ds.m_dotp->backp(), Dot);  // ('cg::item')::member
+        if (!isItem || !dotp || dotp->lhsp() != m_ds.m_dotp) return false;
+        const AstNode* const memberp = dotp->rhsp();
+        if (!(VN_IS(memberp, ParseRef) && memberp->name() == "type_option")
+            && !(VN_IS(memberp, FuncRef) && memberp->name() == "get_coverage")) {
+            return false;
+        }
+        AstNodeExpr* const scopep = VN_AS(m_ds.m_dotp->lhsp()->unlinkFrBack(), NodeExpr);
+        nodep->replaceWith(
+            new AstMemberRef{nodep->fileline(), scopep, VFlagChildDType{}, nodep->name()});
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        m_ds.m_dotPos = DP_MEMBER;
+        return true;
+    }
     void visit(AstClassOrPackageRef* nodep) override {
         // Class: Recurse inside or cleanup not founds
         // checkNoDot not appropriate, can be under a dot
@@ -5577,6 +5604,7 @@ class LinkDotResolveVisitor final : public VNVisitor {
         UASSERT_OBJ(m_statep->forPrimary() || !nodep->paramsp(), nodep,
                     "class reference parameter not removed by V3Param");
 
+        if (linkCoverItemScope(nodep)) return;  // Replaced
         if (!nodep->classOrPackageSkipp() && !nodep->classOrPackageNodep()
             && nodep->name() != "local::") {
             const bool defer

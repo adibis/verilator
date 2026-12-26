@@ -615,12 +615,15 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         for (AstCoverpoint* cpp : m_coverpoints) {
             generateCoverpointCode(cpp);
             generateItemCoverage(cpp, m_cpVarMap.at(cpp->name()));
+            generateItemTypeOption(cpp, m_cpVarMap.at(cpp->name()), cpp->optionsp());
             generateItemTypeCoverage(cpp, cpp->optionsp());
         }
 
         // For each cross, generate sampling code, and its get_inst_coverage() and get_coverage()
         for (AstCoverCross* crossp : m_coverCrosses) {
-            generateItemCoverage(crossp, generateCrossCode(crossp));
+            AstVar* const cxVarp = generateCrossCode(crossp);
+            generateItemCoverage(crossp, cxVarp);
+            generateItemTypeOption(crossp, cxVarp, crossp->optionsp());
             generateItemTypeCoverage(crossp, crossp->optionsp());
         }
         // Every cross has been built, so runtime points only need their exclusions from here.
@@ -4320,6 +4323,28 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         generateInstCoverage(funcp, instp, mergedp);
     }
 
+    // The static type_option of a coverpoint or cross (IEEE 1800-2023 19.7.1), which V3Width
+    // made if referenced: holds the item's constant type_option.weight, if any, and is lent to
+    // the item's runtime 'varp', if any
+    void generateItemTypeOption(AstNodeFuncCovItem* itemp, AstVar* varp, AstNode* optionsp) {
+        AstVar* const typeOptionp = itemp->typeOptionVarp();
+        if (!typeOptionp) return;
+        FileLine* const fl = itemp->fileline();
+        for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
+            const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            if (optp->optType() == VCoverOptionType::WEIGHT && optp->typeOption()) {
+                m_covergroupp->addMembersp(new AstInitialStatic{
+                    fl, new AstAssign{fl, newOptionSel(fl, typeOptionp, "weight", VAccess::WRITE),
+                                      optp->valuep()->cloneTree(false)}});
+            }
+        }
+        if (!varp) return;
+        AstCExpr* const weightAddrp = new AstCExpr{fl, "&"};
+        weightAddrp->add(newOptionSel(fl, typeOptionp, "weight", VAccess::READ));
+        m_constructorp->addStmtsp(
+            itemCall(fl, varp, VCMethod::COVERGROUP_LEND_TYPE_WEIGHT, {weightAddrp})->makeStmt());
+    }
+
     // The get_coverage() of a coverpoint or cross, which V3Width added if called (IEEE 1800-2023
     // 19.8): the item's coverage over the instances of the covergroup type (19.11.3)
     void generateItemTypeCoverage(const AstNodeFuncCovItem* itemp, AstNode* optionsp) {
@@ -4337,7 +4362,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         AstCMethodHard* const callp = registryCall(fl, VCMethod::COVERGROUP_ITEM_COVERAGE);
         callp->addPinsp(ctext(fl, quoted(hierIt->second)));
-        callp->addPinsp(cnum(fl, typeWeight));
+        callp->addPinsp(itemp->typeOptionVarp()
+                            ? static_cast<AstNodeExpr*>(newOptionSel(fl, itemp->typeOptionVarp(),
+                                                                     "weight", VAccess::READ))
+                            : cnum(fl, typeWeight));
         callp->addPinsp(newOptionSel(fl, optionVar(true), "merge_instances", VAccess::READ));
         callp->usePtr(true);
         callp->dtypeSetDouble();
@@ -4836,6 +4864,12 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 iterateChildren(nodep);
                 validateCovergroupExpressions();
                 rebindFormalRefs();
+                for (AstCoverpoint* const cpp : m_coverpoints) {
+                    generateItemTypeOption(cpp, nullptr, cpp->optionsp());
+                }
+                for (AstCoverCross* const crossp : m_coverCrosses) {
+                    generateItemTypeOption(crossp, nullptr, crossp->optionsp());
+                }
                 deleteCoverageItems();
                 if (embeddedEventForkp) {
                     VL_DO_DANGLING(pushDeletep(embeddedEventForkp), embeddedEventForkp);

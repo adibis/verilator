@@ -9,6 +9,7 @@
 // verilog_format: off
 `define stop $stop
 `define checkp(gotv,expv) do if ($sformatf("%0.2f", gotv) != (expv)) begin $write("%%Error: %s:%0d:  got=%0.2f exp=%s\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+`define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
 module t (
@@ -141,6 +142,55 @@ module t (
     merged_item1.sample(0);
     merged_item2.sample(2);
     `checkp(merged_item1.cp.get_coverage(), "100.00");
+  end
+
+  // The type_option of a coverpoint or cross (IEEE 1800-2023 19.7.1), static, so shared by the
+  // instances, and reached, as is its get_coverage(), through the covergroup type (19.5, 19.8)
+  covergroup cg_type_option with function sample (bit [1:0] a, bit [1:0] b);
+    type_option.merge_instances = 1;
+    ca: coverpoint a {
+      type_option.weight = 2;
+      bins low = {[0 : 1]};
+      bins high = {[2 : 3]};
+    }
+    cb: coverpoint b {
+      bins low = {[0 : 1]};
+      bins high = {[2 : 3]};
+    }
+  endgroup
+  cg_type_option type_option1 = new;
+  cg_type_option type_option2 = new;
+  initial begin
+    type_option1.sample(0, 0);
+    type_option2.sample(2, 0);
+    `checkd(cg_type_option::ca::type_option.weight, 2);
+    `checkd(type_option2.cb.type_option.weight, 1);
+    `checkd(cg_type_option::cb::type_option.goal, 100);
+    `checkp(cg_type_option::cb::type_option.real_interval, "1.00");
+    `checkd(cg_methods::x::type_option.goal, 100);
+    `checkp(cg_type_option::ca::get_coverage(), "100.00");
+    // With the instances merged, the type coverage weighs the items by type_option.weight
+    `checkp(cg_type_option::get_coverage(), "83.33");  // (2 * 100 + 50) / 3
+    cg_type_option::ca::type_option.weight = 0;
+    `checkd(type_option1.ca.type_option.weight, 0);
+    `checkp(cg_type_option::get_coverage(), "50.00");
+    type_option1.cb.type_option.weight = 3;
+    type_option1.ca.type_option.weight = 1;
+    `checkp(cg_type_option::get_coverage(), "62.50");  // (100 + 3 * 50) / 4
+  end
+
+  // An item with an escaped name, through the covergroup type
+  bit escaped_value;
+  covergroup cg_escaped;
+    \cp.a : coverpoint escaped_value;
+  endgroup
+  cg_escaped escaped = new;
+  initial begin
+    cg_escaped::\cp.a ::type_option.weight = 4;
+    `checkd(escaped.\cp.a .type_option.weight, 4);
+    escaped_value = 1;
+    escaped.sample();
+    `checkp(cg_escaped::\cp.a ::get_coverage(), "50.00");
   end
 
   // An item without bins, none having a value of the coverpoint, does not count: 0, or 100 if

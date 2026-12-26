@@ -5088,6 +5088,16 @@ class WidthVisitor final : public VNVisitor {
         // Child traversal may have already width-resolved this member selection.
         if (nodep->didWidth()) return;
         UINFOTREE(9, nodep, "", "mbs-ic");
+        if (AstClassOrPackageRef* const scopep = VN_CAST(nodep->fromp(), ClassOrPackageRef)) {
+            // 'cg::item' of covergroup 'cg' (see V3LinkDot): a member of no instance
+            FileLine* const fl = scopep->fileline();
+            AstNodeExpr* const nullp = new AstCast{
+                fl, new AstConst{fl, AstConst::Null{}}, VFlagChildDType{},
+                new AstClassRefDType{fl, VN_AS(scopep->classOrPackageSkipp(), Class), nullptr}};
+            scopep->replaceWith(nullp);
+            VL_DO_DANGLING(pushDeletep(scopep), scopep);
+            userIterate(nullp, WidthVP{SELF, BOTH}.p());
+        }
         // Find the fromp dtype - should be a class
         UASSERT_OBJ(nodep->fromp()->dtypep(), nodep->fromp(), "Unlinked data type");
         AstNodeDType* const fromDtp = nodep->fromp()->dtypep()->skipRefToEnump();
@@ -5400,11 +5410,32 @@ class WidthVisitor final : public VNVisitor {
             VL_DO_DANGLING(pushDeletep(nodep), nodep);
             return true;
         }
-        if (member == "option" || member == "type_option") {
-            // Continuing as the covergroup's member of the same name avoids another error
-            nodep->v3warn(E_UNSUPPORTED, "Unsupported: " << AstNode::prettyNameQ(member)
-                                                         << " of coverpoint or cross "
-                                                         << nodep->prettyNameQ());
+        if (member == "type_option" && memberRefp) {
+            // Static, so referenced outside the object, as in memberRefClass; the member
+            // selection under way is done.  Made once referenced.
+            if (!itemp->typeOptionVarp()) {
+                const string typeName = VN_IS(itemp, Coverpoint) ? "vl_coverpoint_type_options_t"
+                                                                 : "vl_cross_type_options_t";
+                const AstTypedef* const typedefp = VN_AS(
+                    m_memberMap.findMember(v3Global.rootp()->stdPackagep(), typeName), Typedef);
+                AstVar* const varp = new AstVar{itemp->fileline(), VVarType::MEMBER,
+                                                "__Vcg_" + itemp->name() + "__type_option",
+                                                typedefp->subDTypep()};
+                varp->isInternal(true);
+                varp->lifetime(VLifetime::STATIC_EXPLICIT);
+                classp->addMembersp(varp);
+                itemp->typeOptionVarp(varp);
+            }
+            AstVar* const typeOptionVarp = itemp->typeOptionVarp();
+            if (!typeOptionVarp->didWidth()) userIterate(typeOptionVarp, nullptr);
+            AstVarRef* const varRefp
+                = new AstVarRef{parentp->fileline(), typeOptionVarp, memberRefp->access()};
+            varRefp->classOrPackagep(classp);
+            varRefp->dtypeFrom(typeOptionVarp);
+            parentp->didWidth(true);
+            parentp->replaceWith(varRefp);
+            VL_DO_DANGLING(pushDeletep(parentp), parentp);
+            return true;
         } else {
             // Pretty 'item.member', which is no SystemVerilog identifier
             const string methodName = nodep->name() + "__DOT__" + member;
