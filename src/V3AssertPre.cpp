@@ -1458,6 +1458,12 @@ private:
         nodep->replaceWith(pexprp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
+    void visit(AstSFirstMatch* nodep) override {
+        // A first_match V3AssertNfa did not lower matches as its operand
+        iterateChildren(nodep);
+        nodep->replaceWith(nodep->exprp()->unlinkFrBack());
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
 
     void visit(AstImplication* nodep) override {
         if (nodep->sentreep()) return;  // Already processed

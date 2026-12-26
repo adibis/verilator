@@ -112,6 +112,62 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // first_match keeps only the first match of each attempt (IEEE 1800-2023 16.9.8). With fa at
+  // cycles 0 to 3, the attempts at 0 and 1 first match at 2 and at 3.
+  wire fa = cyc <= 3;
+  int hit_first_match = 0;
+  int hit_first_match_range = 0;
+  cover sequence (first_match(fa ##[2:$] fa)) hit_first_match++;
+  cover sequence (first_match(fa ##[2:3] fa)) hit_first_match_range++;
+  final begin
+    `checkd(hit_first_match, 2);
+    `checkd(hit_first_match_range, 2);
+  end
+
+  // The same holds for a named sequence with its own clock.
+  sequence s_first_match;
+    @(posedge clk) first_match(fa ##[2:$] fa);
+  endsequence
+  int hit_first_match_named = 0;
+  cover sequence (s_first_match) hit_first_match_named++;
+  final `checkd(hit_first_match_named, 2);
+
+  // With fb at cycles 0, 1, 4 and 5 the attempts at 0 and 1 both first match at 4, and with fc
+  // at cycles 0, 1, 3 and 4 both at 3. After 'fa ##1 fc' the attempts at 0 and 2 first match
+  // at 3 and at 4. 'fa ##1 fa' has one match per attempt, at 1, 2 and 3, and fa at 0 to 3.
+  wire fb = cyc <= 1 || cyc == 4 || cyc == 5;
+  wire fc = cyc <= 1 || cyc == 3 || cyc == 4;
+  int hit_first_match_together = 0;
+  int hit_first_match_range_together = 0;
+  int hit_first_match_after = 0;
+  int hit_first_match_once = 0;
+  int hit_first_match_boolean = 0;
+  cover sequence (first_match(fb ##[2:$] fb)) hit_first_match_together++;
+  cover sequence (first_match(fc ##[2:3] fc)) hit_first_match_range_together++;
+  cover sequence (first_match((fa ##1 fc) ##[1:$] fc)) hit_first_match_after++;
+  cover sequence (first_match(fa ##1 fa)) hit_first_match_once++;
+  cover sequence (first_match(fa)) hit_first_match_boolean++;
+  final begin
+    `checkd(hit_first_match_together, 2);
+    `checkd(hit_first_match_range_together, 2);
+    `checkd(hit_first_match_after, 2);
+    `checkd(hit_first_match_once, 3);
+    `checkd(hit_first_match_boolean, 4);
+  end
+
+  // Operands whose matches end on one tick count as they are. With fd at cycle 1 the operand of
+  // the first one matches only from 1 to 2, and the intersect matches at 1, 2 and 3.
+  wire fd = cyc == 1;
+  int hit_first_match_one_end = 0;
+  int hit_first_match_intersect = 0;
+  cover sequence (first_match(((fd ##1 fa) within (fa ##1 fa)) and(fa throughout (fa [* 2]))))
+    hit_first_match_one_end++;
+  cover sequence (first_match((fa ##1 fa) intersect (fa ##1 fa))) hit_first_match_intersect++;
+  final begin
+    `checkd(hit_first_match_one_end, 1);
+    `checkd(hit_first_match_intersect, 3);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);

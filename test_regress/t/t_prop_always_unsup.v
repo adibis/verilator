@@ -12,5 +12,6 @@ module t (input clk);
   assert property (@(posedge clk) always [0:3] (a |-> b));
   assert property (@(posedge clk) always [0:3] (a |=> b));
   assert property (@(posedge clk) always [0:3] (a ##1 b));
+  assert property (@(posedge clk) always[0: 3] first_match (a ##1 b));
 
 endmodule

@@ -356,6 +356,8 @@ class SvaNfaBuilder final {
     // not just the first. Builder builds parallel-branch (no first-match-wins)
     // topology when true. Default false preserves cover_property semantics.
     bool m_isCoverSeq = false;
+    // Range of a cover sequence's first_match, whose attempts end on their first match
+    const AstSExpr* m_firstMatchRangep = nullptr;
     // Unsupported endpoint topology must reject, not ignore, or the wait hangs
     bool m_isSeqEvent = false;
     bool m_inSequencePrefix = false;  // Prefix composition does not preserve every endpoint
@@ -453,6 +455,42 @@ class SvaNfaBuilder final {
         // LCOV_EXCL_STOP
         // Plain boolean expression (no SVA constructs) -- 0 cycles.
         return 0;
+    }
+
+    // False if an attempt of the sequence can match more than once, ending on several ticks
+    static bool matchesOnce(AstNodeExpr* nodep) {
+        if (AstSExpr* const sexprp = VN_CAST(nodep, SExpr)) {
+            const AstDelay* const delayp = VN_CAST(sexprp->delayp(), Delay);
+            if (delayp && delayp->isRangeDelay()
+                && (delayp->isUnbounded()
+                    || getConstUInt(delayp->lhsp()) != getConstUInt(delayp->rhsp()))) {
+                return false;
+            }
+            return (!sexprp->preExprp() || matchesOnce(sexprp->preExprp()))
+                   && matchesOnce(sexprp->exprp());
+        }
+        if (AstSConsRep* const repp = VN_CAST(nodep, SConsRep)) {
+            if (repp->unbounded()) return false;
+            if (repp->maxCountp()
+                && getConstUInt(repp->maxCountp()) != getConstUInt(repp->countp())) {
+                return false;
+            }
+            return matchesOnce(repp->exprp());
+        }
+        if (AstSThroughout* const throughoutp = VN_CAST(nodep, SThroughout)) {
+            return matchesOnce(throughoutp->rhsp());
+        }
+        if (AstSWithin* const withinp = VN_CAST(nodep, SWithin)) {
+            return matchesOnce(withinp->rhsp());
+        }
+        if (AstSIntersect* const intp = VN_CAST(nodep, SIntersect)) {
+            return matchesOnce(intp->lhsp()) || matchesOnce(intp->rhsp());
+        }
+        if (AstSAnd* const andp = VN_CAST(nodep, SAnd)) {
+            return matchesOnce(andp->lhsp()) && matchesOnce(andp->rhsp());
+        }
+        // A cover sequence builds 'or' of booleans only, and no goto or nonconsecutive repetition
+        return true;
     }
 
     // Contiguous match-length range [lo,hi] for an operand whose length varies
@@ -609,6 +647,13 @@ class SvaNfaBuilder final {
             // The ring's live count is updated in NBA, so this link retains the previous
             // tick's live attempts alongside new arrivals for the next tick.
             guardedLink(waitRingp, waitRingp);
+            if (sexprp == m_firstMatchRangep) {
+                // An attempt stops waiting on its first match
+                for (V3GraphEdge& edger : waitRingp->inEdges()) {
+                    static_cast<SvaTransEdge&>(edger).andCond(
+                        flp, new AstLogNot{flp, sampledClone(rhsExprp)});
+                }
+            }
             SvaStateVertex* const mergeVtxp = scopedCreateVertex();
             guardedLink(currentp, mergeVtxp);
             guardedLink(waitRingp, mergeVtxp);
@@ -655,11 +700,12 @@ class SvaNfaBuilder final {
             m_inUnboundedScope = true;
         } else {
             // The first eligible tick is explicit. The ring retains attempts for the
-            // remaining ticks and exposes the final tick for rejection. Only properties
-            // clear on success, since cover sequence counts every endpoint.
+            // remaining ticks and exposes the final tick for rejection. Properties and a
+            // first_match clear on success; cover sequence otherwise counts every endpoint.
             midSources.push_back(currentp);
+            const bool clearOnMatch = !m_isCoverSeq || sexprp == m_firstMatchRangep;
             currentp
-                = addDelayChain(currentp, range + 1U, false, m_isCoverSeq ? nullptr : rhsExprp);
+                = addDelayChain(currentp, range + 1U, false, clearOnMatch ? rhsExprp : nullptr);
         }
         return true;
     }
@@ -1373,6 +1419,27 @@ class SvaNfaBuilder final {
         return result;
     }
 
+    // first_match of a cover sequence counts the first match of each attempt (IEEE 1800-2023
+    // 16.9.8): `y ##[m:n] b` and `y ##[m:$] b`, y matching once and b boolean, end each attempt
+    // of the range on its first match, and an operand whose matches end on one tick counts as is
+    BuildResult buildFirstMatch(AstSFirstMatch* nodep, SvaStateVertex* entryVtxp,
+                                bool isTopLevelStep) {
+        AstNodeExpr* const exprp = nodep->exprp();
+        AstSExpr* const sexprp = VN_CAST(exprp, SExpr);
+        const AstDelay* const delayp = sexprp ? VN_CAST(sexprp->delayp(), Delay) : nullptr;
+        if (delayp && delayp->isRangeDelay() && !sexprp->exprp()->isMultiCycleSva()
+            && (!sexprp->preExprp() || matchesOnce(sexprp->preExprp()))) {
+            VL_RESTORER(m_firstMatchRangep);
+            m_firstMatchRangep = sexprp;
+            return buildExpr(exprp, entryVtxp, isTopLevelStep);
+        }
+        const BuildResult result = buildExpr(exprp, entryVtxp, isTopLevelStep);
+        if (!result.valid() || matchesOnce(exprp)) return result;
+        freeUnlinkedCondp(result.finalCondp);
+        warnEndpointUnsupported(nodep->fileline(), "first_match of this sequence");
+        return BuildResult::failWithError();
+    }
+
     // until / until_with per IEEE 1800-2023 16.12.12.
     // Topology: combinational wait vertex with self-feeding state register.
     //   entry  --link[T]--> waitC
@@ -1694,6 +1761,9 @@ public:
                                 isTopLevelStep, wantBoolLeaf);
         }
         if (VN_IS(nodep, SNonConsRep)) return BuildResult::fail();
+        if (AstSFirstMatch* const firstMatchp = VN_CAST(nodep, SFirstMatch)) {
+            return buildFirstMatch(firstMatchp, entryVtxp, isTopLevelStep);
+        }
         if (AstImplication* const implp = VN_CAST(nodep, Implication)) {
             return buildImplicationEdges(implp->lhsp(), implp->rhsp(), entryVtxp,
                                          implp->isOverlapped(), implp->isFollowedBy(),
@@ -2910,6 +2980,38 @@ public:
 }  // namespace
 
 //######################################################################
+// first_match scope
+
+class AssertNfaFirstMatchVisitor final : public VNVisitor {
+    // The NFA lowers the first_match that is the sequence of a cover sequence, which counts
+    // the first match of each attempt (IEEE 1800-2023 16.9.8, 16.14.3). Any other first_match
+    // is replaced with its operand.
+    const AstSFirstMatch* m_coverFirstMatchp = nullptr;  // first_match of the cover sequence
+
+    void visit(AstCover* nodep) override {
+        VL_RESTORER(m_coverFirstMatchp);
+        if (countsMatches(nodep)) {
+            const AstNode* seqp = VN_AS(nodep->propp(), PropSpec)->propp();
+            while (const AstSClocked* const clockedp = VN_CAST(seqp, SClocked)) {
+                seqp = clockedp->exprp();
+            }
+            m_coverFirstMatchp = VN_CAST(seqp, SFirstMatch);
+        }
+        iterateChildren(nodep);
+    }
+    void visit(AstSFirstMatch* nodep) override {
+        iterateChildren(nodep);
+        if (nodep == m_coverFirstMatchp) return;
+        nodep->replaceWith(nodep->exprp()->unlinkFrBack());
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildren(nodep); }
+
+public:
+    explicit AssertNfaFirstMatchVisitor(AstNetlist* nodep) { iterate(nodep); }
+};
+
+//######################################################################
 // Top-level visitor
 
 class AssertNfaVisitor final : public VNVisitor {
@@ -3490,6 +3592,7 @@ public:
 
 void V3AssertNfa::assertNfaAll(AstNetlist* nodep) {
     UINFO(2, __FUNCTION__ << ":" << endl);
+    { AssertNfaFirstMatchVisitor{nodep}; }
     { AssertNfaVisitor{nodep}; }
     V3Global::dumpCheckGlobalTree("assertnfa", 0, dumpTreeEitherLevel() >= 3);
 }

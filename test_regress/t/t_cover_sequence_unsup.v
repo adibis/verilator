@@ -40,4 +40,11 @@ module t (
   cover sequence ((a [*1:2]) ##[1:258] b);
   cover sequence ((a [*1:2]) ##[1:3] b);
 
+  // The first match of each attempt of these sequences is not lowered.
+  cover sequence (first_match (a [* 1: 3]));
+  cover sequence (first_match (a [+]));
+  cover sequence (first_match (a ##1 (b ##[1:2] c)));
+  cover sequence (first_match (a ##[1:2] (b ##1 c)));
+  cover sequence (first_match ((a [* 1: 2]) ##[1:$] b));
+
 endmodule

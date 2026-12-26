@@ -2447,6 +2447,21 @@ public:
     uint64_t instrCount() const override { return widthInstrs(); }
     bool isMultiCycleSva() const override { return true; }
 };
+class AstSFirstMatch final : public AstNodeExpr {
+    // first_match(seq) (IEEE 1800-2023 16.9.8)
+    // @astgen op1 := exprp : AstNodeExpr
+public:
+    AstSFirstMatch(FileLine* fl, AstNodeExpr* exprp)
+        : ASTGEN_SUPER_SFirstMatch(fl) {
+        this->exprp(exprp);
+        dtypeSetBit();
+    }
+    ASTGEN_MEMBERS_AstSFirstMatch;
+    string emitVerilog() override { V3ERROR_NA_RETURN(""); }
+    string emitC() override { V3ERROR_NA_RETURN(""); }
+    bool cleanOut() const override { V3ERROR_NA_RETURN(""); }
+    bool isMultiCycleSva() const override { return exprp()->isMultiCycleSva(); }
+};
 class AstSFormatArg final : public AstNodeExpr {
     // Information for formatting each argument to AstSFormat,
     // used to pass to (potentially) runtime decoding of format arguments
