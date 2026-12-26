@@ -852,6 +852,47 @@ class ConstraintExprVisitor final : public VNVisitor {
         ifp->addElsesp(removep->makeStmt());
     }
 
+    // The text of a branch, built only when its guard holds, preceded by checks of the handles
+    // it reads through, so that a guard that is false keeps them unread (IEEE 1800-2023 18.5.12)
+    static AstNodeExpr* newCheckedTextp(AstNodeExpr* textp, std::vector<AstNodeExpr*>& frompsr) {
+        AstNodeStmt* checksp = nullptr;
+        for (AstNodeExpr* const fromp : frompsr) {
+            if (!textp) {
+                VL_DO_DANGLING(fromp->deleteTree(), fromp);
+                continue;
+            }
+            FileLine* const flp = fromp->fileline();
+            checksp = AstNode::addNext<AstNodeStmt, AstNodeStmt>(
+                checksp, new AstStmtExpr{flp, new AstNullCheck{flp, fromp}});
+        }
+        frompsr.clear();
+        if (!checksp) return textp;
+        FileLine* const fl = textp->fileline();
+        return new AstSFormatF{fl, "%s", false, new AstExprStmt{fl, checksp, textp}};
+    }
+
+    // The implication from 'lhsp', computed before the solve, to the text 'rhsp', which reads
+    // through the handles 'frompsr'. It gives the usual text, built unless the antecedent is
+    // false and a handle is null; the implication then holds without reading the handle
+    // (IEEE 1800-2023 18.5.12).
+    static AstCond* newCheckedImplicationp(FileLine* fl, AstNodeExpr* lhsp, AstNodeExpr* rhsp,
+                                           std::vector<AstNodeExpr*>& frompsr) {
+        AstNodeExpr* setp = new AstConst{fl, AstConst::BitTrue{}};
+        for (AstNodeExpr* const fromp : frompsr) {
+            setp = new AstLogAnd{
+                fl, setp,
+                new AstNeq{fl, fromp->cloneTreePure(false), new AstConst{fl, AstConst::Null{}}}};
+        }
+        AstLogIf* const ifp
+            = new AstLogIf{fl, lhsp->cloneTree(false), newCheckedTextp(rhsp, frompsr)};
+        AstCond* const condp = new AstCond{fl, new AstLogOr{fl, lhsp, setp}, ifp,
+                                           new AstSFormatF{fl, "#b1", false, nullptr}};
+        // Lowered to text, as their conditions are computed before the solve
+        ifp->user1(true);
+        condp->user1(true);
+        return condp;
+    }
+
     // Place a solver-registration statement: into the enclosing foreach body when it
     // references an enclosing foreach index (so it is not hoisted out of the index's
     // scope), otherwise into the init block.
@@ -1850,6 +1891,33 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    void visit(AstLogIf* nodep) override {
+        if (editFormat(nodep)) return;
+        // An implication made from an if has its branch lowered and checked already
+        if (!m_nullCheckFrompsp || nodep->lhsp()->user1() || nodep->rhsp()->isString()
+            || !nodep->rhsp()->exists([](const AstMemberRef* refp) { return refp->user1(); })) {
+            editSMT(nodep, nodep->lhsp(), nodep->rhsp());
+            return;
+        }
+        // A consequent reading random members through class handles checks them itself
+        FileLine* const fl = nodep->fileline();
+        AstNodeExpr* rhsp = nodep->rhsp()->unlinkFrBack();
+        std::vector<AstNodeExpr*> fromps;
+        {
+            VL_RESTORER(m_conditionp);
+            VL_RESTORER(m_nullCheckFrompsp);
+            m_conditionp = nullptr;
+            m_nullCheckFrompsp = &fromps;
+            const int width = rhsp->width();
+            rhsp = VN_AS(iterateSubtreeReturnEdits(rhsp), NodeExpr);
+            rhsp = wrapWithCond(rhsp, m_conditionp, width);
+        }
+        AstCond* const condp
+            = newCheckedImplicationp(fl, nodep->lhsp()->unlinkFrBack(), rhsp, fromps);
+        nodep->replaceWith(condp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(condp);
+    }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());
@@ -2286,10 +2354,29 @@ class ConstraintExprVisitor final : public VNVisitor {
         FileLine* const fl = nodep->fileline();
         VL_RESTORER(m_nullCheckFrompsp);
         if (foldOwner && !m_inlineInitBlockp) m_nullCheckFrompsp = &m_foldNullCheckFromps;
-        AstNodeExpr* const thenp = editSingle(fl, nodep->thensp());
-        AstNodeExpr* const elsep = editSingle(fl, nodep->elsesp());
+        // Under a condition computed before the solve only the text of the selected branch is
+        // built, so a branch reading through class handles checks them itself
+        const bool selects = m_nullCheckFrompsp && !nodep->condp()->user1();
+        std::vector<AstNodeExpr*> thenFromps;
+        std::vector<AstNodeExpr*> elseFromps;
+        AstNodeExpr* thenp;
+        AstNodeExpr* elsep;
+        {
+            VL_RESTORER(m_nullCheckFrompsp);
+            if (selects) m_nullCheckFrompsp = &thenFromps;
+            thenp = editSingle(fl, nodep->thensp());
+            if (selects) m_nullCheckFrompsp = &elseFromps;
+            elsep = editSingle(fl, nodep->elsesp());
+        }
         if (thenp && elsep) {
-            newp = new AstCond{fl, nodep->condp()->unlinkFrBack(), thenp, elsep};
+            newp = new AstCond{fl, nodep->condp()->unlinkFrBack(),
+                               newCheckedTextp(thenp, thenFromps),
+                               newCheckedTextp(elsep, elseFromps)};
+        } else if (thenp && !thenFromps.empty()) {
+            newp = newCheckedImplicationp(fl, nodep->condp()->unlinkFrBack(), thenp, thenFromps);
+        } else if (elsep && !elseFromps.empty()) {
+            newp = newCheckedImplicationp(fl, new AstLogNot{fl, nodep->condp()->unlinkFrBack()},
+                                          elsep, elseFromps);
         } else if (thenp) {
             newp = new AstLogIf{fl, nodep->condp()->unlinkFrBack(), thenp};
         } else if (elsep) {
@@ -2298,6 +2385,9 @@ class ConstraintExprVisitor final : public VNVisitor {
             notp->user1(condp->user1());  // Solver-dependent exactly when the condition is.
             newp = new AstLogIf{fl, notp, elsep};
         }
+        // Drop the checks of a branch that folds to nothing
+        newCheckedTextp(nullptr, thenFromps);
+        newCheckedTextp(nullptr, elseFromps);
         if (newp) {
             newp->dtypeSetBit();  // Result is boolean (prevents bare-var != 0 wrapping)
             newp->user1(true);  // Assume result-dependent

@@ -133,6 +133,46 @@ module t;
     end
   end
 
+  // A guard computed before the solve that is false keeps a null rand handle unread
+  // (IEEE 1800-2023 18.5.12)
+  class Arr;
+    rand bit [3:0] a[2];
+  endclass
+
+  class Guarded;
+    rand bit [4:0] x;
+    rand Leaf h;
+    rand Arr ar;
+    bit en;
+    constraint c_if_else {
+      if (!en) x < 5'd4;
+      else h.v dist {5'd9 := 1};
+    }
+    constraint c_implication {en -> h.v != 5'd10;}
+    constraint c_if {if (en) foreach (ar.a[i]) ar.a[i] < 4'd5;}
+    constraint c_else {if (!en) {} else h.v != 5'd11;}
+  endclass
+
+  initial begin : guarded_null_member
+    Guarded o;
+    int ok;
+    o = new;
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(o.x < 5'd4, 1);
+    end
+    o.h = new;
+    o.ar = new;
+    o.en = 1;
+    repeat (3) begin
+      ok = o.randomize();
+      `checkd(ok, 1);
+      `checkd(o.h.v, 5'd9);
+      `checkd(o.ar.a[0] < 4'd5 && o.ar.a[1] < 4'd5, 1);
+    end
+  end
+
   SimpleRandClass obj;
   int rand_result;
 
