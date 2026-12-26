@@ -2700,12 +2700,15 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstForeachHeader* const headerp
                 = new AstForeachHeader{fl, nodep->fromp()->cloneTreePure(false), loopVarp};
 
-            // Determine SMT operation and compute identity elements
+            // Determine SMT operation and compute identity elements; an empty array reduces to
+            // zero, as the reduction methods do at run time
             const char* smtOp = nullptr;
             std::string identity;
+            std::string zero;
             if (withp) {
                 // For 'with' clause: use binary format, compute from result width
                 const int width = nodep->dtypep()->width();
+                zero = "#b" + std::string(width, '0');
                 if (nodep->method() == VCMethod::ARRAY_R_SUM) {
                     smtOp = "bvadd";
                     identity = "#b" + std::string(width, '0');
@@ -2732,24 +2735,18 @@ class ConstraintExprVisitor final : public VNVisitor {
                 const int hexDigits = (elemWidth + 3) / 4;
 
                 const std::string zeroIdentity = "#x" + std::string(hexDigits, '0');
-                const std::string oneIdentity = "#x" + std::string(hexDigits - 1, '0') + "1";
-                const std::string allOnesIdentity = "#x" + std::string(hexDigits, 'f');
+                zero = zeroIdentity;
 
                 if (nodep->method() == VCMethod::ARRAY_R_SUM) {
                     smtOp = "bvadd";
-                    identity = zeroIdentity;
                 } else if (nodep->method() == VCMethod::ARRAY_R_PRODUCT) {
                     smtOp = "bvmul";
-                    identity = oneIdentity;
                 } else if (nodep->method() == VCMethod::ARRAY_R_AND) {
                     smtOp = "bvand";
-                    identity = allOnesIdentity;
                 } else if (nodep->method() == VCMethod::ARRAY_R_OR) {
                     smtOp = "bvor";
-                    identity = zeroIdentity;
                 } else {  // ARRAY_R_XOR
                     smtOp = "bvxor";
-                    identity = zeroIdentity;
                 }
             }
 
@@ -2874,12 +2871,17 @@ class ConstraintExprVisitor final : public VNVisitor {
             AstForeach* const foreachp = new AstForeach{fl, headerp, bodyp};
             if (withp) {
                 // For 'with' clause: the nested operator terms, built from the identity
-                nodep->replaceWith(newTextBuildp(fl, textVarp, identity, foreachp,
-                                                 new AstVarRef{fl, textVarp, VAccess::READ}));
+                AstNodeExpr* const isEmptyp
+                    = new AstEqN{fl, new AstVarRef{fl, textVarp, VAccess::READ},
+                                 new AstConst{fl, AstConst::String{}, identity}};
+                nodep->replaceWith(newTextBuildp(
+                    fl, textVarp, identity, foreachp,
+                    new AstCond{fl, isEmptyp, new AstConst{fl, AstConst::String{}, zero},
+                                new AstVarRef{fl, textVarp, VAccess::READ}}));
             } else {
                 // For without 'with' clause: the operator applied to the element terms
                 nodep->replaceWith(newTextBuildp(fl, textVarp, "", foreachp,
-                                                 newTextApplyp(fl, textVarp, smtOp, identity)));
+                                                 newTextApplyp(fl, textVarp, smtOp, zero)));
             }
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
             return;

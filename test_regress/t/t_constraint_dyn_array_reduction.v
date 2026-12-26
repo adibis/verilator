@@ -66,13 +66,31 @@ module t;
     constraint c_prod {result == data.product();}
   endclass
 
+  // An empty array reduces to the values the reduction methods return
+  class EmptyTest;
+    rand bit [7:0] data[$];
+    rand bit [7:0] r_prod;
+    rand bit [7:0] r_and;
+    rand bit [7:0] r_prod_with;
+    rand bit [7:0] r_and_with;
+    constraint c_empty {
+      r_prod == data.product();
+      r_and == data.and();
+      r_prod_with == data.product() with (item);
+      r_and_with == data.and() with (item);
+    }
+  endclass
+
   initial begin
     static XorTest t_xor = new();
     static SumTest t_sum = new();
     static AndTest t_and = new();
     static OrTest t_or = new();
     static ProductTest t_prod = new();
+    static EmptyTest t_empty = new();
     int randomize_result;
+
+    t_empty.data.rand_mode(0);
 
     repeat (10) begin
       bit [7:0] exp;
@@ -112,6 +130,14 @@ module t;
       exp = 8'd1;
       foreach (t_prod.data[i]) exp *= t_prod.data[i];
       `checkh(t_prod.result, exp)
+
+      // Test empty
+      randomize_result = t_empty.randomize();
+      `checkd(randomize_result, 1);
+      `checkh(t_empty.r_prod, t_empty.data.product())
+      `checkh(t_empty.r_and, t_empty.data.and())
+      `checkh(t_empty.r_prod_with, t_empty.data.product() with (item))
+      `checkh(t_empty.r_and_with, t_empty.data.and() with (item))
     end
     $write("*-* All Finished *-*\n");
     $finish;
