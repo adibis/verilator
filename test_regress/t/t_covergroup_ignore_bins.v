@@ -54,14 +54,26 @@ module t;
     }
   endgroup
 
+  // cg4: a value of an ignore bin of a real coverpoint hits no other bin (IEEE 1800-2023 19.5.5)
+  covergroup cg4 with function sample (real r);
+    cp: coverpoint r {
+      bins low = {[0.0 : 10.0]};  // Also holds the ignored 5.0 and 6.5
+      bins high = {[10.0 : 100.0]};  // Also holds the ignored 75.0
+      ignore_bins ignored = {5.0, [6.0 : 7.0]};
+      ignore_bins open = {[50.0 : $]};
+    }
+  endgroup
+
   cg cg_inst;
   cg2 cg2_inst;
   cg3 cg3_inst;
+  cg4 cg4_inst;
 
   initial begin
     cg_inst = new;
     cg2_inst = new;
     cg3_inst = new;
+    cg4_inst = new;
 
     data = 13;
     cg_inst.sample();  // reserved - ignored
@@ -95,6 +107,14 @@ module t;
     data2 = 3;
     cg3_inst.sample();  // auto_3
     `checkr(cg3_inst.get_inst_coverage(), 100.0);
+
+    cg4_inst.sample(5.0);  // ignored
+    cg4_inst.sample(6.5);  // ignored
+    cg4_inst.sample(75.0);  // open
+    `checkr(cg4_inst.get_inst_coverage(), 0.0);
+    cg4_inst.sample(1.0);  // low
+    cg4_inst.sample(20.0);  // high
+    `checkr(cg4_inst.get_inst_coverage(), 100.0);
 
     $write("*-* All Finished *-*\n");
     $finish;

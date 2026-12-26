@@ -21,3 +21,7 @@ t.cg2.cp_full.all: 4
 t.cg3.cp_auto_lb.auto_2: 1
 t.cg3.cp_auto_lb.auto_3: 1
 t.cg3.cp_auto_lb.lb [ignore]: 1
+t.cg4.cp.high: 1
+t.cg4.cp.ignored [ignore]: 2
+t.cg4.cp.low: 1
+t.cg4.cp.open [ignore]: 1

@@ -1087,6 +1087,19 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     //====================================================================
     // VlCoverpoint conversion
 
+    // The condition that a real coverpoint's ignore or illegal bins match its value
+    AstNodeExpr* realExclusionCondition(AstCoverpoint* coverpointp, AstNodeExpr* exprp) {
+        AstNodeExpr* condp = new AstConst{coverpointp->fileline(), AstConst::BitFalse{}};
+        for (AstNode* const nodep : coverpointp->binspList()) {
+            AstCoverBin* const binp = VN_AS(nodep, CoverBin);
+            if (binp->binsType().binIsNormal()) continue;
+            if (AstNodeExpr* const binCondp = buildBinCondition(binp, exprp)) {
+                condp = new AstOr{binp->fileline(), condp, binCondp};
+            }
+        }
+        return condp;
+    }
+
     static bool coverpointHasStateExclusions(const AstCoverpoint* coverpointp) {
         for (const AstNode* const nodep : coverpointp->binspList()) {
             const AstCoverBin* const binp = VN_AS(nodep, CoverBin);
@@ -2333,20 +2346,30 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             m_sampleFuncp->addStmtsp(
                 itemCall(fl, cpVarp, VCMethod::COVERGROUP_CLEAR_HIT_LIST)->makeStmt());
         }
-        if (dynamic && coverpointHasStateExclusions(coverpointp)) {
+        const bool real = !exprp->dtypep()->skipRefp()->isIntegralOrPacked();
+        if ((dynamic || real) && coverpointHasStateExclusions(coverpointp)) {
             AstVar* const excludedp
                 = new AstVar{fl, VVarType::BLOCKTEMP,
                              "__VcpExcluded_" + sanitizeGeneratedName(coverpointp->name()),
                              coverpointp->findBitDType()};
             excludedp->funcLocal(true);
             m_sampleFuncp->addDeclsp(excludedp);
-            AstCMethodHard* const callp
-                = itemCall(fl, cpVarp,
-                           exprp->isWide() ? VCMethod::COVERGROUP_VALUE_EXCLUDED_W
-                                           : VCMethod::COVERGROUP_VALUE_EXCLUDED,
-                           {exprp->cloneTree(false)});
-            callp->dtypeSetBit();
-            addSampleStmt(new AstAssign{fl, new AstVarRef{fl, excludedp, VAccess::WRITE}, callp});
+            AstNodeExpr* excludedValuep;
+            if (real) {
+                // Without runtime value metadata, a value is excluded where an ignore or illegal
+                // bin matches it (IEEE 1800-2023 19.5.5, 19.5.6)
+                excludedValuep = realExclusionCondition(coverpointp, exprp);
+            } else {
+                AstCMethodHard* const callp
+                    = itemCall(fl, cpVarp,
+                               exprp->isWide() ? VCMethod::COVERGROUP_VALUE_EXCLUDED_W
+                                               : VCMethod::COVERGROUP_VALUE_EXCLUDED,
+                               {exprp->cloneTree(false)});
+                callp->dtypeSetBit();
+                excludedValuep = callp;
+            }
+            addSampleStmt(
+                new AstAssign{fl, new AstVarRef{fl, excludedp, VAccess::WRITE}, excludedValuep});
             m_excludedVars.emplace(cpVarp, excludedp);
         }
 
