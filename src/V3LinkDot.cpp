@@ -6149,8 +6149,16 @@ class LinkDotResolveVisitor final : public VNVisitor {
                 // which may find std::randomize and overwrite classOrPackagep
                 return;
             }
-            VSymEnt* const foundp
+            VSymEnt* foundp
                 = m_statep->findSymPrefixed(dotSymp, nodep->name(), baddot, first, !first);
+            // In a class these built-in methods are found before any declaration of an enclosing
+            // scope (IEEE 1800-2023 18.8, 18.9); a covergroup has no such methods
+            const AstClass* const modClassp = VN_CAST(m_modp, Class);
+            if (foundp && first && modClassp && !modClassp->isCovergroup()
+                && (nodep->name() == "rand_mode" || nodep->name() == "constraint_mode")
+                && !VN_IS(foundp->parentp()->nodep(), Class)) {
+                foundp = nullptr;
+            }
             AstNodeFTask* const taskp = foundp ? VN_CAST(foundp->nodep(), NodeFTask) : nullptr;
             AstNodeModule* const taskModulep = foundp ? foundp->classOrPackagep() : nullptr;
             // Ignore deferring linking of functions inside params of classes extending
