@@ -62,6 +62,7 @@ struct SvaVertexData final {
     AstNodeExpr* stateSigp = nullptr;  // Combinational state signal; OWNED during lowering
     AstNodeExpr* stateCountSigp = nullptr;  // Cover-sequence match count; OWNED during lowering
     AstNodeExpr* stateCountOverflowSigp = nullptr;  // Count overflow; OWNED during lowering
+    uint64_t stateCountBound = 0;  // Upper bound of stateCountSigp
     std::vector<AstNodeExpr*> impliedGuardps;  // Guards holding whenever the vertex is active
     bool delayRingCounts = false;  // Ring slots hold cover-sequence match counts
     bool needsReg = false;  // True if vertex has incoming clocked edge
@@ -1798,6 +1799,7 @@ static bool countsMatches(const AstNodeCoverOrAssert* assertp) {
 // NFA Lowering (converts NFA graph to synthesizable AstAlways blocks)
 
 class SvaNfaLowering final {
+    static constexpr uint64_t kCountWraps = 1ULL << 32;  // Count bounds this high may overflow
     AstNodeModule* const m_modp;  // Module to add state vars and always blocks to
     AstNodeDType* const m_u32DTypep;  // Shared unsigned counter dtype
     V3UniqueNames m_names{"__Vnfa"};  // Unique names for generated variables
@@ -1865,15 +1867,20 @@ class SvaNfaLowering final {
         }
         return addCountp(flp, nullptr, countp, enablep);
     }
+    // Add a count, checking for 32-bit overflow unless the bounds of both operands exclude it
     static AstNodeExpr* addCheckedCountp(FileLine* const flp, AstNodeExpr* const totalCountp,
                                          AstNodeExpr* const contributionp, AstNodeExpr*& overflowp,
+                                         uint64_t& totalBound, const uint64_t contributionBound,
                                          AstNodeExpr* const contributionOverflowp = nullptr) {
         if (contributionOverflowp) { overflowp = orExprs(flp, overflowp, contributionOverflowp); }
+        const bool mayWrap = totalBound + contributionBound >= kCountWraps;
+        totalBound = std::min(totalBound + contributionBound, kCountWraps);
         if (!totalCountp) return contributionp;
-        AstNodeExpr* const oldTotalp = totalCountp->cloneTreePure(false);
         AstNodeExpr* const resultp = new AstAdd{flp, totalCountp, contributionp};
-        overflowp
-            = orExprs(flp, overflowp, new AstLt{flp, resultp->cloneTreePure(false), oldTotalp});
+        if (!mayWrap) return resultp;
+        overflowp = orExprs(
+            flp, overflowp,
+            new AstLt{flp, resultp->cloneTreePure(false), totalCountp->cloneTreePure(false)});
         return resultp;
     }
     AstIf* newCountOverflowWarning(FileLine* const flp, AstNodeExpr* const condp) const {
@@ -2050,6 +2057,7 @@ class SvaNfaLowering final {
             // Packed rings store whether any thread arrives, count rings store how many.
             AstNodeExpr* incomingp = nullptr;
             AstNodeExpr* incomingOverflowp = nullptr;
+            uint64_t incomingBound = 0;
             for (const V3GraphEdge& edger : vtxp->inEdges()) {
                 ++m_statDelayRingEdgeVisits;
                 const SvaTransEdge& tedger = static_cast<const SvaTransEdge&>(edger);
@@ -2079,6 +2087,7 @@ class SvaNfaLowering final {
                         new AstLogNot{c.flp, c.disableExprp->cloneTreePure(false)});
                 }
                 incomingp = addCheckedCountp(c.flp, incomingp, contribp, incomingOverflowp,
+                                             incomingBound, fromVtxp->datap()->stateCountBound,
                                              contribOverflowp);
             }
             UASSERT_OBJ(incomingp, vtxp, "Delay ring has no incoming edge");
@@ -2233,6 +2242,7 @@ class SvaNfaLowering final {
     // wireMatchAndMidSources. For cover sequence, also count each end-of-match
     // so the action can be replayed without unrolling endpoints.
     void computeTerminalMatchAndReject(LowerCtx& c, SignalSet& sigs, const bool needMatchCount) {
+        uint64_t matchCountBound = 0;
         for (const SvaTransEdge* const tedgep : c.graph.allEdges()) {
             if (tedgep->toVtxp() != c.graph.m_matchVertexp) continue;
             SvaStateVertex* const fromVtxp = tedgep->fromVtxp();
@@ -2254,9 +2264,9 @@ class SvaNfaLowering final {
                     contributionp = gateCheckedCountp(c.flp, contributionp, contributionOverflowp,
                                                       tedgep->m_condp->cloneTreePure(false));
                 }
-                sigs.matchCountp
-                    = addCheckedCountp(c.flp, sigs.matchCountp, contributionp,
-                                       sigs.matchCountOverflowp, contributionOverflowp);
+                sigs.matchCountp = addCheckedCountp(
+                    c.flp, sigs.matchCountp, contributionp, sigs.matchCountOverflowp,
+                    matchCountBound, fromVtxp->datap()->stateCountBound, contributionOverflowp);
             }
 
             if (fromVtxp->m_delayRingSize && !fromVtxp->m_isFixedDelayRing) {
@@ -2497,6 +2507,7 @@ class SvaNfaLowering final {
             vtxp->datap()->stateSigp = new AstLogAnd{c.flp, doneLOrp, doneROrp};
             vtxp->datap()->stateCountSigp = new AstExtend{
                 c.flp, vtxp->datap()->stateSigp->cloneTreePure(false), m_u32DTypep->width()};
+            vtxp->datap()->stateCountBound = 1;
         } else if (vtxp != c.graph.m_startVertexp && !vtxp->datap()->stateVarp
                    && !vtxp->datap()->delayRingVarp && !vtxp->m_isMatch && !vtxp->m_isRejectSink) {
             // OR of the active sources of the incoming Links, each gated by its Link
@@ -2504,6 +2515,7 @@ class SvaNfaLowering final {
             AstNodeExpr* nextStatep = nullptr;
             AstNodeExpr* nextStateCountp = nullptr;
             AstNodeExpr* nextStateCountOverflowp = nullptr;
+            uint64_t nextStateCountBound = 0;
             for (const V3GraphEdge& er : vtxp->inEdges()) {
                 ++m_statLinkEdgeVisits;
                 const SvaTransEdge& te = static_cast<const SvaTransEdge&>(er);
@@ -2534,14 +2546,16 @@ class SvaNfaLowering final {
                                                            countContributionOverflowp, enablep);
                 }
                 nextStateCountp
-                    = countMatches
-                          ? addCheckedCountp(c.flp, nextStateCountp, countContributionp,
-                                             nextStateCountOverflowp, countContributionOverflowp)
-                          : addCountp(c.flp, nextStateCountp, countContributionp);
+                    = countMatches ? addCheckedCountp(c.flp, nextStateCountp, countContributionp,
+                                                      nextStateCountOverflowp, nextStateCountBound,
+                                                      fromVtxp->datap()->stateCountBound,
+                                                      countContributionOverflowp)
+                                   : addCountp(c.flp, nextStateCountp, countContributionp);
             }
             vtxp->datap()->stateSigp = nextStatep;
             vtxp->datap()->stateCountSigp = nextStateCountp;
             vtxp->datap()->stateCountOverflowSigp = nextStateCountOverflowp;
+            vtxp->datap()->stateCountBound = nextStateCountBound;
         }
         // Complete the outgoing edge conditions before any target reads them
         for (V3GraphEdge& edger : vtxp->outEdges()) {
@@ -2558,6 +2572,7 @@ class SvaNfaLowering final {
         c.graph.m_startVertexp->datap()->stateSigp = triggerExprp->cloneTreePure(false);
         c.graph.m_startVertexp->datap()->stateCountSigp
             = new AstExtend{c.flp, triggerExprp->cloneTreePure(false), m_u32DTypep->width()};
+        c.graph.m_startVertexp->datap()->stateCountBound = 1;
         for (V3GraphVertex& vtxr : c.graph.m_graph.vertices()) {
             SvaStateVertex* const vtxp = static_cast<SvaStateVertex*>(&vtxr);
             if (vtxp->datap()->stateVarp) {
@@ -2566,7 +2581,13 @@ class SvaNfaLowering final {
                 vtxp->datap()->stateCountSigp = new AstExtend{
                     c.flp, new AstVarRef{c.flp, vtxp->datap()->stateVarp, VAccess::READ},
                     m_u32DTypep->width()};
+                vtxp->datap()->stateCountBound = 1;
             } else if (vtxp->datap()->delayRingVarp) {
+                // A packed ring holds at most one thread per slot, and its head one
+                vtxp->datap()->stateCountBound = vtxp->datap()->delayRingCounts ? kCountWraps
+                                                 : vtxp->m_isFixedDelayRing
+                                                     ? 1
+                                                     : vtxp->m_delayRingSize;
                 if (vtxp->m_isFixedDelayRing) {
                     // state_count = wrapped ? head : 0; state = state_count != 0;
                     AstNodeExpr* const countp = delayRingOutputCount(c.flp, vtxp);
