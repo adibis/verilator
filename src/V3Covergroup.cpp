@@ -2647,6 +2647,11 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // {[$:hi]} == (expr <= hi).
     AstNodeExpr* makeOpenRangeCondition(FileLine* fl, AstNodeExpr* exprp, AstConst* boundp,
                                         bool isLowerBound) {
+        if (exprp->isDouble()) {
+            AstConst* const realp = newRealConst(boundp);
+            if (isLowerBound) return new AstGteD{fl, exprp->cloneTree(false), realp};
+            return new AstLteD{fl, exprp->cloneTree(false), realp};
+        }
         AstConst* const widep = widenConst(fl, boundp, exprp->widthMin());
         if (isLowerBound) {
             if (exprp->isSigned()) return new AstGteS{fl, exprp->cloneTree(false), widep};

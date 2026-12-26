@@ -239,6 +239,14 @@ module t;
     }
   endgroup
 
+  // A real range bounded by '$' holds every value past its other bound (IEEE 1800-2023 19.5.1).
+  covergroup cg_real_open with function sample (real value);
+    cp: coverpoint value {
+      bins high = {[0.1 : $]};
+      bins low = {[$ : -1.0]};
+    }
+  endgroup
+
   // More values than one constructor call describes
   covergroup cg_many_values with function sample (bit [9:0] value);
     cp: coverpoint value {
@@ -287,6 +295,7 @@ module t;
   cg_resolution_excl resolution_excl_cov = new;
   cg_real_values real_values_cov = new;
   cg_real_point real_point_cov = new;
+  cg_real_open real_open_cov = new;
   cg_many_values many_values_cov = new;
 
   always @(posedge clk) begin
@@ -357,6 +366,13 @@ module t;
       real_point_cov.sample(2.0);
       real_point_cov.sample(3.0);
       `checkr(real_point_cov.get_inst_coverage(), 100.0);
+      real_open_cov.sample(0.05);
+      real_open_cov.sample(-0.95);
+      `checkr(real_open_cov.get_inst_coverage(), 0.0);
+      real_open_cov.sample(0.1);
+      `checkr(real_open_cov.get_inst_coverage(), 50.0);
+      real_open_cov.sample(-1.0);
+      `checkr(real_open_cov.get_inst_coverage(), 100.0);
       many_values_cov.sample(2);
       `checkr(many_values_cov.get_inst_coverage(), 0.0);
       many_values_cov.sample(599);
