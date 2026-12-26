@@ -129,7 +129,6 @@ class VlCoverpoint VL_NOT_FINAL : public VlCoverpointIf {
 
 protected:
     // MEMBERS (protected so VlCoverpointT::incrementBin can update them)
-    uint32_t m_atLeast = 1;  // option.at_least (coverpoint-wide)
     uint32_t m_total = 0;  // bins across all sets
     uint32_t m_normal = 0;  // Normal bins (coverage denominator)
     uint32_t m_nextBase = 0;  // running append cursor
@@ -276,6 +275,7 @@ public:
     // Deliberately not on VlCoverpointIf: only coverage-database registration needs it.
     VlCovBinKind binKind(uint32_t i) const { return namerFor(reportedBin(i)).set(); }
     void coverageParts(double& covered, double& total) const override {
+        loadAtLeast();
         // Count Normal bins that reached option.at_least on demand, so the hot
         // path (incrementBin) stays a plain counter bump.
         uint32_t numCovered = 0;
@@ -397,8 +397,7 @@ private:
     // index computed here provably fits.  That bound is far beyond anything
     // storable anyway: m_flatCountsp alone would need 16GB.
     uint32_t m_numAutoBins = 0;  // Product of per-dim Normal bin counts
-    uint32_t m_atLeast = 1;  // option.at_least
-    uint32_t m_numCovered = 0;  // Distinct bins hit >= m_atLeast (maintained incrementally)
+    mutable uint32_t m_numCovered = 0;  // Distinct bins hit >= m_atLeast (counted incrementally)
     Dimension* m_dimensionsp = nullptr;  // [m_dims], owned by the concrete cross runtime
     uint32_t* m_flatCountsp = nullptr;  // [m_numAutoBins] Per-bin hit counts
     Explicit* m_explicitp = nullptr;  // Absent for automatic-only crosses
@@ -436,6 +435,7 @@ private:
         return hasExplicitBins() ? m_explicitp->autoBins[i] : i;
     }
     std::string autoBinName(uint32_t flat) const;
+    void recountCovered() const override;
 
 protected:
     // CONSTRUCTORS
@@ -484,6 +484,7 @@ public:
     }
     std::string binName(uint32_t i) const override;
     void coverageParts(double& covered, double& total) const override {
+        loadAtLeast();
         total = hasExplicitBins() ? m_explicitp->normalBins + m_explicitp->autoBins.size()
                                   : m_numAutoBins;
         // With option.at_least 0, every bin is covered before any sample
@@ -654,9 +655,13 @@ public:
         m_fileline = fileline;
         loadWeight();
     }
-    // Cache each item weight before its generated covergroup owner is destroyed.
+    // Cache each item weight and option.at_least before its generated covergroup owner is
+    // destroyed.
     void unlendItemWeights() {
-        for (const auto& itemp : m_items) itemp->unlendWeight();
+        for (const auto& itemp : m_items) {
+            itemp->unlendWeight();
+            itemp->unlendAtLeast();
+        }
     }
     // The lending object is being destroyed.  Its members may already be gone, so
     // the weight is not read again; the last loaded value stays in effect.

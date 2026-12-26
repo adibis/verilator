@@ -462,6 +462,15 @@ module t;
     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
     cg_at_least_arg_inst.sample();  // addr0 x read
     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 50.0 + 25.0) / 3);
+    // A procedural option.at_least takes effect at once (IEEE 1800-2023 19.7)
+    cg_at_least_arg_inst.cp_cmd.option.at_least = 4;
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+    cg_at_least_arg_inst.addr_cmd.option.at_least = 4;
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 0.0) / 3);
+    cg_at_least_arg_inst.addr_cmd.option.at_least = 3;
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+    cg_at_least_arg_inst.cp_addr.option.at_least = 0;
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (100.0 + 0.0 + 25.0) / 3);
 
     // Sample cg_goal (option.goal in cross body; does not affect hit counting)
     // cg_goal: 2 of 4 cross bins hit

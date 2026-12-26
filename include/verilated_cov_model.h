@@ -112,6 +112,32 @@ public:
     /// Merge this item's coverable bins into its entry in 'items', the covergroup type's
     /// items merged over the instances
     virtual void mergeInto(VlCovMergedItems& items) const = 0;
+    /// Lend the coverpoint or cross option.at_least member, which holds the value init() took,
+    /// so procedural writes are observed (IEEE 1800-2023 19.7)
+    void lendAtLeast(const IData* atLeastp) {
+        m_atLeastp = atLeastp;
+        m_loadedAtLeast = *atLeastp;
+    }
+    /// Stop reading the option.at_least member when its owning covergroup object is destroyed
+    void unlendAtLeast() {
+        loadAtLeast();
+        m_atLeastp = nullptr;
+    }
+
+protected:
+    mutable uint32_t m_atLeast = 1;  // option.at_least
+    // Load an option.at_least written since it was last loaded
+    void loadAtLeast() const {
+        if (!m_atLeastp || *m_atLeastp == m_loadedAtLeast) return;
+        m_atLeast = m_loadedAtLeast = *m_atLeastp;
+        recountCovered();
+    }
+    // Recount the covered bins an implementor counts as they are hit, for a new m_atLeast
+    virtual void recountCovered() const {}
+
+private:
+    const IData* m_atLeastp = nullptr;  // Borrowed option.at_least member
+    mutable IData m_loadedAtLeast = 0;  // Last option.at_least seen through m_atLeastp
 };
 
 #endif  // Guard

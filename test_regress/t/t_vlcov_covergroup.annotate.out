@@ -1177,6 +1177,31 @@
 -000001  point: type=line comment=block hier=top.t
 -000000  point: type=line comment=block hier=top.t
 -000001  point: type=line comment=else hier=top.t
+            // A procedural option.at_least takes effect at once (IEEE 1800-2023 19.7)
+%000001     cg_at_least_arg_inst.cp_cmd.option.at_least = 4;
+-000001  point: type=line comment=block hier=top.t
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     cg_at_least_arg_inst.addr_cmd.option.at_least = 4;
+-000001  point: type=line comment=block hier=top.t
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 0.0) / 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     cg_at_least_arg_inst.addr_cmd.option.at_least = 3;
+-000001  point: type=line comment=block hier=top.t
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     cg_at_least_arg_inst.cp_addr.option.at_least = 0;
+-000001  point: type=line comment=block hier=top.t
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (100.0 + 0.0 + 25.0) / 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
         
             // Sample cg_goal (option.goal in cross body; does not affect hit counting)
             // cg_goal: 2 of 4 cross bins hit

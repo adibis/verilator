@@ -490,6 +490,16 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                                       ->makeStmt());
     }
 
+    // Keep the runtime item linked to its option.at_least member, so that procedural writes
+    // take effect (IEEE 1800-2023 19.7)
+    void lendItemAtLeast(FileLine* fl, AstNodeFuncCovItem* itemp, AstVar* itemVarp) {
+        AstCExpr* const atLeastAddrp = new AstCExpr{fl, "&"};
+        atLeastAddrp->add(newOptionSel(fl, itemp->optionVarp(), "at_least", VAccess::READ));
+        m_constructorp->addStmtsp(
+            itemCall(fl, itemVarp, VCMethod::COVERGROUP_LEND_AT_LEAST, {atLeastAddrp})
+                ->makeStmt());
+    }
+
     void generateItemWeight(FileLine* fl, AstNodeFuncCovItem* itemp, AstVar* itemVarp,
                             AstNode* optionsp) {
         for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
@@ -2550,6 +2560,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             itemCall(fl, cpVarp, VCMethod::COVERGROUP_INIT,
                      {ctext(fl, quoted(hier)), atLeastp, cnum(fl, static_cast<uint32_t>(idx))})
                 ->makeStmt());
+        lendItemAtLeast(fl, coverpointp, cpVarp);
         for (AstNodeStmt* const nsp : namerStmts) m_constructorp->addStmtsp(nsp);
         if (dynamic) {
             m_constructorp->addStmtsp(
@@ -3979,6 +3990,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                       ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))),
                       cnum(fl, static_cast<uint32_t>(fl->lineno())),
                       cnum(fl, static_cast<uint32_t>(fl->firstColumn()))})));
+        lendItemAtLeast(fl, crossp, cxVarp);
         const std::vector<AstCoverCrossBin*> bins
             = dynamic ? generateRuntimeCrossBins(crossp, cxVarp, cpVars, dimensions)
                       : generateCrossBins(crossp, cxVarp, layout);

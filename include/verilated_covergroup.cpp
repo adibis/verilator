@@ -1269,6 +1269,7 @@ std::string VlCoverpoint::normalBinName(uint32_t crossIdx) const {
 
 void VlCoverpoint::mergeInto(VlCovMergedItems& items) const {
     VlCovMergedItem& item = items.findNewItem(hier());
+    loadAtLeast();
     item.options(m_atLeast, typeWeight());
     // The bins coverageParts() counts
     for (const uint32_t bin : m_crossToBin) item.addBin(declaredBinName(bin), m_counts[bin]);
@@ -1618,6 +1619,19 @@ std::string VlCoverCross::autoBinName(uint32_t flat) const {
     }
     name += '>';
     return name;
+}
+
+void VlCoverCross::recountCovered() const {
+    m_numCovered = 0;
+    const uint32_t autoBins
+        = hasExplicitBins() ? static_cast<uint32_t>(m_explicitp->autoBins.size()) : m_numAutoBins;
+    for (uint32_t i = 0; i < autoBins; ++i) {
+        if (m_flatCountsp[autoIndex(i)] >= m_atLeast) ++m_numCovered;
+    }
+    if (!hasExplicitBins()) return;
+    for (const Bin& bin : m_explicitp->bins) {
+        if (bin.kind == VlCovBinKind::KIND_NORMAL && bin.count >= m_atLeast) ++m_numCovered;
+    }
 }
 
 void VlCoverCross::mergeInto(VlCovMergedItems& items) const {
