@@ -3374,6 +3374,14 @@ class SolverSmtLowering final : public V3SolverLowering {
         return new AstConstraintIf{fl, condp, thenBodyp, nullptr};
     }
 
+    // Make a lowered constraint an implication of condp, which keeps it soft if it is
+    static void guardConstraint(FileLine* fl, AstNodeExpr* condp, AstConstraintExpr* exprp) {
+        AstLogIf* const newp = new AstLogIf{fl, condp, exprp->exprp()->unlinkFrBack()};
+        newp->dtypeSetBit();
+        newp->user1(true);
+        exprp->exprp(newp);
+    }
+
     // Place a lowered item of a dist under the implications of its LogIf chain
     static AstNodeConstraintItem* guardDistItem(const AstNodeExpr* chainp,
                                                 AstNodeConstraintItem* itemp) {
@@ -3384,10 +3392,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         AstNodeExpr* const condp = logIfp->lhsp()->cloneTreePure(false);
         AstConstraintExpr* const exprp = VN_CAST(itemp, ConstraintExpr);
         if (!exprp) return new AstConstraintIf{fl, condp, itemp, nullptr};
-        AstLogIf* const newp = new AstLogIf{fl, condp, exprp->exprp()->unlinkFrBack()};
-        newp->dtypeSetBit();
-        newp->user1(true);
-        exprp->exprp(newp);
+        guardConstraint(fl, condp, exprp);
         return exprp;
     }
 
@@ -3664,20 +3669,33 @@ class SolverSmtLowering final : public V3SolverLowering {
     }
 
     // Weighted chain while the dist value can still be freshly drawn, membership
-    // once it is frozen; membership only when it can never be re-drawn.
-    AstNodeConstraintItem* gateFrozenDist(AstNodeConstraintItem* chainp, AstDist* distp,
-                                          const std::vector<DistBucket>& buckets,
-                                          AstVar* randModeVarp) {
+    // once it is frozen; membership only when it can never be re-drawn. Each is a
+    // constraint of its own, so the chain stays soft, and so does the membership of a soft dist.
+    AstConstraintExpr* gateFrozenDist(AstConstraintExpr* chainp, AstDist* distp,
+                                      const std::vector<DistBucket>& buckets, AstVar* randModeVarp,
+                                      bool soft) {
         FileLine* const fl = distp->fileline();
         AstNodeExpr* gatep = newDistGate(distp->exprp(), randModeVarp, fl);
-        if (VN_IS(gatep, Const)) {
-            const bool drawable = !VN_AS(gatep, Const)->isZero();
+        if (VN_IS(gatep, Const) && !VN_AS(gatep, Const)->isZero()) {
             VL_DO_DANGLING(pushDeletep(gatep), gatep);
-            if (drawable) return chainp;
-            VL_DO_DANGLING(pushDeletep(chainp), chainp);
-            return buildFrozenMembership(distp, buckets);
+            return chainp;
         }
-        return new AstConstraintIf{fl, gatep, chainp, buildFrozenMembership(distp, buckets)};
+        AstConstraintExpr* const frozenp = buildFrozenMembership(distp, buckets);
+        frozenp->isSoft(soft);
+        if (VN_IS(gatep, Const)) {
+            VL_DO_DANGLING(pushDeletep(gatep), gatep);
+            VL_DO_DANGLING(pushDeletep(chainp), chainp);
+            return frozenp;
+        }
+        // The gate may be a mode word, and an implication's condition is a bit
+        AstNodeExpr* const condp = new AstRedOr{fl, gatep};
+        condp->dtypeSetBit();
+        AstNodeExpr* const notp = new AstLogNot{fl, condp->cloneTreePure(false)};
+        notp->dtypeSetBit();
+        guardConstraint(fl, condp, chainp);
+        guardConstraint(fl, notp, frozenp);
+        chainp->addNext(frozenp);
+        return chainp;
     }
 
     AstNodeExpr* newUniformRangePick(AstDist* distp, const AstInsideRange* irp) {
@@ -3882,15 +3900,17 @@ class SolverSmtLowering final : public V3SolverLowering {
                 cumSums.push_back(runningSump->cloneTreePure(true));
             }
 
-            AstNodeConstraintItem* chainp
+            AstConstraintExpr* chainp
                 = buildWeightedBucketChain(distp, buckets, bucketVarp, cumSums);
 
-            chainp = gateFrozenDist(chainp, distp, buckets, randModeVarp);
+            chainp = gateFrozenDist(chainp, distp, buckets, randModeVarp, soft);
 
             if (soft) {
                 membershipp->isSoft(true);
                 guardDistItem(constrExprp->exprp(), membershipp);
-                chainp = guardDistItem(constrExprp->exprp(), chainp);
+                for (AstNode* itemp = chainp; itemp; itemp = itemp->nextp()) {
+                    guardDistItem(constrExprp->exprp(), VN_AS(itemp, ConstraintExpr));
+                }
             }
             constrExprp->replaceWith(chainp);
             VL_DO_DANGLING(pushDeletep(constrExprp), constrExprp);
