@@ -213,8 +213,10 @@ public:
             entr.init(false);
         } else {
             if (AstConst* const constp = entr.constNodep()) {
+                // A null handle stays a variable reference, as its class type is needed
+                // to access a member through it
                 if (!dontOptimize(varrefp->varp()) && !varrefp->varp()->isWrittenByDpi()
-                    && !varrefp->varp()->isVirtIface()) {
+                    && !varrefp->varp()->isVirtIface() && !constp->isNull()) {
                     // Aha, variable is constant; substitute in.
                     // We'll later constant propagate
                     UINFO(4, "     replaceconst: " << varrefp);
