@@ -1,0 +1,4 @@
+No illegal transition.
+[0] %Error: t_covergroup_trans_default_illegal.v:13: Assertion failed in top.t.cg.sample: Illegal bin 'other' hit in coverpoint 'cp'
+%Error: t/t_covergroup_trans_default_illegal.v:13: Verilog $stop
+Aborting...

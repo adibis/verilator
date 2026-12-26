@@ -1635,6 +1635,7 @@ void AstCoverBin::dump(std::ostream& str) const {
     str << " " << m_binsType.ascii();
     if (m_isArray) str << "[]";
     dumpTreeBoolIf(str, "DEFAULT", m_isDefault);
+    dumpTreeBoolIf(str, "SEQUENCE", m_isDefaultSequence);
     if (m_isWildcard) str << "[*]";
     dumpTreeBoolIf(str, "SETEXPR", m_isSetExpr);
 }
@@ -1642,6 +1643,7 @@ void AstCoverBin::dumpJson(std::ostream& str) const {
     Super::dumpJson(str);
     dumpJsonBoolIf(str, "isArray", isArray());
     dumpJsonBoolIf(str, "isDefault", isDefault());
+    dumpJsonBoolIf(str, "isDefaultSequence", isDefaultSequence());
     dumpJsonBoolIf(str, "isWildcard", isWildcard());
     dumpJsonBoolIf(str, "isSetExpr", isSetExpr());
     str << ", \"binsType\": \"" << binsType().ascii() << "\"";

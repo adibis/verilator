@@ -15,4 +15,10 @@
                                                  : ... Suggest removing it, as values in no bins do not affect coverage
    25 |       ignore_bins others = default sequence iff (gate);   
       |                   ^~~~~~
+%Error: t/t_covergroup_ignore_default_bad.v:29:12: Default sequence bin 'others' is an array, but may only be one bin (IEEE 1800-2023 19.5.2).
+   29 |       bins others[] = default sequence;   
+      |            ^~~~~~
+%Error: t/t_covergroup_ignore_default_bad.v:30:20: Default sequence bin 'illegal_others' is an array, but may only be one bin (IEEE 1800-2023 19.5.2).
+   30 |       illegal_bins illegal_others[2] = default sequence iff (gate);   
+      |                    ^~~~~~~~~~~~~~
 %Error: Exiting due to

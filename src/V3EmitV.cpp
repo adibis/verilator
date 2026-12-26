@@ -521,7 +521,7 @@ class EmitVBaseVisitorConst VL_NOT_FINAL : public VNVisitorConst {
             puts("]");
         }
         if (nodep->isDefault()) {
-            puts(" = default");
+            puts(nodep->isDefaultSequence() ? " = default sequence" : " = default");
         } else if (nodep->transp()) {
             puts(" = ");
             for (AstNode* const setp : nodep->transpList()) {

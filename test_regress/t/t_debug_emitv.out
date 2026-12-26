@@ -1168,6 +1168,7 @@ module t;
             bins trep = (3'h0 => 3'h1);
             bins tarr[] = (3'h0 => 3'h1), (3'h1 => 
                                            3'h2);
+            bins tother = default sequence;
         };
     endfunction
     static int __Vint;

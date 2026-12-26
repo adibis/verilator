@@ -25,6 +25,17 @@ t.cg_array.cp_mix.tr: 1
 t.cg_array.cp_mix.vals[0]: 1
 t.cg_array.cp_mix.vals[1]: 0
 t.cg_array.cp_mix.vals[2]: 0
+t.cg_default_seq.covered.all: 8
+t.cg_default_seq.covered.none [illegal]: 0
+t.cg_default_seq.cp.allother [default]: 2
+t.cg_default_seq.cp.sa: 2
+t.cg_default_seq.cp.sc: 1
+t.cg_default_seq.guarded.other [default]: 3
+t.cg_default_seq.guarded.t: 0
+t.cg_default_seq.mixed.five: 1
+t.cg_default_seq.mixed.other [default]: 8
+t.cg_default_seq.mixed.t: 0
+t.cg_default_seq.only.all [default]: 8
 t.cg_first.cp_first.bad [illegal]: 0
 t.cg_first.cp_first.rise: 1
 t.cg_first.cp_first.stay: 2

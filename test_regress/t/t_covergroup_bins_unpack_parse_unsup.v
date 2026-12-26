@@ -18,10 +18,23 @@ module t;
     }
     defaults: coverpoint value {
       illegal_bins illegal_gated[2] = default iff (gate);
-      bins sequence_bin = default sequence;
-      bins sequence_gated = default sequence iff (gate);
-      illegal_bins illegal_sequence = default sequence;
-      illegal_bins illegal_sequence_gated = default sequence iff (gate);
+    }
+    // A sequence of more than 64 values is matched from a table
+    // verilog_format: off
+    long_sequence: coverpoint value {
+      bins long_rise = (
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 2
+      );
+      bins others = default sequence;
+    }
+    // verilog_format: on
+    // A repetition is matched as its item once
+    repetition: coverpoint value {
+      bins goto_rise = (1 => 2 [-> 1]);
+      bins others = default sequence;
     }
   endgroup
 

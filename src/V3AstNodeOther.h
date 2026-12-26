@@ -1116,6 +1116,7 @@ class AstCoverBin final : public AstNode {
     bool m_isArray = false;  // Bin is an array: of a bin per value or transition, or of
                              // arraySizep() bins
     bool m_isDefault = false;  // Bin is declared '= default', so holds the values of no other bins
+    bool m_isDefaultSequence = false;  // Default bin is '= default sequence', of transitions
     bool m_isWildcard = false;  // Bin uses wildcard matching (independent of ignore/illegal)
     bool m_isSetExpr = false;  // Ranges contain one set_covergroup_expression, not a braced list
 
@@ -1167,6 +1168,8 @@ public:
     string name() const override VL_MT_STABLE { return m_name; }
     VCoverBinsType binsType() const { return m_binsType; }
     bool isDefault() const { return m_isDefault; }
+    bool isDefaultSequence() const { return m_isDefaultSequence; }
+    void isDefaultSequence(bool flag) { m_isDefaultSequence = flag; }
     bool isWildcard() const { return m_isWildcard; }
     bool isArray() const { return m_isArray; }
     void isArray(bool flag) { m_isArray = flag; }
@@ -1176,6 +1179,7 @@ public:
         const AstCoverBin* const asamep = VN_DBG_AS(samep, CoverBin);
         return m_name == asamep->m_name && m_binsType.m_e == asamep->m_binsType.m_e
                && m_isArray == asamep->m_isArray && m_isDefault == asamep->m_isDefault
+               && m_isDefaultSequence == asamep->m_isDefaultSequence
                && m_isWildcard == asamep->m_isWildcard && m_isSetExpr == asamep->m_isSetExpr;
     }  // LCOV_EXCL_STOP
 };
@@ -1320,6 +1324,7 @@ public:
         addValuesp(valuesp);
     }
     ASTGEN_MEMBERS_AstCoverTransItem;
+    VTransRepType repType() const { return m_repType; }
     void dump(std::ostream& str) const override;
     void dumpJson(std::ostream& str) const override;
 };

@@ -229,6 +229,38 @@ module t;
   endgroup
   cg_overlap cg_overlap_inst = new;
 
+  // A 'default sequence' bin counts a transition, not the first sample, that completes no
+  // transition bin and leaves none pending since before (IEEE 1800-2023 19.5.2).  The example of
+  // 19.5.2, sc being a fixed sequence for its goto bin (12 => 3 [-> 1]), which this test leaves
+  // out: allother counts at 7 and 8.
+  covergroup cg_default_seq with function sample (bit [4:1] v, bit gate);
+    cp: coverpoint v {
+      bins sa = (4 => 5 => 6), (7, 8, 9, 10 => 11, 12);
+      bins sc = (12 => 2 => 2 => 3);
+      bins allother = default sequence;
+    }
+    // Every transition, without other transition bins
+    only: coverpoint v {
+      bins all = default sequence;
+    }
+    // A value bin does not hold a transition
+    mixed: coverpoint v {
+      bins five = {5};
+      bins t = (1 => 2);
+      bins other = default sequence;
+    }
+    guarded: coverpoint v {
+      bins t = (1 => 2);
+      bins other = default sequence iff (gate);
+    }
+    // Every transition is another bin's
+    covered: coverpoint v[1] {
+      bins all = (0, 1 => 0, 1);
+      illegal_bins none = default sequence;
+    }
+  endgroup
+  cg_default_seq cg_default_seq_inst = new;
+
   initial begin
     // Drive sequence 0->1->2->3->4 which hits all bins
     state = 0;
@@ -344,6 +376,13 @@ module t;
     begin
       automatic bit [1:0] samples[8] = '{1, 2, 1, 2, 1, 1, 1, 2};
       foreach (samples[i]) cg_overlap_inst.sample(samples[i]);
+    end
+
+    // cg_default_seq: the samples of the 19.5.2 example, guarded from the seventh
+    begin
+      automatic bit [4:1] samples[9] = '{4, 5, 7, 11, 8, 12, 2, 2, 3};
+      foreach (samples[i]) cg_default_seq_inst.sample(samples[i], i >= 6);
+      `checkr(cg_default_seq_inst.cp.get_inst_coverage(), 100.0);
     end
 
     $write("*-* All Finished *-*\n");

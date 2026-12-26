@@ -12,68 +12,62 @@
 %Warning-COVERIGN: t/t_covergroup_unsup.v:103:42: Unsupported: function call in coverage select expression
   103 |       bins one = crossfunc(); bins two = crossfunc() matches 2;
       |                                          ^~~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:123:27: Unsupported: 'sequence' in default cover bin
-  123 |     { bins defs = default sequence; }
-      |                           ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:126:7: Unsupported: 'wildcard' transition list in cover bin
-  126 |     { wildcard bins wbts = ( 1, 2 ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:125:7: Unsupported: 'wildcard' transition list in cover bin
+  125 |     { wildcard bins wbts = ( 1, 2 ); }
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:127:31: Unsupported: covergroup value range '[...]'
-  127 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:126:31: Unsupported: covergroup value range '[...]'
+  126 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
       |                               ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:127:42: Unsupported: covergroup value range '[...]'
-  127 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:126:42: Unsupported: covergroup value range '[...]'
+  126 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
       |                                          ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:127:57: Unsupported: covergroup value range '[...]'
-  127 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:126:57: Unsupported: covergroup value range '[...]'
+  126 |     { bins bts2 = ( 2, 3 ), ( [5:6] ), ( [5 +/- 2] ), ( [ 5 +%- 20.0] ) ; }
       |                                                         ^
+%Warning-COVERIGN: t/t_covergroup_unsup.v:129:23: Unsupported: '[*]' in cover transition
+  129 |     { bins bts2 = ( 3 [*5] ) ; }
+      |                       ^~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:130:23: Unsupported: '[*]' in cover transition
-  130 |     { bins bts2 = ( 3 [*5] ) ; }
+  130 |     { bins bts2 = ( 3 [*5:6] ) ; }
       |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:131:23: Unsupported: '[*]' in cover transition
-  131 |     { bins bts2 = ( 3 [*5:6] ) ; }
-      |                       ^~
+%Warning-COVERIGN: t/t_covergroup_unsup.v:131:23: Unsupported: '[->' in cover transition
+  131 |     { bins bts2 = ( 3 [->5] ) ; }
+      |                       ^~~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:132:23: Unsupported: '[->' in cover transition
-  132 |     { bins bts2 = ( 3 [->5] ) ; }
+  132 |     { bins bts2 = ( 3 [->5:6] ) ; }
       |                       ^~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:133:23: Unsupported: '[->' in cover transition
-  133 |     { bins bts2 = ( 3 [->5:6] ) ; }
-      |                       ^~~
+%Warning-COVERIGN: t/t_covergroup_unsup.v:133:23: Unsupported: '[=]' in cover transition
+  133 |     { bins bts2 = ( 3 [=5] ) ; }
+      |                       ^~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:134:23: Unsupported: '[=]' in cover transition
-  134 |     { bins bts2 = ( 3 [=5] ) ; }
+  134 |     { bins bts2 = ( 3 [=5:6] ) ; }
       |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:135:23: Unsupported: '[=]' in cover transition
-  135 |     { bins bts2 = ( 3 [=5:6] ) ; }
-      |                       ^~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:141:12: Unsupported: 'bins' array (non-auto)
-  141 |     { bins nonAuto[4]; }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:140:12: Unsupported: 'bins' array (non-auto)
+  140 |     { bins nonAuto[4]; }
       |            ^~~~~~~
+%Warning-COVERIGN: t/t_covergroup_unsup.v:151:7: Unsupported: 'wildcard' transition list in cover bin
+  151 |     { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
+      |       ^~~~~~~~
 %Warning-COVERIGN: t/t_covergroup_unsup.v:152:7: Unsupported: 'wildcard' transition list in cover bin
-  152 |     { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
+  152 |     { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:153:7: Unsupported: 'wildcard' transition list in cover bin
-  153 |     { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
-      |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:155:42: Unsupported: 'sequence' in default cover bin
-  155 |     { illegal_bins lib_def_seq = default sequence; }
-      |                                          ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:157:24: Unsupported: 'bins' explicit array size (treated as '[]')
-  157 |     { bins trans_sized[2] = ( 1 => 2 ); }
+%Warning-COVERIGN: t/t_covergroup_unsup.v:154:24: Unsupported: 'bins' explicit array size (treated as '[]')
+  154 |     { bins trans_sized[2] = ( 1 => 2 ); }
       |                        ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:160:7: Unsupported: 'wildcard' transition list in cover bin
-  160 |     { wildcard bins wb_long_trans = (
+%Warning-COVERIGN: t/t_covergroup_unsup.v:157:7: Unsupported: 'wildcard' transition list in cover bin
+  157 |     { wildcard bins wb_long_trans = (
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:171:20: Unsupported: 'with' in coverage select expression
-  171 |       bins bin_e = with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:168:20: Unsupported: 'with' in coverage select expression
+  168 |       bins bin_e = with (a);
       |                    ^~~~
-%Warning-COVERIGN: t/t_covergroup_unsup.v:172:24: Unsupported: 'with' in coverage select expression
-  172 |       bins bin_not_e = ! with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:169:24: Unsupported: 'with' in coverage select expression
+  169 |       bins bin_not_e = ! with (a);
       |                        ^
-%Warning-COVERIGN: t/t_covergroup_unsup.v:176:25: Unsupported: 'with' in coverage select expression
-  176 |       bins bin_e_with = with (a) with (a);
+%Warning-COVERIGN: t/t_covergroup_unsup.v:173:25: Unsupported: 'with' in coverage select expression
+  173 |       bins bin_e_with = with (a) with (a);
       |                         ^~~~
-%Error-UNSUPPORTED: t/t_covergroup_unsup.v:201:5: Unsupported: covergroup inheritance (extends)
-  201 |     covergroup extends cg_empty;
+%Error-UNSUPPORTED: t/t_covergroup_unsup.v:198:5: Unsupported: covergroup inheritance (extends)
+  198 |     covergroup extends cg_empty;
       |     ^~~~~~~~~~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
 %Error: Exiting due to

@@ -120,7 +120,6 @@ module t;
     { wildcard bins bwaw = {a} with ( b ); }
 
     { bins def = default; }
-    { bins defs = default sequence; }
 
     { bins bts = ( 1, 2 ); }
     { wildcard bins wbts = ( 1, 2 ); }
@@ -151,8 +150,6 @@ module t;
     // wildcard ignore/illegal bins with transition list
     { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
     { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
-    // illegal bins = default sequence
-    { illegal_bins lib_def_seq = default sequence; }
     // Explicit array size of transition bins
     { bins trans_sized[2] = ( 1 => 2 ); }
     // A wildcard transition list long enough to be matched from a table is no different

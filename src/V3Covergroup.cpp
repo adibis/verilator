@@ -270,6 +270,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     std::string m_covergroupName;  // Current covergroup's type name, see covergroupTypeName()
     AstFunc* m_sampleFuncp = nullptr;  // Current sample() function
     AstIf* m_cpGuardp = nullptr;  // Current coverpoint's iff guard, holding its sampling
+    std::vector<AstVar*> m_seqHits;  // Current coverpoint's transition bins' hit flags
+    std::vector<AstVar*> m_seqStates;  // Its states of sequences of more than two values
+    const char* m_seqUnknownp = nullptr;  // Why its matching cannot tell transitions in no bin
     AstFunc* m_constructorp = nullptr;  // Current constructor
     std::vector<AstCoverpoint*> m_coverpoints;  // Coverpoints in current covergroup
     std::map<std::string, AstCoverpoint*> m_coverpointMap;  // Name -> coverpoint for fast lookup
@@ -1808,7 +1811,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         FileLine* const fl = binp->fileline();
         if (binp->iffp()) condp = new AstLogAnd{fl, binp->iffp()->cloneTree(false), condp};
         const auto excluded = m_excludedVars.find(cpVarp);
-        if (excluded != m_excludedVars.end() && !binp->transp()
+        if (excluded != m_excludedVars.end() && !binp->transp() && !binp->isDefaultSequence()
             && (binp->binsType().binIsNormal() || binp->isDefault())) {
             condp = new AstLogAnd{
                 fl, new AstNot{fl, new AstVarRef{fl, excluded->second, VAccess::READ}}, condp};
@@ -2266,6 +2269,36 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         emitConvHitIf(coverpointp, binp, cpVarp, runBinIndex(fl, exprp, run), condp);
     }
 
+    // Emit a 'default sequence' bin's sample() code: it counts a transition, so not the first
+    // sample, that completes no transition bin and leaves none pending since before; bit 0 of a
+    // sequence's state is a match this sample starts (IEEE 1800-2023 19.5.2).  False, warning,
+    // if the coverpoint's matching cannot tell (see m_seqUnknownp).
+    bool generateDefaultSequenceBin(AstCoverpoint* coverpointp, AstCoverBin* binp, AstVar* cpVarp,
+                                    uint64_t idx) {
+        FileLine* const fl = binp->fileline();
+        if (m_seqUnknownp) {
+            binp->v3warn(COVERIGN, "Unsupported: 'default sequence' bin of a coverpoint with "
+                                       << m_seqUnknownp << "; bin " << binp->prettyNameQ()
+                                       << " ignored");
+            return false;
+        }
+        AstVar* const sampledp = createSequenceStateVar(coverpointp, binp, 1);
+        AstNodeExpr* busyp = nullptr;  // A transition bin completes, or stays pending
+        const auto either
+            = [&](AstNodeExpr* termp) { busyp = busyp ? new AstLogOr{fl, busyp, termp} : termp; };
+        for (AstVar* const hitp : m_seqHits) either(new AstVarRef{fl, hitp, VAccess::READ});
+        for (AstVar* const statep : m_seqStates) {
+            either(new AstRedOr{fl, new AstSel{fl, new AstVarRef{fl, statep, VAccess::READ}, 1,
+                                               statep->width() - 1}});
+        }
+        AstNodeExpr* condp = new AstVarRef{fl, sampledp, VAccess::READ};
+        if (busyp) condp = new AstLogAnd{fl, condp, new AstLogNot{fl, busyp}};
+        emitConvHitIf(coverpointp, binp, cpVarp, cnum(fl, static_cast<uint32_t>(idx)), condp);
+        addSampleStmt(new AstAssign{fl, new AstVarRef{fl, sampledp, VAccess::WRITE},
+                                    new AstConst{fl, AstConst::WidthedValue{}, 1, 1}});
+        return true;
+    }
+
     // Emit a transition bin's sample() code.  Its sequences each note in a flag whether this
     // sample completes them, so the bin counts the sample once however many do (IEEE 1800-2023
     // 19.5.2):
@@ -2286,6 +2319,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                          binp->findBitDType()};
         hitVarp->funcLocal(true);
         m_sampleFuncp->addDeclsp(hitVarp);
+        m_seqHits.push_back(hitVarp);
         addSampleStmt(new AstAssign{fl, new AstVarRef{fl, hitVarp, VAccess::WRITE},
                                     new AstConst{fl, AstConst::BitFalse{}}});
         for (AstNode* const setp : binp->transpList()) {
@@ -2320,6 +2354,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_cpBins.emplace(cpVarp, CoverpointBins{});
         m_cpBins.at(cpVarp).exprp = exprp;
         m_cpBins.at(cpVarp).crossed = crossFed;
+        m_seqHits.clear();
+        m_seqStates.clear();
+        m_seqUnknownp = nullptr;
         // Create the runtime in the instance node first; everything below configures it.
         m_constructorp->addStmtsp(makeItemCreate(fl, cpVarp, VCMethod::COVERGROUP_ADD_COVERPOINT));
         generateItemWeight(fl, coverpointp, cpVarp, coverpointp->optionsp());
@@ -2492,6 +2529,13 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         for (AstCoverBin* const defBinp : defaultBins) {
             FileLine* const dfl = defBinp->fileline();
+            if (defBinp->isDefaultSequence()) {
+                if (generateDefaultSequenceBin(coverpointp, defBinp, cpVarp, idx)) {
+                    namerStmts.push_back(
+                        makeNamer(cpVarp, defBinp, -1, static_cast<uint32_t>(idx++)));
+                }
+                continue;
+            }
             namerStmts.push_back(makeNamer(cpVarp, defBinp, -1, static_cast<uint32_t>(idx)));
             AstNodeExpr* condp = buildDefaultCondition(coverpointp, exprp, dfl);
             if (sizedMatchedp) {
@@ -2730,6 +2774,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         std::vector<AstCoverTransItem*> items;
         for (AstNode* const itemp : transSetp->itemspList())
             items.push_back(VN_AS(itemp, CoverTransItem));
+        // Matching counts a repetition's item once
+        for (const AstCoverTransItem* const itemp : items) {
+            if (itemp->repType() != VTransRepType::NONE) m_seqUnknownp = "a transition repetition";
+        }
 
         if (items.empty()) {
             binp->v3error("Transition set without items");
@@ -2750,6 +2798,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             // Every value resolved, nothing is left to report of a sequence that never completes
             if (!transitionPossible(transSetp, exprp)) return;
             ++m_statTransitionTables;
+            m_seqUnknownp = "a transition of more than 64 values";
             AstVar* const cpVarp = m_cpVarMap.at(coverpointp->name());
             const uint32_t seq = m_cpBins.at(cpVarp).transitions++;
             m_constructorp->addStmtsp(
@@ -2770,6 +2819,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
         const int width = static_cast<int>(items.size()) - 1;
         AstVar* const stateVarp = createSequenceStateVar(coverpointp, binp, width);
+        if (width > 1) m_seqStates.push_back(stateVarp);
         // Whether the sample matches each item but the last, the first in the LSB
         AstNodeExpr* matchp = nullptr;
         for (int k = 0; k < width; ++k) {
