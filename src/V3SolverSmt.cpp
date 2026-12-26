@@ -719,7 +719,9 @@ class ConstraintExprVisitor final : public VNVisitor {
     // Bottom-up user1 propagation on inlined expression tree
     void propagateUser1InlineRecurse(AstNodeExpr* nodep) {
         if (VN_IS(nodep, NodeVarRef)) {
-            nodep->user1(VN_AS(nodep, NodeVarRef)->varp()->rand().isRandomizable());
+            // An argument may already read a solver variable, as an array size
+            nodep->user1(nodep->user1()
+                         || VN_AS(nodep, NodeVarRef)->varp()->rand().isRandomizable());
             return;
         }
         if (VN_IS(nodep, Const)) {
