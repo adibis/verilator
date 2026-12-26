@@ -63,6 +63,55 @@ class RandNestedStructIndexTest;
   constraint c_deep { deep[idx + 1].mid.inner.tag == 4'h6; }
 endclass
 
+// Class handles compared where the solve picks an operand: an element at a random index, null out
+// of the array, or a ?: on a random condition
+class Item;
+  int v;
+endclass
+
+class RandHandleCompareTest;
+  rand bit [1:0] idx;
+  rand bit r;
+  rand bit [3:0] x;
+  rand bit [3:0] y;
+  rand bit [3:0] z;
+  Item items[3];
+  rand Item ritems[2];
+  Item h1;
+  Item h2;
+  // verilog_format: off
+  constraint c_index {
+    if (items[idx] == items[0]) {
+      x == 1;
+    } else if (items[idx] != null) {
+      x == 2;
+    } else {
+      x == 3;
+    }
+  }
+  // verilog_format: on
+  constraint c_cond {
+    if ((r ? h1 : h2) == h1) {
+      y == 1;
+    } else {
+      y == 2;
+    }
+  }
+  constraint c_rand_array {
+    if (ritems[idx[0]] == h2) {
+      z == 1;
+    } else {
+      z == 2;
+    }
+  }
+  function new();
+    foreach (items[i]) items[i] = new;
+    foreach (ritems[i]) ritems[i] = new;
+    h1 = new;
+    h2 = ritems[1];
+  endfunction
+endclass
+
 module t;
   initial begin
     int randomize_result;
@@ -88,6 +137,19 @@ module t;
       `checkd(randomize_result, 1);
       `checkd(sobj.arr[sobj.idx].inner.tag, 4'h5);
       `checkd(sobj.deep[sobj.idx + 1].mid.inner.tag, 4'h6);
+    end
+    begin
+      automatic RandHandleCompareTest hobj = new();
+      automatic bit [3:0] seen = '0;
+      repeat (40) begin
+        randomize_result = hobj.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(hobj.x, hobj.idx == 0 ? 1 : hobj.idx < 3 ? 2 : 3);
+        `checkd(hobj.y, hobj.r ? 1 : 2);
+        `checkd(hobj.z, hobj.idx[0] ? 1 : 2);
+        seen[hobj.idx] = 1'b1;
+      end
+      `checkd(seen, 4'hf);
     end
     $write("*-* All Finished *-*\n");
     $finish;

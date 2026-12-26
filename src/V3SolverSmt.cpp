@@ -1797,8 +1797,73 @@ class ConstraintExprVisitor final : public VNVisitor {
     void visit(AstShiftL* nodep) override { handleShift(nodep); }
     void visit(AstShiftR* nodep) override { handleShift(nodep); }
     void visit(AstShiftRS* nodep) override { handleShift(nodep); }
+    // Whether exprp reads no random value but class handles, which a solve never picks
+    static bool isStateHandle(const AstNodeExpr* exprp) {
+        return !exprp->exists([](const AstNodeExpr* subp) {
+            const AstNodeDType* dtypep = subp->dtypep()->skipRefp();
+            while (dtypep->isNonPackedArray()) dtypep = dtypep->subDTypep()->skipRefp();
+            return subp->user1() && !VN_IS(dtypep, ClassRefDType);
+        });
+    }
+    // Whether exprp is a class handle, or a ?: of them
+    static bool isHandle(const AstNodeExpr* exprp) {
+        if (const AstCond* const condp = VN_CAST(exprp, Cond)) return isHandle(condp->thenp());
+        return VN_IS(exprp->dtypep()->skipRefp(), ClassRefDType);
+    }
+    // Class handles are state: a compare whose operand the solve picks, from a ?: or an element of
+    // a fixed-size array at a random index, compares each handle it may pick (IEEE 1800-2023
+    // 18.5.12)
+    bool editHandleCompare(AstNodeBiop* nodep) {
+        if (!VN_IS(nodep, Eq) && !VN_IS(nodep, Neq)) return false;
+        if (!isHandle(nodep->lhsp()) && !isHandle(nodep->rhsp())) return false;
+        const bool lhsState = isStateHandle(nodep->lhsp());
+        AstNodeExpr* const pickp = lhsState ? nodep->rhsp() : nodep->lhsp();
+        AstNodeExpr* const otherp = lhsState ? nodep->lhsp() : nodep->rhsp();
+        FileLine* const fl = nodep->fileline();
+        const auto compareWith = [&](AstNodeExpr* handlep) -> AstNodeExpr* {
+            AstNodeExpr* const otherClonep = otherp->cloneTreePure(false);
+            AstNodeBiop* const comparep
+                = VN_IS(nodep, Eq) ? static_cast<AstNodeBiop*>(new AstEq{fl, handlep, otherClonep})
+                                   : new AstNeq{fl, handlep, otherClonep};
+            comparep->dtypeSetBit();
+            comparep->user1(!isStateHandle(handlep) || !isStateHandle(otherClonep));
+            return comparep;
+        };
+        AstNodeExpr* newp = nullptr;
+        if (const AstCond* const condp = VN_CAST(pickp, Cond)) {
+            newp = new AstCond{fl, condp->condp()->cloneTreePure(false),
+                               compareWith(condp->thenp()->cloneTreePure(false)),
+                               compareWith(condp->elsep()->cloneTreePure(false))};
+        } else if (const AstArraySel* const selp = VN_CAST(pickp, ArraySel)) {
+            const AstUnpackArrayDType* const arrDtp
+                = VN_CAST(selp->fromp()->dtypep()->skipRefp(), UnpackArrayDType);
+            if (!arrDtp || !selp->bitp()->user1() || !isStateHandle(selp->fromp())) return false;
+            // An index out of the array reads null (IEEE 1800-2023 7.4.6)
+            newp = compareWith(new AstConst{fl, AstConst::Null{}});
+            for (int i = arrDtp->elementsConst() - 1; i >= 0; --i) {
+                AstEq* const atp
+                    = new AstEq{fl, selp->bitp()->cloneTreePure(false),
+                                new AstConst{fl, AstConst::WidthedValue{}, selp->bitp()->width(),
+                                             static_cast<uint32_t>(i)}};
+                atp->user1(true);
+                newp = new AstCond{
+                    fl, atp,
+                    compareWith(new AstArraySel{fl, selp->fromp()->cloneTreePure(false), i}),
+                    newp};
+                newp->user1(true);
+            }
+        } else {
+            return false;
+        }
+        newp->user1(true);
+        nodep->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(newp);
+        return true;
+    }
     void visit(AstNodeBiop* nodep) override {
         if (editFormat(nodep)) return;
+        if (editHandleCompare(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
     void visit(AstNodeUniop* nodep) override {
