@@ -845,7 +845,12 @@ class RandomizeMarkVisitor final : public VNVisitor {
         const bool randObject = nodep->fromp()->user1() || VN_IS(nodep->fromp(), LambdaArgRef);
         const bool randMember = nodep->varp()->rand().isRandomizable();
         const bool inStdWith = m_inStdWith && m_stdRandCallp;
-        if (randObject && randMember && !inStdWith) {
+        // Which object is read depends on random variables when a random index or a call with
+        // random arguments chooses it, so a state member's value does too
+        const AstArraySel* const selp = VN_CAST(nodep->fromp(), ArraySel);
+        const bool randChoice
+            = VN_IS(nodep->fromp(), NodeFTaskRef) || (selp && selp->bitp()->user1());
+        if (randObject && (randMember || randChoice) && !inStdWith) {
             nodep->user1(true);
         } else if (inStdWith && isVarInStdRandomizeArgs(nodep->varp())) {
             nodep->user1(true);

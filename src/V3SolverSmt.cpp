@@ -1329,10 +1329,17 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                    const AstArraySel* const arraySelp,
                                                    const AstVar* const arrayVarp,
                                                    const AstClass* const elemClassp) const {
-        if (!arraySelp->bitp()->user1() || !arrayVarp->rand().isRandomizable()) return nullptr;
+        // The objects of a non-rand array are not randomized, so only their state members are read
+        if (!arraySelp->bitp()->user1()
+            || (!arrayVarp->rand().isRandomizable() && nodep->varp()->rand().isRandomizable())) {
+            return nullptr;
+        }
         // An index read through a handle keeps the nested access lowering, and the cost linear;
         // decided before the index is converted, so not by a flag set while converting it
-        if (arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) return nullptr;
+        if (nodep->varp()->rand().isRandomizable()
+            && arraySelp->bitp()->exists([](const AstMemberRef*) { return true; })) {
+            return nullptr;
+        }
         const AstUnpackArrayDType* const adtypep
             = VN_AS(arrayVarp->dtypep()->skipRefp(), UnpackArrayDType);
         if (adtypep->elementsConst() > RAND_INDEX_ELEMENTS_MAX
@@ -1358,6 +1365,8 @@ class ConstraintExprVisitor final : public VNVisitor {
         for (uint32_t i = adtypep->elementsConst(); i-- > 0;) {
             AstConst* const indexp = new AstConst{fl, AstConst::WidthedValue{}, bitp->width(), i};
             AstMemberRef* const elemp = nodep->cloneTree(false);
+            // A state member is read at each element as a value
+            if (!nodep->varp()->rand().isRandomizable()) elemp->user1(false);
             // The clone selects through the same ArraySel as the member read
             AstNodeExpr* const elemBitp = VN_AS(elemp->fromp(), ArraySel)->bitp();
             elemBitp->replaceWith(indexp->cloneTree(false));
@@ -2310,11 +2319,41 @@ class ConstraintExprVisitor final : public VNVisitor {
     void visit(AstMemberRef* nodep) override {
         // A member of the result of a call with random arguments is read through the call's
         // inlined return expression
-        if (AstNodeFTaskRef* const callp = VN_CAST(nodep->fromp(), NodeFTaskRef)) {
-            AstNodeExpr* const inlinedp = callp->user1() ? newInlinedCallp(callp) : nullptr;
-            if (inlinedp) {
+        AstNodeFTaskRef* const callp = VN_CAST(nodep->fromp(), NodeFTaskRef);
+        const bool randCall = callp && callp->user1();
+        if (randCall) {
+            if (AstNodeExpr* const inlinedp = newInlinedCallp(callp)) {
                 callp->replaceWith(inlinedp);
                 VL_DO_DANGLING(pushDeletep(callp), callp);
+            }
+        }
+        // A state member of an object chosen by random variables is a choice among the members
+        // of a fixed-size array's elements, or else read as state
+        if (nodep->user1() && !nodep->varp()->rand().isRandomizable()) {
+            AstArraySel* const selp = VN_CAST(nodep->fromp(), ArraySel);
+            if (randCall || (selp && selp->bitp()->user1())) {
+                const AstNodeVarRef* const arrayRefp
+                    = selp ? VN_CAST(selp->fromp(), NodeVarRef) : nullptr;
+                const AstMemberRef* const arrayMemberp
+                    = selp ? VN_CAST(selp->fromp(), MemberRef) : nullptr;
+                const AstVar* const arrayVarp = arrayRefp      ? arrayRefp->varp()
+                                                : arrayMemberp ? arrayMemberp->varp()
+                                                               : nullptr;
+                const AstClassRefDType* const elemRefp
+                    = arrayVarp ? VN_CAST(selp->dtypep()->skipRefp(), ClassRefDType) : nullptr;
+                const AstUnpackArrayDType* const choiceDtp
+                    = elemRefp ? elementChoiceDTypep(nodep, selp, arrayVarp, elemRefp->classp())
+                               : nullptr;
+                if (choiceDtp) {
+                    AstNodeExpr* const choicep = newElementChoicep(nodep, selp, choiceDtp);
+                    nodep->replaceWith(choicep);
+                    VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                    iterateAndNextNull(choicep);
+                    return;
+                }
+                nodep->user1(false);
+                editFormat(nodep);
+                return;
             }
         }
         // Check if rootVar is globalConstrained
@@ -3171,6 +3210,26 @@ class ConstraintExprVisitor final : public VNVisitor {
         // replaceWith would trip the "no back" assertion -- substitute the root pointer
         // directly instead.
         AstNodeExpr* inlinedp = retExprp->cloneTreePure(false);
+        // A method's own members are read through the object it is called on
+        if (const AstMethodCall* const methodp = VN_CAST(nodep, MethodCall)) {
+            std::vector<AstVarRef*> memberRefps;
+            inlinedp->foreach([&](AstVarRef* refp) {
+                if (refp->varp()->isClassMember() && !refp->varp()->lifetime().isStatic()) {
+                    memberRefps.push_back(refp);
+                }
+            });
+            for (AstVarRef* const refp : memberRefps) {
+                AstMemberRef* const memberRefp = new AstMemberRef{
+                    refp->fileline(), methodp->fromp()->cloneTreePure(false), refp->varp()};
+                memberRefp->dtypep(refp->dtypep());
+                if (refp == inlinedp) {
+                    inlinedp = memberRefp;
+                } else {
+                    refp->replaceWith(memberRefp);
+                }
+                VL_DO_DANGLING(refp->deleteTree(), refp);
+            }
+        }
         for (const auto& tconnect : tconnects) {
             const AstVar* const portp = tconnect.first;
             AstArg* const argp = tconnect.second;

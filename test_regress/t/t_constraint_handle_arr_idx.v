@@ -177,6 +177,36 @@ class Guarded;
   endfunction
 endclass
 
+class Cfg;
+  int nr;
+endclass
+
+// A state member of an element chosen by a random index, directly or through a call
+class Picker;
+  Cfg arr[2];
+  rand bit r;
+  rand bit s;
+  function Cfg pick(bit i);
+    return arr[i];
+  endfunction
+  constraint c_pick {pick(r).nr == 4;}
+  constraint c_direct {arr[s].nr == 4;}
+  function new();
+    foreach (arr[i]) arr[i] = new;
+    arr[0].nr = 0;
+    arr[1].nr = 4;
+  endfunction
+endclass
+
+class PickerHolder;
+  rand Picker m;
+  rand bit [3:0] v;
+  constraint c_v {v < 5;}
+  function new();
+    m = new;
+  endfunction
+endclass
+
 // The element is returned by a call with a random argument
 class CallElem;
   rand Item h[2];
@@ -307,6 +337,24 @@ module t;
         seenR[int'(ce.r)] = 1;
       end
       if (seenR.num() < 2) `stop;
+    end
+
+    begin
+      automatic PickerHolder ph = new;
+      repeat (8) begin
+        randomize_result = ph.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ph.m.r, 1);
+        `checkd(ph.m.s, 1);
+        if (ph.v >= 5) `stop;
+        randomize_result = ph.m.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ph.m.r, 1);
+        `checkd(ph.m.s, 1);
+      end
+      ph.m.arr[1].nr = 3;
+      randomize_result = ph.randomize();
+      `checkd(randomize_result, 0);
     end
 
     $write("*-* All Finished *-*\n");
