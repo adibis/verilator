@@ -4747,6 +4747,16 @@ class WidthVisitor final : public VNVisitor {
             if (canLower) return;
         }
 
+        // An assertion ignores the weights (IEEE 1800-2023 16.14.2); an inline constraint keeps
+        // them, so that a zero weight still excludes the item's values
+        if (!m_constraintp && !m_withp) {
+            for (AstDistItem* const itemp : nodep->itemspList()) {
+                AstNodeExpr* const weightp = itemp->weightp();
+                weightp->replaceWith(new AstConst{itemp->fileline(), 1});
+                VL_DO_DANGLING(pushDeletep(weightp), weightp);
+            }
+        }
+
         // Outside constraint: lower to inside (ignores weights)
         AstNodeExpr* newp = nullptr;
         for (AstDistItem* const itemp : nodep->itemspList()) {
