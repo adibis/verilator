@@ -5164,6 +5164,7 @@ public:
         out.opStreamL(lhs, rhs);
     }
     string emitC() override { return "VL_STREAML_%nq%lq%rq(%lw, %P, %li, %ri)"; }
+    string emitSMT() const override;
     bool cleanOut() const override { return true; }
     bool cleanLhs() const override { return true; }
     bool cleanRhs() const override { return true; }
@@ -5183,6 +5184,7 @@ public:
         out.opAssign(lhs);
     }
     string emitC() override { return isWide() ? "VL_ASSIGN_W(%nw, %P, %li)" : "%li"; }
+    string emitSMT() const override { return dtypep()->isIntegralOrPacked() ? "%l" : ""; }
     bool cleanOut() const override { return false; }
     bool cleanLhs() const override { return false; }
     bool cleanRhs() const override { return false; }

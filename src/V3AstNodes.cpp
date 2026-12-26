@@ -4337,6 +4337,23 @@ void AstStreamDType::dumpSmall(std::ostream& str) const {
     Super::dumpSmall(str);
     str << "stream";
 }
+string AstStreamL::emitSMT() const {
+    // A stream of a queue or dynamic array has no fixed width
+    if (!dtypep()->isIntegralOrPacked()) return "";
+    const int width = lhsp()->width();
+    const int sliceSize = std::min(VN_AS(rhsp(), Const)->toSInt(), width);
+    // The slice at bit 0 of the operand is the most significant, the last one, which is narrower
+    // when the slice size does not divide the width, the least (IEEE 1800-2023 11.4.14.2). The
+    // operand is bound to a name, as each slice reads it.
+    string slicesSmt;
+    for (int lsb = (width - 1) / sliceSize * sliceSize; lsb >= 0; lsb -= sliceSize) {
+        const int msb = std::min(lsb + sliceSize, width) - 1;
+        const string sliceSmt
+            = "((_ extract " + std::to_string(msb) + " " + std::to_string(lsb) + ") __Vstream)";
+        slicesSmt = slicesSmt.empty() ? sliceSmt : "(concat " + sliceSmt + " " + slicesSmt + ")";
+    }
+    return "(let ((__Vstream %l)) " + slicesSmt + ")";
+}
 void AstStrengthSpec::dump(std::ostream& str) const {
     Super::dump(str);
     str << " (" << m_s0.ascii() << ", " << m_s1.ascii() << ")";

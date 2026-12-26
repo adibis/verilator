@@ -1801,6 +1801,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
+    void visit(AstNodeStream* nodep) override {
+        if (editFormat(nodep)) return;
+        // The slice size is part of the SMT text, not an operand
+        editSMT(nodep, nodep->lhsp());
+    }
     void visit(AstNodeUniop* nodep) override {
         if (editFormat(nodep)) return;
         editSMT(nodep, nodep->lhsp());

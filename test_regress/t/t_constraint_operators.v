@@ -117,6 +117,47 @@ class SignedModOperand;
   constraint c { a inside {[-10:10]}; a % 4 == -3; }
 endclass
 
+typedef struct {
+  bit [7:0] lo;
+  bit [7:0] hi;
+} stream_pair_t;
+
+// A left stream puts the slice at bit 0 first, and a slice narrower than the slice size last; a
+// right stream keeps the order (IEEE 1800-2023 11.4.14.2). A variable held by rand_mode(0) is
+// state (18.8).
+class Stream;
+  rand bit [7:0] a1;
+  rand bit [7:0] r1;
+  rand bit [6:0] a2;
+  rand bit [6:0] r2;
+  rand bit [7:0] a3;
+  rand bit [7:0] r3;
+  rand bit [7:0] picked;
+  rand bit [2:0] held;
+  rand bit [2:0] rheld;
+  rand bit [7:0] bits;
+  rand bit [7:0] right1;
+  rand bit [6:0] right3;
+  rand bit [7:0] arr[4];
+  rand bit [31:0] rarr;
+  rand stream_pair_t pair;
+  rand bit [15:0] rpair;
+  constraint c {
+    r1 == 8'({<<{a1}});
+    r2 == 7'({<<2{a2}});
+    // verilog_format: off
+    r3 == 8'({<<3{a3 ^ a1}});
+    // verilog_format: on
+    8'({<<3{picked}}) == 8'b101_100_11;
+    rheld == 3'({<<{held}});
+    bits[3'({<<{held}})] == 1'b1;
+    right1 == 8'({>>{a1}});
+    right3 == 7'({>>3{a2}});
+    rarr == 32'({<<8{arr}});
+    rpair == 16'({<<4{pair}});
+  }
+endclass
+
 module t;
 
   Packet p;
@@ -146,6 +187,30 @@ module t;
       ok = m.randomize();
       `checkd(ok, 1);
       `checkd(m.a % 4, -3);
+    end
+  end
+
+  initial begin
+    automatic Stream m = new;
+    automatic int ok;
+    m.held.rand_mode(0);
+    for (int k = 0; k < 8; k++) begin
+      m.held = 3'(k);
+      ok = m.randomize();
+      `checkd(ok, 1);
+      `checkd(m.r1, 8'({<<{m.a1}}));
+      `checkd(m.r2, 7'({<<2{m.a2}}));
+      // verilog_format: off
+      `checkd(m.r3, 8'({<<3{m.a3 ^ m.a1}}));
+      // verilog_format: on
+      `checkd(m.picked, 8'b11_100_101);
+      `checkd(m.held, 3'(k));
+      `checkd(m.rheld, 3'({<<{m.held}}));
+      `checkd(m.bits[m.rheld], 1'b1);
+      `checkd(m.right1, m.a1);
+      `checkd(m.right3, m.a2);
+      `checkd(m.rarr, 32'({<<8{m.arr}}));
+      `checkd(m.rpair, 16'({<<4{m.pair}}));
     end
   end
 
