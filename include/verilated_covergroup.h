@@ -398,6 +398,7 @@ private:
     // storable anyway: m_flatCountsp alone would need 16GB.
     uint32_t m_numAutoBins = 0;  // Product of per-dim Normal bin counts
     uint32_t m_atLeast = 1;  // option.at_least
+    bool m_retainAutoBins = true;  // option.cross_retain_auto_bins
     uint32_t m_numCovered = 0;  // Distinct bins hit >= m_atLeast (maintained incrementally)
     Dimension* m_dimensionsp = nullptr;  // [m_dims], owned by the concrete cross runtime
     uint32_t* m_flatCountsp = nullptr;  // [m_numAutoBins] Per-bin hit counts
@@ -453,6 +454,7 @@ protected:
     }
     void addBinImpl(VlCovBinKind kind, const uint64_t* selectionp, uint32_t words,
                     const char* namep, const char* filep, int line, int col, uint32_t iffIndex);
+    bool retainAutoBins() const { return m_retainAutoBins; }
 
 public:
     VL_UNCOPYABLE(VlCoverCross);
@@ -464,6 +466,9 @@ public:
     /// Add a cross bin using a verilation-time bitmap of selected Normal-bin tuples.
     void addBin(VlCovBinKind kind, std::initializer_list<uint64_t> selection, const char* namep,
                 const char* filep, int line, int col);
+    /// Retain no automatic cross bin once there is an explicit bin, as for
+    /// option.cross_retain_auto_bins = 0 (IEEE 1800-2023 19.7).
+    void removeAutoBins() { m_retainAutoBins = false; }
     /// Retain only automatic cross bins not selected by any explicit bin.
     virtual void finalizeBins();
     /// Register the bins in the coverage database; see VlCoverpoint::registerBins().

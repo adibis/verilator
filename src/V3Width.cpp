@@ -2552,8 +2552,10 @@ class WidthVisitor final : public VNVisitor {
             widthCoverWeight(nodep);
             return;
         }
-        // V3Covergroup takes a constant option.at_least as the default for coverpoints/crosses
-        if (nodep->optType() == VCoverOptionType::AT_LEAST) {
+        // V3Covergroup takes a constant option.at_least as the default for coverpoints/crosses,
+        // and a constant option.cross_retain_auto_bins as the default for crosses
+        if (nodep->optType() == VCoverOptionType::AT_LEAST
+            || nodep->optType() == VCoverOptionType::CROSS_RETAIN_AUTO_BINS) {
             widthCoverInt(nodep);
             return;
         }
@@ -2608,7 +2610,8 @@ class WidthVisitor final : public VNVisitor {
             return;
         }
         if (nodep->optType() == VCoverOptionType::AT_LEAST
-            || nodep->optType() == VCoverOptionType::AUTO_BIN_MAX) {
+            || nodep->optType() == VCoverOptionType::AUTO_BIN_MAX
+            || nodep->optType() == VCoverOptionType::CROSS_RETAIN_AUTO_BINS) {
             widthCoverInt(nodep);
             return;
         }

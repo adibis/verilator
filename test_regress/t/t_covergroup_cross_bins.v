@@ -52,6 +52,39 @@ module t (
     }
   endgroup
 
+  // With option.cross_retain_auto_bins = 0, any explicit bin of a cross, even an ignore bin,
+  // removes all its automatic bins; as a covergroup option, it is the default of the crosses
+  // (IEEE 1800-2023 19.7)
+  localparam bit RETAIN_NONE = 1'b0;
+  covergroup cg_no_auto with function sample (bit [1:0] a, bit b);
+    cp_a: coverpoint a {
+      bins values[] = {[0 : 3]};
+    }
+    cp_b: coverpoint b;
+    cx: cross cp_a, cp_b{
+      option.cross_retain_auto_bins = RETAIN_NONE;
+      bins low = binsof (cp_a) intersect {[0 : 1]};
+    }
+    cw: cross cp_a, cp_b{
+      option.cross_retain_auto_bins = 0;
+      bins high = cw with (cp_a > 1);
+    }
+  endgroup
+
+  covergroup cg_no_auto_default with function sample (bit [1:0] a, bit b);
+    option.cross_retain_auto_bins = 0;
+    cp_a: coverpoint a {
+      bins values[] = {[0 : 3]};
+    }
+    cp_b: coverpoint b;
+    ignored: cross cp_a, cp_b{ignore_bins zero = binsof (cp_a) intersect {0};}
+    retained: cross cp_a, cp_b{
+      option.cross_retain_auto_bins = 1;
+      bins low = binsof (cp_a) intersect {[0 : 1]};
+    }
+    auto_only: cross cp_a, cp_b;
+  endgroup
+
   covergroup cg_static_cross with function sample (bit a, bit b, bit enabled);
     cp_a: coverpoint a;
     cp_b: coverpoint b;
@@ -163,6 +196,8 @@ module t (
 
   cg_order order_cov = new;
   cg_auto auto_cov = new;
+  cg_no_auto no_auto_cov = new;
+  cg_no_auto_default no_auto_default_cov = new;
   cg_static_cross static_cov = new;
   cg_overlap overlap_cov = new;
   cg_wide wide_cov = new;
@@ -175,6 +210,8 @@ module t (
     if (cyc < 8) begin
       order_cov.sample(2'(cyc / 2), 1'(cyc), cyc < 6 && 1'(cyc));
       auto_cov.sample(2'(cyc / 2), 1'(cyc), cyc < 6 && 1'(cyc));
+      no_auto_cov.sample(2'(cyc / 2), 1'(cyc));
+      no_auto_default_cov.sample(2'(cyc / 2), 1'(cyc));
       static_cov.sample(1'(cyc / 2), 1'(cyc), cyc < 4);
       overlap_cov.sample(2'(cyc / 2), 1'(cyc));
       empty_cov.sample(2'(cyc / 2), 1'(cyc));
@@ -199,6 +236,8 @@ module t (
     else begin
       `checkr(order_cov.get_inst_coverage(), 100.0);
       `checkr(auto_cov.get_inst_coverage(), 100.0);
+      `checkr(no_auto_cov.get_inst_coverage(), 100.0);
+      `checkr(no_auto_default_cov.get_inst_coverage(), 100.0);
       `checkr(static_cov.get_inst_coverage(), 100.0);
       `checkr(overlap_cov.get_inst_coverage(), 100.0);
       `checkr(wide_cov.get_inst_coverage(), 100.0);

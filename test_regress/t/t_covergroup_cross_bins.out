@@ -18,6 +18,34 @@ t.cg_empty.cp_b.auto_0: 4
 t.cg_empty.cp_b.auto_1: 4
 t.cg_empty.cx.forbidden [illegal,cross]: 0
 t.cg_empty.cx.ignored [ignore,cross]: 8
+t.cg_no_auto.cp_a.values[0]: 2
+t.cg_no_auto.cp_a.values[1]: 2
+t.cg_no_auto.cp_a.values[2]: 2
+t.cg_no_auto.cp_a.values[3]: 2
+t.cg_no_auto.cp_b.auto_0: 4
+t.cg_no_auto.cp_b.auto_1: 4
+t.cg_no_auto.cw.high [cross]: 4
+t.cg_no_auto.cx.low [cross]: 4
+t.cg_no_auto_default.auto_only.<values[0],auto_0> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[0],auto_1> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[1],auto_0> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[1],auto_1> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[2],auto_0> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[2],auto_1> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[3],auto_0> [cross]: 1
+t.cg_no_auto_default.auto_only.<values[3],auto_1> [cross]: 1
+t.cg_no_auto_default.cp_a.values[0]: 2
+t.cg_no_auto_default.cp_a.values[1]: 2
+t.cg_no_auto_default.cp_a.values[2]: 2
+t.cg_no_auto_default.cp_a.values[3]: 2
+t.cg_no_auto_default.cp_b.auto_0: 4
+t.cg_no_auto_default.cp_b.auto_1: 4
+t.cg_no_auto_default.ignored.zero [ignore,cross]: 2
+t.cg_no_auto_default.retained.<values[2],auto_0> [cross]: 1
+t.cg_no_auto_default.retained.<values[2],auto_1> [cross]: 1
+t.cg_no_auto_default.retained.<values[3],auto_0> [cross]: 1
+t.cg_no_auto_default.retained.<values[3],auto_1> [cross]: 1
+t.cg_no_auto_default.retained.low [cross]: 4
 t.cg_order.cp_a.values[0]: 2
 t.cg_order.cp_a.values[1]: 2
 t.cg_order.cp_a.values[2]: 2

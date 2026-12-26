@@ -1408,6 +1408,12 @@ void VlCoverCross::finalizeBins() {
     if (!hasExplicitBins()) return;
     Explicit& data = *m_explicitp;
     assert(data.numBins == data.bins.size());
+    const uint32_t words = m_numAutoBins / 64 + (m_numAutoBins % 64 != 0);
+    if (!m_retainAutoBins) {
+        for (uint32_t word = 0; word < words; ++word) {
+            data.wordsp[word].autoExcluded = ~uint64_t{0};
+        }
+    }
     uint32_t autoIdx = 0;
     for (uint32_t flat = 0; flat < m_numAutoBins; ++flat) {
         if (!(data.wordsp[flat / 64].autoExcluded & (uint64_t{1} << (flat % 64)))) {
@@ -1415,7 +1421,6 @@ void VlCoverCross::finalizeBins() {
             data.autoBins[autoIdx++] = flat;
         }
     }
-    const uint32_t words = m_numAutoBins / 64 + (m_numAutoBins % 64 != 0);
     assert(autoIdx == data.autoBins.size());
     data.minBinWords = words;
     uint64_t pos = 0;
@@ -2116,8 +2121,11 @@ void VlCoverCrossDyn::finalizeBins() {
         }
     }
     // Selection masks have no bits past m_tuples, so this counts the automatic bins.
-    uint32_t autoBins = data.m_tuples;
-    for (const uint64_t word : occupied) autoBins -= VL_COUNTONES_Q(word);
+    uint32_t autoBins = 0;
+    if (retainAutoBins()) {
+        autoBins = data.m_tuples;
+        for (const uint64_t word : occupied) autoBins -= VL_COUNTONES_Q(word);
+    }
     data.m_autoBins.resize(autoBins);
     data.m_bins.resize(data.m_selected.size());
     data.m_hitWords.resize(data.m_words);

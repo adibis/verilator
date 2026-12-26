@@ -283,6 +283,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
+    bool m_cgRetainAutoBins = true;  // Covergroup option.cross_retain_auto_bins
 
     struct EmbeddedEventTrigger final {
         FileLine* eventFl;  // Clocking-event source location
@@ -396,14 +397,20 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // type_option.weight and type_option.merge_instances, are constant, and initialize the
     // static member.  Without its own type_option.merge_instances, a covergroup has the
     // default of --coverage-merge-instances.  A constant option.at_least is the default of
-    // the coverpoints and crosses.
+    // the coverpoints and crosses, a constant option.cross_retain_auto_bins of the crosses.
     void lowerCovergroupOptions() {
         bool mergeSet = false;  // The covergroup sets type_option.merge_instances
         m_cgAtLeast = 1;
+        m_cgRetainAutoBins = true;
         for (AstCgOptionAssign* const optp : m_cgOptions) {
-            if (optp->optType() == VCoverOptionType::AT_LEAST) {
+            if (optp->optType() == VCoverOptionType::AT_LEAST
+                || optp->optType() == VCoverOptionType::CROSS_RETAIN_AUTO_BINS) {
                 if (const AstConst* const constp = constOption(optp->valuep(), optp->optType())) {
-                    m_cgAtLeast = constAtLeast(constp);
+                    if (optp->optType() == VCoverOptionType::AT_LEAST) {
+                        m_cgAtLeast = constAtLeast(constp);
+                    } else {
+                        m_cgRetainAutoBins = !constp->num().isEqZero();
+                    }
                 }
                 VL_DO_DANGLING(pushDeletep(optp->unlinkFrBack()), optp);
                 continue;
@@ -3885,6 +3892,19 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return bins;
     }
 
+    // A cross's constant option.cross_retain_auto_bins, else the covergroup's
+    bool crossRetainsAutoBins(const AstCoverCross* crossp) const {
+        bool retain = m_cgRetainAutoBins;
+        for (const AstNode* const nodep : VNList<AstNode>{crossp->optionsp()}) {
+            const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            if (!(optp->optType() == VCoverOptionType::CROSS_RETAIN_AUTO_BINS)) continue;
+            if (const AstConst* const constp = constOption(optp->valuep(), optp->optType())) {
+                retain = !constp->num().isEqZero();
+            }
+        }
+        return retain;
+    }
+
     // Route a cross through a VlCoverCross member: emit the member, its constructor init +
     // registration, and the sample() call.  The feeding coverpoints are already generated
     // (their hit lists drive the cross). Each explicit bin adds one configuration call.
@@ -3922,6 +3942,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             layout = resolveCrossLayout(crossp, cpVars, dimensions);
         }
         if (!layout.valid) return nullptr;
+        // Without retained automatic bins, an explicit bin removes them all (IEEE 1800-2023 19.7)
+        const bool retainAutoBins = crossRetainsAutoBins(crossp);
+        if (!retainAutoBins && !layout.bins.empty()) layout.autoBins = 0;
 
         AstVar* const cxVarp
             = new AstVar{fl, VVarType::MEMBER, "__Vcx_" + crossp->name(),
@@ -3949,6 +3972,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                       ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))),
                       cnum(fl, static_cast<uint32_t>(fl->lineno())),
                       cnum(fl, static_cast<uint32_t>(fl->firstColumn()))})));
+        if (!retainAutoBins) {
+            m_constructorp->addStmtsp(
+                itemCall(fl, cxVarp, VCMethod::COVERGROUP_REMOVE_AUTO_BINS)->makeStmt());
+        }
         const std::vector<AstCoverCrossBin*> bins
             = dynamic ? generateRuntimeCrossBins(crossp, cxVarp, cpVars, dimensions)
                       : generateCrossBins(crossp, cxVarp, layout);
