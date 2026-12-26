@@ -154,6 +154,25 @@ public:
         VL_DO_DANGLING(sizep->deleteTree(), sizep);
         return true;
     }
+    // A wildcard transition bin, whose values match as wildcard bins' do (IEEE 1800-2023 19.5.4)
+    static AstCoverBin* coverWildcardTransBin(FileLine* fl, FileLine* namefl, const string& name,
+                                              AstNodeExpr* sizep, AstNode* transp,
+                                              AstNodeExpr* iffp, VCoverBinsType type) {
+        if (coverBinArrayUnsized(sizep)) {
+            fl->v3warn(COVERIGN, "Unsupported: array of 'wildcard' transition bins");
+            VL_DO_DANGLING(transp->deleteTree(), transp);
+            if (iffp) VL_DO_DANGLING(iffp->deleteTree(), iffp);
+            return nullptr;
+        }
+        if (iffp) {
+            iffp->v3warn(COVERIGN, "Unsupported: 'iff' in transition cover bin (guard ignored)");
+            VL_DO_DANGLING(iffp->deleteTree(), iffp);
+        }
+        AstCoverBin* const binp
+            = new AstCoverBin{namefl, name, VN_AS(transp, CoverTransSet), type, false};
+        binp->isWildcard(true);
+        return binp;
+    }
     // Report a default bin declared 'ignore_bins', or a default sequence one, which is not allowed
     static void coverBinIgnoredDefault(FileLine* fl, const string& name) {
         fl->v3error("Default bin " << AstNode::prettyNameQ(name)

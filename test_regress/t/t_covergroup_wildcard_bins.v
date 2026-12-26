@@ -132,9 +132,27 @@ module t;
     nx: cross neg, three;
   endgroup
 
+  // Wildcard transition bins match each value as wildcard bins do (IEEE 1800-2023 19.5.4:
+  // (2'b0x => 2'b1x) is (0,1 => 2,3)), however long the sequence
+  covergroup cg_trans;
+    coverpoint v2 {
+      wildcard bins t0_3 = (2'b0x => 2'b1x);
+      // verilog_format: off
+      wildcard bins long_trans = (
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
+        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 2'b1?
+      );
+      // verilog_format: on
+      wildcard ignore_bins ign = (2'b11 => 2'b0?);
+    }
+  endgroup
+
   cg_arrays arrays_inst = new;
   cg_sized sized_inst = new;
   cg_s64 s64_inst = new;
+  cg_trans trans_inst = new;
 
   initial begin
     cg cg_inst;
@@ -214,6 +232,19 @@ module t;
     l = -3;
     s64_inst.sample();
     `checkr(s64_inst.get_inst_coverage(), 100.0);
+
+    v2 = 1;
+    trans_inst.sample();
+    v2 = 3;
+    trans_inst.sample();  // t0_3
+    `checkr(trans_inst.get_inst_coverage(), 50.0);
+    for (int i = 0; i < 64; ++i) begin
+      v2 = 2'(i % 2);
+      trans_inst.sample();
+    end
+    v2 = 2;
+    trans_inst.sample();  // long_trans
+    `checkr(trans_inst.get_inst_coverage(), 100.0);
 
     $write("*-* All Finished *-*\n");
     $finish;

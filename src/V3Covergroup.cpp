@@ -1117,7 +1117,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             if (binp->transp()) {
                 bool possible = false;
                 for (AstCoverTransSet* const setp : binp->transpList()) {
-                    possible |= transitionPossible(setp, exprp);
+                    possible |= transitionPossible(setp, exprp, binp->isWildcard());
                 }
                 if (!possible) return true;
                 continue;
@@ -2682,8 +2682,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     }
 
     // Describe a transition sequence for the runtime to match from a table of its values,
-    // resolved as buildTransitionItemCondition resolves them, and so not as wildcards: the
-    // parser drops a wildcard transition list as unsupported.  Per item, its number of values,
+    // resolved as buildTransitionItemCondition resolves them, and so not for a wildcard bin,
+    // whose values are patterns.  Per item, its number of values,
     // then the values, ascending once each for a binary search, as the coverpoint's words.
     // False for a value not a resolved constant, which the generated matching reports.
     static bool transitionTable(AstNodeExpr* exprp, const std::vector<AstCoverTransItem*>& items,
@@ -2746,9 +2746,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         static constexpr size_t GENERATED_MAX_VALUES = 64;
         FileLine* const fl = binp->fileline();
         std::vector<std::string> table;
-        if (items.size() > GENERATED_MAX_VALUES && transitionTable(exprp, items, table)) {
+        if (items.size() > GENERATED_MAX_VALUES && !binp->isWildcard()
+            && transitionTable(exprp, items, table)) {
             // Every value resolved, nothing is left to report of a sequence that never completes
-            if (!transitionPossible(transSetp, exprp)) return;
+            if (!transitionPossible(transSetp, exprp, false)) return;
             ++m_statTransitionTables;
             AstVar* const cpVarp = m_cpVarMap.at(coverpointp->name());
             const uint32_t seq = m_cpBins.at(cpVarp).transitions++;
@@ -2878,15 +2879,15 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // holds a value of the coverpoint (IEEE 1800-2023 19.5.7), not as a wildcard (see
     // transitionTable), so the sequence can match.  A value not resolved, which generating the
     // matching reports, counts as one.  Resolves the values once, keeping the answer in user1.
-    static bool transitionPossible(AstCoverTransSet* setp, AstNodeExpr* exprp) {
+    static bool transitionPossible(AstCoverTransSet* setp, AstNodeExpr* exprp, bool wildcard) {
         if (setp->user1()) return setp->user1() == 1;
         bool possible = setp->itemsp() != nullptr;
         for (const AstCoverTransItem* const itemp : setp->itemspList()) {
             bool holds = false;
             for (AstNode* const valuep : itemp->valuespList()) {
                 CrossValueRange range{valuep, resolveWidth(valuep, exprp)};
-                holds
-                    = !resolveValue(valuep, exprp, true, false, range) || !crossRangeEmpty(range);
+                holds = !resolveValue(valuep, exprp, true, wildcard, range)
+                        || !crossRangeEmpty(range);
                 if (holds) break;
             }
             if (!holds) {
@@ -2904,7 +2905,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         if (bin.binp->transp()) {
             // IEEE 1800-2023 19.6.1: binsof uses the last value of each transition that can match.
             for (AstNode* const setp : bin.binp->transpList()) {
-                if (!transitionPossible(VN_AS(setp, CoverTransSet), exprp)) continue;
+                if (!transitionPossible(VN_AS(setp, CoverTransSet), exprp,
+                                        bin.binp->isWildcard())) {
+                    continue;
+                }
                 AstCoverTransItem* lastp = VN_AS(setp, CoverTransSet)->itemsp();
                 while (lastp->nextp()) lastp = VN_AS(lastp->nextp(), CoverTransItem);
                 for (AstNode* const valuep : lastp->valuespList()) { values.push_back(valuep); }

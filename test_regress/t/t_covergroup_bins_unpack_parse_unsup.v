@@ -10,7 +10,6 @@ module t;
       bins gated[] = (1 => 2) iff (gate);
       ignore_bins ignored_gated = (3 => 4) iff (gate);
       illegal_bins illegal_gated[] = (5 => 6) iff (gate);
-      wildcard bins wild = (1 => 2);
       wildcard bins wild_array[] = (1 => 2), (3 => 4) iff (gate);
       wildcard ignore_bins wild_ignored[] = (5 => 6);
       wildcard illegal_bins wild_illegal = (7 => 8) iff (gate);

@@ -148,22 +148,10 @@ module t;
     // wildcard ignore/illegal bins with 'with' filter
     { wildcard ignore_bins wib_with = {1,2} with ( b ); }
     { wildcard illegal_bins wlib_with = {1,2} with ( b ); }
-    // wildcard ignore/illegal bins with transition list
-    { wildcard ignore_bins wib_trans = ( 1 => 2 ); }
-    { wildcard illegal_bins wlib_trans = ( 1 => 2 ); }
     // illegal bins = default sequence
     { illegal_bins lib_def_seq = default sequence; }
     // Explicit array size of transition bins
     { bins trans_sized[2] = ( 1 => 2 ); }
-    // A wildcard transition list long enough to be matched from a table is no different
-    // verilog_format: off
-    { wildcard bins wb_long_trans = (
-        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
-        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
-        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 =>
-        0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 0 => 1 => 2'b1?
-      ); }
-    // verilog_format: on
   endgroup
 
   covergroup cg_cross_bins;

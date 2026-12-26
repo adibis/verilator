@@ -7348,11 +7348,11 @@ bins_or_options<nodep>:  // ==IEEE: bins_or_options
                           if ($6) BBCOVERIGN($6->fileline(), "Unsupported: 'iff' in transition cover bin (guard ignored)");
                           DEL($6); }
         |       yWILDCARD yBINS idAny/*bin_identifier*/ bins_orBraE '=' trans_list iffE
-                        { $$ = nullptr; GRAMMARP->coverBinArrayUnsized($4); BBCOVERIGN($<fl>1, "Unsupported: 'wildcard' transition list in cover bin"); DEL($6, $7);}
+                        { $$ = GRAMMARP->coverWildcardTransBin($<fl>1, $<fl>3, *$3, $4, $6, $7, VCoverBinsType::BINS_TRANSITION); }
         |       yWILDCARD yIGNORE_BINS idAny/*bin_identifier*/ bins_orBraE '=' trans_list iffE
-                        { $$ = nullptr; GRAMMARP->coverBinArrayUnsized($4); BBCOVERIGN($<fl>1, "Unsupported: 'wildcard' transition list in cover bin"); DEL($6, $7);}
+                        { $$ = GRAMMARP->coverWildcardTransBin($<fl>1, $<fl>3, *$3, $4, $6, $7, VCoverBinsType::BINS_IGNORE); }
         |       yWILDCARD yILLEGAL_BINS idAny/*bin_identifier*/ bins_orBraE '=' trans_list iffE
-                        { $$ = nullptr; GRAMMARP->coverBinArrayUnsized($4); BBCOVERIGN($<fl>1, "Unsupported: 'wildcard' transition list in cover bin"); DEL($6, $7);}
+                        { $$ = GRAMMARP->coverWildcardTransBin($<fl>1, $<fl>3, *$3, $4, $6, $7, VCoverBinsType::BINS_ILLEGAL); }
         //
         |       yBINS idAny/*bin_identifier*/ bins_orBraE '=' yDEFAULT iffE
                         { const bool isArray = GRAMMARP->coverBinArrayUnsized($3);

@@ -1168,6 +1168,7 @@ public:
     VCoverBinsType binsType() const { return m_binsType; }
     bool isDefault() const { return m_isDefault; }
     bool isWildcard() const { return m_isWildcard; }
+    void isWildcard(bool flag) { m_isWildcard = flag; }
     bool isArray() const { return m_isArray; }
     void isArray(bool flag) { m_isArray = flag; }
     bool isSetExpr() const { return m_isSetExpr; }

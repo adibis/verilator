@@ -144,3 +144,6 @@ t.cg_sized.d.b[0]: 1
 t.cg_sized.d.b[1]: 1
 t.cg_sized.s.b[0]: 1
 t.cg_sized.s.b[1]: 1
+t.cg_trans.v2.ign [ignore]: 1
+t.cg_trans.v2.long_trans: 1
+t.cg_trans.v2.t0_3: 2
