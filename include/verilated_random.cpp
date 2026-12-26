@@ -1231,10 +1231,20 @@ int VlRandomizer::bsat(VlSolverSession& sess, size_t bound, std::vector<Witness>
     // element) order once and read results back positionally.
     std::vector<std::pair<std::string, int>>& order = m_ug2.bsatOrder;
     order.clear();
+    // Every witness asks for the same elements and blocks them all, so their texts and the
+    // get-value command are built once; textEnds[k] ends the text of order[k] in texts
+    std::ostringstream textsos;
+    std::vector<size_t> textEnds;
     for (const auto& var : m_vars) {
         const int elementCount = var.second->totalWidth() / var.second->width();
-        for (int j = 0; j < elementCount; ++j) order.emplace_back(var.first, j);
+        for (int j = 0; j < elementCount; ++j) {
+            order.emplace_back(var.first, j);
+            var.second->emitElement(textsos, j);
+            textEnds.push_back(static_cast<size_t>(textsos.tellp()));
+        }
     }
+    const std::string texts = textsos.str();
+    const std::string getValueCmd = "(get-value (" + texts + "))\n";
 
     int assumeNum = 0;
     while (witnesses.size() < bound) {
@@ -1264,9 +1274,7 @@ int VlRandomizer::bsat(VlSolverSession& sess, size_t bound, std::vector<Witness>
             break;
         }
 
-        solver << "(get-value (";
-        for (const auto& entry : order) m_vars.at(entry.first)->emitElement(solver, entry.second);
-        solver << "))\n";
+        solver << getValueCmd;
 
         // Read the whole balanced reply first, so a malformed one cannot desync the pipe
         std::string reply;
@@ -1292,15 +1300,23 @@ int VlRandomizer::bsat(VlSolverSession& sess, size_t bound, std::vector<Witness>
 
         // Forbid this exact assignment so the next
         // (check-sat) is forced to find a genuinely different witness.
-        solver << "(assert (not (and";
+        // The witness lists the elements in the order of order, as both follow m_vars
+        std::string blockCmd = "(assert (not (and";
+        size_t k = 0;
+        size_t textStart = 0;
         for (const auto& varEntry : witness) {
             for (const auto& elemEntry : varEntry.second) {
-                solver << " (=";
-                m_vars.at(varEntry.first)->emitElement(solver, elemEntry.first);
-                solver << ' ' << elemEntry.second << ")";
+                VL_DEBUG_IF(assert(order[k] == std::make_pair(varEntry.first, elemEntry.first)););
+                blockCmd += " (=";
+                blockCmd.append(texts, textStart, textEnds[k] - textStart);
+                textStart = textEnds[k++];
+                blockCmd += ' ';
+                blockCmd += elemEntry.second;
+                blockCmd += ')';
             }
         }
-        solver << ")))\n";
+        blockCmd += ")))\n";
+        solver << blockCmd;
         witnesses.push_back(std::move(witness));
     }  // LCOV_EXCL_BR_LINE
     return static_cast<int>(witnesses.size());
@@ -1313,24 +1329,36 @@ void VlRandomizer::unigenXors(std::iostream& solver, VlRNG& rngr, int bits) {
     std::vector<bool> target(bits);
     for (int k = 0; k < bits; ++k) target[k] = VL_RANDOM_RNG_I(rngr) & 1;
 
-    solver << "(assert ";
-    solver << "(= #b";
-    for (int k = 0; k < bits; ++k) solver << (target[k] ? '1' : '0');
-    if (bits > 1) solver << " (concat";
+    // Every equation picks from the same bits, so their texts are built once; textEnds[i]
+    // ends the text of bit i in texts
+    std::ostringstream textsos;
+    std::vector<size_t> textEnds;
+    for (const auto& var : m_vars) {
+        const int width = var.second->totalWidth();
+        for (int j = 0; j < width; ++j) {
+            var.second->emitExtract(textsos, j);
+            textEnds.push_back(static_cast<size_t>(textsos.tellp()));
+        }
+    }
+    const std::string texts = textsos.str();
+    std::string cmd = "(assert (= #b";
+    for (int k = 0; k < bits; ++k) cmd += target[k] ? '1' : '0';
+    if (bits > 1) cmd += " (concat";
     for (int k = 0; k < bits; ++k) {
         // #b0 seeds the bvxor chain so it's always >=2 operands (valid even
         // if this equation's coin flips happen to select zero/one bits).
         // 0 xor 0 == 0, 0 xor 1 == 1, so the seed cannot change the result.
-        solver << " (bvxor #b0";
-        for (const auto& var : m_vars) {
-            for (int j = 0; j < var.second->totalWidth(); ++j) {
-                if (VL_RANDOM_RNG_I(rngr) & 1) var.second->emitExtract(solver, j);
-            }
+        cmd += " (bvxor #b0";
+        size_t textStart = 0;
+        for (const size_t textEnd : textEnds) {
+            if (VL_RANDOM_RNG_I(rngr) & 1) cmd.append(texts, textStart, textEnd - textStart);
+            textStart = textEnd;
         }
-        solver << ')';
+        cmd += ')';
     }
-    if (bits > 1) solver << ')';
-    solver << "))\n";
+    if (bits > 1) cmd += ')';
+    cmd += "))\n";
+    solver << cmd;
 }
 
 // --- UniGen2 constants ---
