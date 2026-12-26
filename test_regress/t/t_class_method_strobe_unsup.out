@@ -1,0 +1,30 @@
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:14:20: Unsupported: $strobe of non-static class property 'p' in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   14 |     $strobe("%0d", p);
+      |                    ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:17:20: Unsupported: $strobe of non-static class method call 'get' in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   17 |     $strobe("%0d", get());
+      |                    ^~~
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:20:20: Unsupported: $strobe of 'this' in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   20 |     $strobe("%0d", this == null);
+      |                    ^~~~
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:23:20: Unsupported: $strobe of a randomize() call in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   23 |     $strobe("%0d", randomize(x));
+      |                    ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:26:21: Unsupported: $monitor of non-static class property 'p' in a class method (IEEE 1800-2023 21.2.3)
+                                                         : ... note: In instance 't'
+   26 |     $monitor("%0d", p);
+      |                     ^
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:33:20: Unsupported: $strobe of non-static class property 'h' in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   33 |     $strobe("%0d", h.randomize(x));
+      |                    ^
+%Error-UNSUPPORTED: t/t_class_method_strobe_unsup.v:33:22: Unsupported: $strobe of a randomize() call in a class method (IEEE 1800-2023 21.2.2)
+                                                         : ... note: In instance 't'
+   33 |     $strobe("%0d", h.randomize(x));
+      |                      ^~~~~~~~~
+%Error: Exiting due to

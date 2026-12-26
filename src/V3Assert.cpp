@@ -469,6 +469,7 @@ class AssertVisitor final : public VNVisitor {
     AstVar* m_monitorPendingVarp = nullptr;  // $monitor display pending variable
     unsigned m_modPastNum = 0;  // Module past numbering
     unsigned m_modStrobeNum = 0;  // Module $strobe numbering
+    unsigned m_unitStrobeNum = 0;  // Class method $strobe numbering, in $unit
     AstNodeStmt* m_obsFlushp = nullptr;  // Clears the current process's pending deferred calls
     AstVar* m_obsDoneVarp = nullptr;  // Set when the outermost scope ends without a disable
     std::vector<AstNode*> m_obsWaitsp;  // Current process waits, flushed if it has pending calls
@@ -1609,6 +1610,18 @@ class AssertVisitor final : public VNVisitor {
         }
     }
 
+    // The module that a $strobe/$monitor display is moved to, with its state. A class has no
+    // process of its own, so for a class method that is $unit, which runs the displays of all
+    // classes; a display there reads only what has static lifetime.
+    AstNodeModule* displayModp() const {
+        if (VN_IS(m_modp, Class)) return v3Global.rootp()->dollarUnitPkgp();
+        return m_modp;
+    }
+    AstVarRef* newDisplayVarRefp(FileLine* fl, AstVar* varp, VAccess access) const {
+        AstVarRef* const refp = new AstVarRef{fl, varp, access};
+        if (VN_IS(m_modp, Class)) refp->classOrPackagep(displayModp());
+        return refp;
+    }
     // Give a $strobe/$monitor that is under a function/task its own module-level copies of the
     // function's variables. The display is moved out of the function, and the variables of an
     // inlined function do not exist there. Returns the statements that update the copies.
@@ -1625,15 +1638,61 @@ class AssertVisitor final : public VNVisitor {
             if (!shadowpr) {
                 shadowpr = new AstVar{fl, VVarType::MODULETEMP, prefix + "_" + varp->name(),
                                       varp->dtypep()};
-                m_modp->addStmtsp(shadowpr);
+                displayModp()->addStmtsp(shadowpr);
                 AstAssign* const copyp
-                    = new AstAssign{fl, new AstVarRef{fl, shadowpr, VAccess::WRITE},
+                    = new AstAssign{fl, newDisplayVarRefp(fl, shadowpr, VAccess::WRITE),
                                     new AstVarRef{fl, varp, VAccess::READ}};
                 assignsp = AstNode::addNextNull(assignsp, copyp);
             }
             refp->varp(shadowpr);
+            if (VN_IS(m_modp, Class)) refp->classOrPackagep(displayModp());
         });
         return assignsp;
+    }
+    // Report what a $strobe/$monitor display of a class method cannot read once it is moved to
+    // $unit, where it runs without an object; returns true if it reports anything
+    bool classDisplayUnsupported(AstDisplay* nodep) const {
+        const bool monitor = nodep->displayType() == VDisplayType::DT_MONITOR;
+        const string kwd = nodep->verilogKwd();
+        const string where = monitor ? " in a class method (IEEE 1800-2023 21.2.3)"
+                                     : " in a class method (IEEE 1800-2023 21.2.2)";
+        bool reported = false;
+        nodep->fmtp()->foreach([&](AstNode* exprp) {
+            if (VN_IS(exprp, ThisRef)) {
+                exprp->v3warn(E_UNSUPPORTED, "Unsupported: " << kwd << " of 'this'" << where);
+                reported = true;
+            } else if (const AstNodeFTaskRef* const callp = VN_CAST(exprp, NodeFTaskRef)) {
+                // A call that randomize() or std::randomize() made saves rand_mode around the
+                // statement, not around the moved display
+                if (!callp->taskp()->verilogFunction()) {
+                    callp->v3warn(E_UNSUPPORTED,
+                                  "Unsupported: " << kwd << " of a randomize() call" << where);
+                    reported = true;
+                } else if (!VN_IS(callp, MethodCall) && callp->taskp()->classMethod()
+                           && !callp->taskp()->isStatic()) {
+                    callp->v3warn(E_UNSUPPORTED,
+                                  "Unsupported: " << kwd << " of non-static class method call "
+                                                  << callp->prettyNameQ() << where);
+                    reported = true;
+                }
+            } else if (const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef)) {
+                const AstVar* const varp = refp->varp();
+                if (varp->isClassMember() && !varp->lifetime().isStatic()) {
+                    refp->v3warn(E_UNSUPPORTED, "Unsupported: " << kwd
+                                                                << " of non-static class property "
+                                                                << refp->prettyNameQ() << where);
+                    reported = true;
+                } else if (monitor && varp->isFuncLocal()
+                           && (varp->isIO() ? m_ftaskp->lifetime().isAutomatic()
+                                            : varp->lifetime().isAutomatic())) {
+                    refp->v3error(kwd << " traces automatic variable " << refp->prettyNameQ()
+                                      << ", which is deallocated when its method returns"
+                                      << " (IEEE 1800-2023 13.3.2)");
+                    reported = true;
+                }
+            }
+        });
+        return reported;
     }
 
     //========== Statements
@@ -1649,6 +1708,10 @@ class AssertVisitor final : public VNVisitor {
         } else if (nodep->displayType() == VDisplayType::DT_FATAL) {
             replaceDisplay(nodep, "%%Fatal");
         } else if (nodep->displayType() == VDisplayType::DT_MONITOR) {
+            if (VN_IS(m_modp, Class) && classDisplayUnsupported(nodep)) {
+                VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                return;
+            }
             nodep->displayType(VDisplayType::DT_DISPLAY);
             FileLine* const fl = nodep->fileline();
 
@@ -1678,7 +1741,8 @@ class AssertVisitor final : public VNVisitor {
                                                        newMonitorNumVarRefp(nodep, VAccess::READ)};
                 AstIf* const setIfp = new AstIf{fl, activep, newMonitorPendingSetp(nodep)};
                 AstSenTree* const monSenTreep = new AstSenTree{fl, monSenItemsp};
-                m_modp->addStmtsp(new AstAlways{fl, VAlwaysKwd::ALWAYS, monSenTreep, setIfp});
+                displayModp()->addStmtsp(
+                    new AstAlways{fl, VAlwaysKwd::ALWAYS, monSenTreep, setIfp});
             }
             // Display once at the end of the time step (IEEE 1800-2023 21.2.3), like $strobe:
             // "always_postponed if (__VmonitorPending && __VmonitorNum == N) begin
@@ -1697,19 +1761,25 @@ class AssertVisitor final : public VNVisitor {
             ifp->addThensp(onIfp);
             ifp->isBoundsCheck(true);  // To avoid LATCH warning
             ifp->branchPred(VBranchPred::BP_UNLIKELY);
-            m_modp->addStmtsp(new AstAlwaysPostponed{fl, ifp});
+            displayModp()->addStmtsp(new AstAlwaysPostponed{fl, ifp});
         } else if (nodep->displayType() == VDisplayType::DT_STROBE) {
+            if (VN_IS(m_modp, Class) && classDisplayUnsupported(nodep)) {
+                VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
+                return;
+            }
             nodep->displayType(VDisplayType::DT_DISPLAY);
             // Need one-shot
             FileLine* const fl = nodep->fileline();
+            const unsigned strobeNum = VN_IS(m_modp, Class) ? m_unitStrobeNum++ : m_modStrobeNum++;
             AstVar* const varp
-                = new AstVar{fl, VVarType::MODULETEMP, "__Vstrobe" + cvtToStr(m_modStrobeNum++),
+                = new AstVar{fl, VVarType::MODULETEMP, "__Vstrobe" + cvtToStr(strobeNum),
                              nodep->findBitDType()};
-            m_modp->addStmtsp(varp);
+            displayModp()->addStmtsp(varp);
             AstNodeStmt* const copiesp = shadowFuncLocals(nodep, varp->name());
             // Where $strobe was we do "__Vstrobe = '1;"
-            AstAssign* const newsetp = new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE},
-                                                     new AstConst{fl, AstConst::BitTrue{}}};
+            AstAssign* const newsetp
+                = new AstAssign{fl, newDisplayVarRefp(fl, varp, VAccess::WRITE),
+                                new AstConst{fl, AstConst::BitTrue{}}};
             nodep->replaceWith(AstNode::addNextNull(copiesp, newsetp));
             // Add "always_comb if (__Vstrobe) begin $display(...); __Vstrobe = '0; end"
             AstNodeStmt* const stmtsp = nodep;
@@ -1719,7 +1789,7 @@ class AssertVisitor final : public VNVisitor {
             AstNode* const newp = new AstAlwaysPostponed{fl, ifp};
             stmtsp->addNext(new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE},
                                           new AstConst{fl, AstConst::BitFalse{}}});
-            m_modp->addStmtsp(newp);
+            displayModp()->addStmtsp(newp);
         }
     }
     void visit(AstMonitorOff* nodep) override {

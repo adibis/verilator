@@ -1,0 +1,10 @@
+%Error: t/t_class_method_strobe_bad.v:10:25: $monitor traces automatic variable 'a', which is deallocated when its method returns (IEEE 1800-2023 13.3.2)
+                                           : ... note: In instance 't'
+   10 |     $monitor("%0d %0d", a, l);
+      |                         ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_class_method_strobe_bad.v:10:28: $monitor traces automatic variable 'l', which is deallocated when its method returns (IEEE 1800-2023 13.3.2)
+                                           : ... note: In instance 't'
+   10 |     $monitor("%0d %0d", a, l);
+      |                            ^
+%Error: Exiting due to

@@ -1,0 +1,13 @@
+[0] STATIC s=3
+[1] LOCAL a=1 l=2
+[2] LOCAL a=2 l=4
+[3] LOCAL a=3 l=6
+[4] STATIC_METHOD s=3
+[5] DERIVED s=3 ds=8
+[6] PARAM W=4 ps=15
+[6] PARAM W=9 ps=511
+[7] MONITOR ms=0
+[8] MONITOR ms=10
+[9] MONITOR ms=20
+[10] MONITOR ms=30
+*-* All Finished *-*
