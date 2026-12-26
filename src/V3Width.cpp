@@ -2546,6 +2546,28 @@ class WidthVisitor final : public VNVisitor {
         iterateCheckSigned32(nodep, "at_least", nodep->valuep(), BOTH);
         V3Const::constifyEdit(nodep->valuep());
     }
+    // Width an option V3Covergroup only stores into its option or type_option member, as its
+    // behaviour, if any, is not supported.  False for another option.
+    template <typename T_Option>
+    bool widthCoverStored(T_Option* nodep) {
+        const char* const name = nodep->optType().ascii();
+        switch (nodep->optType().m_e) {
+        case VCoverOptionType::GOAL:
+        case VCoverOptionType::CROSS_NUM_PRINT_MISSING:
+            iterateCheckSigned32(nodep, name, nodep->valuep(), BOTH);
+            break;
+        case VCoverOptionType::COMMENT:
+            iterateCheckString(nodep, name, nodep->valuep(), BOTH);
+            break;
+        case VCoverOptionType::CROSS_RETAIN_AUTO_BINS:
+        case VCoverOptionType::DETECT_OVERLAP:
+            iterateCheckBool(nodep, name, nodep->valuep(), BOTH);
+            break;
+        default: return false;
+        }
+        // A type option is constant (IEEE 1800-2023 19.7.1)
+        return VN_IS(V3Const::constifyEdit(nodep->valuep()), Const) || !nodep->typeOption();
+    }
     void visit(AstCgOptionAssign* nodep) override {
         // Recursive function widthing can reach a covergroup constructor without first visiting
         // its class, so find the owning covergroup structurally instead of using visit context.
@@ -2572,6 +2594,7 @@ class WidthVisitor final : public VNVisitor {
                 cgClassp->cgAutoBinMax(constp->toSInt());
                 UINFO(6, "  Covergroup " << cgClassp->name()
                                          << " option.auto_bin_max = " << constp->toSInt() << endl);
+                return;  // V3Covergroup also stores it into option
             } else {
                 nodep->valuep()->v3warn(COVERIGN, "Ignoring unsupported: non-constant "
                                                   "'option.auto_bin_max'; using default value");
@@ -2603,12 +2626,13 @@ class WidthVisitor final : public VNVisitor {
                                         " to bins");
             }
         }
-        // Add more options here as needed (goal, per_instance, comment)
+        if (widthCoverStored(nodep)) return;  // V3Covergroup stores it into its option
 
         // Delete the assignment node (we've extracted the value)
         VL_DO_DANGLING(pushDeletep(nodep->unlinkFrBack()), nodep);
     }
     void visit(AstCoverOption* nodep) override {
+        if (widthCoverStored(nodep)) return;  // V3Covergroup stores it into its option
         if (nodep->optType() == VCoverOptionType::WEIGHT) {
             widthCoverWeight(nodep);
             return;

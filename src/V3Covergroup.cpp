@@ -282,6 +282,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // type_option members through which SystemVerilog may set type_option.merge_instances,
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
+    // The other options the covergroup sets that are defaults of its items (IEEE 1800-2023 19.7)
+    std::set<VCoverOptionType::en> m_cgItemDefaults;
     // The covergroup sets option.at_least: 1 if to a constant, 2 if not, else 0
     int m_cgAtLeastSet = 0;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
@@ -403,6 +405,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         bool mergeSet = false;  // The covergroup sets type_option.merge_instances
         m_cgAtLeast = 1;
         m_cgAtLeastSet = 0;
+        m_cgItemDefaults.clear();
         for (AstCgOptionAssign* const optp : m_cgOptions) {
             FileLine* const fl = optp->fileline();
             // V3Width left the type options constant, and type_option.weight non-negative
@@ -416,6 +419,15 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 member = "at_least";
                 if (constp) m_cgAtLeast = constAtLeast(constp);
                 m_cgAtLeastSet = constp ? 1 : 2;
+            } else if (optp->optType() == VCoverOptionType::AUTO_BIN_MAX
+                       || optp->optType() == VCoverOptionType::COMMENT
+                       || optp->optType() == VCoverOptionType::CROSS_NUM_PRINT_MISSING
+                       || optp->optType() == VCoverOptionType::CROSS_RETAIN_AUTO_BINS
+                       || optp->optType() == VCoverOptionType::DETECT_OVERLAP
+                       || optp->optType() == VCoverOptionType::GOAL) {
+                // Some are defaults of the items (see storeItemOptions)
+                member = optp->optType().ascii();
+                m_cgItemDefaults.insert(optp->optType().m_e);
             } else if (optp->optType() == VCoverOptionType::GET_INST_COVERAGE) {
                 member = "get_inst_coverage";
             } else {
@@ -939,6 +951,36 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             fl, newOptionSel(fl, itemp->optionVarp(), "at_least", VAccess::WRITE), valuep});
         if (constant) return cnum(fl, static_cast<uint32_t>(atLeastValue));
         return newOptionSel(fl, itemp->optionVarp(), "at_least", VAccess::READ);
+    }
+
+    // Store into an item's option the auto_bin_max and detect_overlap of a coverpoint, or the
+    // cross_num_print_missing and cross_retain_auto_bins of a cross: its own, else its
+    // covergroup's, which is its default (IEEE 1800-2023 19.7 Table 19-2).  An auto_bin_max is
+    // stored if constant, as only a constant is supported.
+    void storeItemOptions(FileLine* fl, AstNodeFuncCovItem* itemp, AstNode* optionsp, bool cross) {
+        static constexpr VCoverOptionType::en COVERPOINT_DEFAULTS[]
+            = {VCoverOptionType::AUTO_BIN_MAX, VCoverOptionType::DETECT_OVERLAP};
+        static constexpr VCoverOptionType::en CROSS_DEFAULTS[] = {
+            VCoverOptionType::CROSS_NUM_PRINT_MISSING, VCoverOptionType::CROSS_RETAIN_AUTO_BINS};
+        for (const VCoverOptionType::en type : cross ? CROSS_DEFAULTS : COVERPOINT_DEFAULTS) {
+            const char* const member = VCoverOptionType{type}.ascii();
+            AstNodeExpr* valuep = nullptr;
+            for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
+                const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+                if (!(optp->optType() == type) || optp->typeOption()) continue;
+                if (type == VCoverOptionType::AUTO_BIN_MAX && !VN_IS(optp->valuep(), Const)) {
+                    continue;
+                }
+                if (valuep) VL_DO_DANGLING(pushDeletep(valuep), valuep);
+                valuep = optp->valuep()->cloneTree(false);
+            }
+            if (!valuep && m_cgItemDefaults.count(type)) {
+                valuep = newOptionSel(fl, optionVar(false), member, VAccess::READ);
+            }
+            if (!valuep) continue;
+            m_constructorp->addStmtsp(new AstAssign{
+                fl, newOptionSel(fl, itemp->optionVarp(), member, VAccess::WRITE), valuep});
+        }
     }
 
     // IEEE 1800-2023 19.5.2: an enum coverpoint has one automatic bin per enumeration value
@@ -2544,6 +2586,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const bool prot = v3Global.opt.protectIds();
         const std::string hier
             = VIdProtect::protectWordsIf(m_covergroupName + "." + coverpointp->name(), prot);
+        storeItemOptions(fl, coverpointp, coverpointp->optionsp(), false);
         AstNodeExpr* const atLeastp
             = itemAtLeast(fl, coverpointp, coverpointp->optionsp(), atLeastValue);
         m_constructorp->addStmtsp(
@@ -3970,6 +4013,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const bool prot = v3Global.opt.protectIds();
         const std::string hier
             = VIdProtect::protectWordsIf(m_covergroupName + "." + crossp->name(), prot);
+        storeItemOptions(fl, crossp, crossp->optionsp(), true);
         AstNodeExpr* const atLeastp = itemAtLeast(fl, crossp, crossp->optionsp(), atLeastValue);
         m_constructorp->addStmtsp(makeCrossCpsCall(
             fl, cpVars,

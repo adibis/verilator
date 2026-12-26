@@ -1616,6 +1616,12 @@ class LinkParseVisitor final : public VNVisitor {
                 } else {
                     optp->v3warn(COVERIGN,
                                  "Ignoring unsupported coverage option: " + optp->prettyNameQ());
+                    // V3Covergroup still stores the value into the coverpoint's option
+                    if (optp->optType() == VCoverOptionType::DETECT_OVERLAP) {
+                        nodep->addOptionsp(new AstCoverOption{optp->fileline(), optp->typeOption(),
+                                                              optp->optType(),
+                                                              optp->valuep()->cloneTree(false)});
+                    }
                 }
                 VL_DO_DANGLING(optp->deleteTree(), optp);
             }

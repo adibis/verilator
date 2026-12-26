@@ -1484,6 +1484,7 @@ module t;
     endcovergroup
     covergroup cg_live_cross;
     function new();
+        option.auto_bin_max = 32'sh4;
         cp_x: coverpoint cg_sig {
             ignore_bins removed = {32'sh0};
         };

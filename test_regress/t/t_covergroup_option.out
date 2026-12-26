@@ -16,3 +16,7 @@ t.cg2.cp.auto_8: 0
 t.cg2.cp.auto_9: 0
 t.cg3.cp.hi: 1
 t.cg3.cp.lo: 1
+t.cg_values.cp.one: 0
+t.cg_values.own.two: 0
+t.cg_values.x.<one,two> [cross]: 0
+t.cg_values.y.<one,two> [cross]: 0
