@@ -713,7 +713,49 @@ class ConstraintExprVisitor final : public VNVisitor {
         });
         // Simple function: initializer + return (2) or just return (1)
         if (assignCount > 2 || !retExprp) return nullptr;
+        // A local of the function has no value outside it
+        if (retExprp->exists([](const AstVarRef* refp) { return isFuncLocalVar(refp->varp()); })) {
+            return nullptr;
+        }
         return retExprp;
+    }
+    static bool isFuncLocalVar(const AstVar* varp) { return varp->isFuncLocal() && !varp->isIO(); }
+    // Value a straight-line function body gives a member of the local it returns, as `a + 1` for
+    // x in `r.x = a + 1; return r;`, when one assignment sets that member and none the whole local
+    AstNodeExpr* returnedMemberValuep(AstFunc* funcp, const AstMemberDType* memberp) {
+        const AstVar* localp = nullptr;
+        funcp->foreach([&](const AstAssign* assignp) {
+            const AstVarRef* const lhsp = VN_CAST(assignp->lhsp(), VarRef);
+            const AstVarRef* const rhsp = VN_CAST(assignp->rhsp(), VarRef);
+            if (lhsp && lhsp->varp() == funcp->fvarp() && rhsp && isFuncLocalVar(rhsp->varp())) {
+                localp = rhsp->varp();
+            }
+        });
+        if (!localp) return nullptr;
+        AstNodeExpr* valuep = nullptr;
+        int assignCount = 0;
+        bool wholeAssigned = false;
+        funcp->foreach([&](AstAssign* assignp) {
+            const AstStructSel* const selp = VN_CAST(assignp->lhsp(), StructSel);
+            const AstVarRef* const memberOfp = selp ? VN_CAST(selp->fromp(), VarRef) : nullptr;
+            const AstVarRef* const lhsp = VN_CAST(assignp->lhsp(), VarRef);
+            if (memberOfp && memberOfp->varp() == localp && selp->memberp() == memberp) {
+                valuep = assignp->rhsp();
+                ++assignCount;
+            } else if (lhsp && lhsp->varp() == localp && !VN_IS(assignp->rhsp(), CReset)) {
+                wholeAssigned = true;
+            }
+        });
+        const bool branches = funcp->exists([](const AstNodeStmt* stmtp) {
+            return VN_IS(stmtp, If) || VN_IS(stmtp, Case) || VN_IS(stmtp, Loop)
+                   || VN_IS(stmtp, Repeat);
+        });
+        if (assignCount != 1 || wholeAssigned || branches
+            || valuep->exists(
+                [](const AstVarRef* refp) { return isFuncLocalVar(refp->varp()); })) {
+            return nullptr;
+        }
+        return valuep;
     }
 
     // Bottom-up user1 propagation on inlined expression tree
@@ -1844,6 +1886,28 @@ class ConstraintExprVisitor final : public VNVisitor {
         editSMT(nodep, nodep->fromp(), lsbp, msbp);
     }
     void visit(AstStructSel* nodep) override {
+        // A member of the result of a call with random arguments is the value the function gives
+        // it, or else state, as the call is when too complex to inline. The members a method
+        // reads belong to its object, so only a call of the class's own function is inlined so.
+        if (AstNodeFTaskRef* const callp = VN_CAST(nodep->fromp(), NodeFTaskRef)) {
+            AstFunc* const funcp = VN_AS(callp->taskp(), Func);
+            if (AstNodeExpr* const valuep = callp->user1() && VN_IS(callp, FuncRef)
+                                                ? returnedMemberValuep(funcp, nodep->memberp())
+                                                : nullptr) {
+                AstNodeExpr* const inlinedp = newInlinedp(callp, funcp, valuep);
+                inlinedp->dtypep(nodep->dtypep());
+                propagateUser1InlineRecurse(inlinedp);
+                nodep->replaceWith(inlinedp);
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                iterate(inlinedp);
+                return;
+            }
+            if (callp->user1() && !extractReturnExpr(funcp)) {
+                callp->v3warn(CONSTRAINTIGN,
+                              "Unsupported: complex function in constraint, treating as state");
+                nodep->user1(false);
+            }
+        }
         if (editFormat(nodep)) return;
         const bool outermost = !m_deferRandModeHoist;
         AstNodeExpr* const origp = outermost ? nodep->cloneTree(false) : nullptr;
@@ -2927,6 +2991,17 @@ class ConstraintExprVisitor final : public VNVisitor {
             return;
         }
 
+        AstNodeExpr* const inlinedp = newInlinedp(nodep, funcp, retExprp);
+        inlinedp->dtypep(nodep->dtypep());
+        propagateUser1InlineRecurse(inlinedp);
+        nodep->replaceWith(inlinedp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(inlinedp);
+    }
+    // An expression of the function a constraint calls, cloned with its formals replaced by the
+    // call's arguments
+    static AstNodeExpr* newInlinedp(AstNodeFTaskRef* nodep, AstFunc* funcp,
+                                    AstNodeExpr* retExprp) {
         // Map formal parameters to actual arguments using V3Task infrastructure
         const V3TaskConnects tconnects
             = V3Task::taskConnects(nodep, funcp->declsp(), nullptr, false);
@@ -2956,11 +3031,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             });
         }
 
-        inlinedp->dtypep(nodep->dtypep());
-        propagateUser1InlineRecurse(inlinedp);
-        nodep->replaceWith(inlinedp);
-        VL_DO_DANGLING(pushDeletep(nodep), nodep);
-        iterate(inlinedp);
+        return inlinedp;
     }
     // Statements among the items need no lowering: the hoisted conditional disable-softs, the
     // registrations of a foreach body, and those that earlier items were lowered to
