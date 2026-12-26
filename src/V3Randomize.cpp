@@ -83,6 +83,9 @@ struct RandModeTarget final {
     // METHODS
     static RandModeTarget get(AstNodeExpr* fromp, AstNodeModule* modp) {
         if (!fromp) return {nullptr, nullptr, VN_AS(modp, Class)};
+        if (const AstClassRefDType* const classRefDtp = objectHandleDTypep(fromp)) {
+            return {nullptr, fromp, classRefDtp->classp()};
+        }
         if (AstDynArraySel* const selp = VN_CAST(fromp, DynArraySel)) {
             return RandModeTarget::get(selp->fromp(), modp);
         }
@@ -113,6 +116,28 @@ struct RandModeTarget final {
             if (classRefDtp) classp = classRefDtp->classp();
         }
         return {receiverp, fromp, classp};
+    }
+    // Class of an object handle held in a struct member, else nullptr. A member of a rand
+    // variable is that variable; an expression with side effects is not read again to set each
+    // mode.
+    static const AstClassRefDType* objectHandleDTypep(AstNodeExpr* fromp) {
+        if (!VN_IS(fromp, StructSel) || !fromp->isPure()) return nullptr;
+        const AstClassRefDType* const classRefDtp
+            = VN_CAST(fromp->dtypep()->skipRefp(), ClassRefDType);
+        if (!classRefDtp) return nullptr;
+        while (true) {
+            if (const AstNodeSel* const selp = VN_CAST(fromp, NodeSel)) {
+                fromp = selp->fromp();
+            } else if (const AstStructSel* const selp = VN_CAST(fromp, StructSel)) {
+                fromp = selp->fromp();
+            } else {
+                break;
+            }
+        }
+        const AstVar* basep = nullptr;
+        if (const AstNodeVarRef* const refp = VN_CAST(fromp, NodeVarRef)) basep = refp->varp();
+        if (const AstMemberRef* const refp = VN_CAST(fromp, MemberRef)) basep = refp->varp();
+        return basep && basep->isRand() ? nullptr : classRefDtp;
     }
 };
 
@@ -597,7 +622,9 @@ class RandomizeMarkVisitor final : public VNVisitor {
             AstMethodCall* const methodCallp = VN_CAST(nodep, MethodCall);
             AstNodeExpr* const fromp = methodCallp ? methodCallp->fromp() : nullptr;
             bool valid = true;
-            if (VN_IS(fromp, ArraySel)) {
+            if (fromp && RandModeTarget::objectHandleDTypep(fromp)) {
+                // Object form on a handle held in a struct member
+            } else if (VN_IS(fromp, ArraySel)) {
                 nodep->v3warn(E_UNSUPPORTED,
                               "Unsupported: 'rand_mode()' on unpacked array element");
                 valid = false;

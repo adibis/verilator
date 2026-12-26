@@ -80,11 +80,22 @@ class Packet extends Base;
 
 endclass
 
+typedef struct {
+  Packet h;
+  int k;
+} hold_t;
+
 module t;
 
   Packet p;
 
   int v;
+
+  hold_t hs;
+  hold_t hs2;
+  function automatic hold_t getHold();
+    return hs2;
+  endfunction
 
   initial begin
     p = new;
@@ -135,6 +146,22 @@ module t;
       `checkh(idxw.size(), 0);
       `checkh(idxd.size(), 0);
       `checkh(idxq.size(), 0);
+    end
+
+    begin
+      // Object handles held in struct members
+      hold_t ha[2];
+      hs.h = new;
+      hs.h.rand_mode(0);
+      hs.h.verify(0, 0);
+      hs.h.rand_mode(1);
+      hs.h.verify(1, 1);
+      hs2.h = new;
+      getHold().h.rand_mode(0);
+      hs2.h.verify(0, 0);
+      ha[1].h = new;
+      ha[1].h.rand_mode(0);
+      ha[1].h.verify(0, 0);
     end
 
     $write("*-* All Finished *-*\n");
