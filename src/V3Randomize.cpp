@@ -868,6 +868,31 @@ class RandomizeMarkVisitor final : public VNVisitor {
             nodep->user2p(m_modp);
         }
     }
+    // Whether a select on the path of a struct reads a random index
+    static bool randIndexOnPath(const AstNodeExpr* exprp) {
+        while (true) {
+            if (const AstNodeSel* const selp = VN_CAST(exprp, NodeSel)) {
+                if (selp->bitp()->user1()) return true;
+                exprp = selp->fromp();
+            } else if (const AstStructSel* const selp = VN_CAST(exprp, StructSel)) {
+                exprp = selp->fromp();
+            } else {
+                return false;
+            }
+        }
+    }
+    void visit(AstStructSel* nodep) override {
+        iterateChildrenConst(nodep);
+        if (!m_constraintExprGenp && !m_inStdWith) return;
+        // A member not declared rand, of a type the solver cannot solve, is a state variable
+        // (IEEE 1800-2023 18.4), unless a random index selects its element
+        const AstMemberDType* const memberp = nodep->memberp();
+        const AstBasicDType* const basicp = VN_CAST(memberp->skipRefp(), BasicDType);
+        const bool stateMember = !memberp->rand().isRandomizable() && basicp
+                                 && (basicp->isOpaque() || basicp->isCHandle())
+                                 && !randIndexOnPath(nodep->fromp());
+        nodep->user1(nodep->fromp()->user1() && !stateMember);
+    }
     void visit(AstNodeModule* nodep) override {
         VL_RESTORER(m_modp);
         m_modp = nodep;

@@ -15,6 +15,13 @@ typedef struct {
   int non_rand_value;  // Non-randomized member
 } UnpackedStruct;
 
+// Members of types that cannot be random are state variables when constraints read them
+typedef struct {
+  string name;
+  real scale;
+  rand bit [7:0] x;
+} StateMemberStruct;
+
 class PackedStructTest;
   rand PackedStruct packed_struct;
 
@@ -59,6 +66,27 @@ class UnpackedStructTest;
   endfunction
 endclass
 
+class StateMemberTest;
+  rand StateMemberStruct s;
+  rand StateMemberStruct sa[2];
+  rand bit [7:0] z;
+  rand bit [7:0] y;
+  rand bit [7:0] w;
+
+  constraint state_member_constraint {
+    if (s.name == "abc") {z == s.x;} else {z == 8'd2;}
+    if (s.scale > 1.5) {y == 8'd7;} else {y == 8'd8;}
+    if (sa[1].name == "def") {w == 8'd5;} else {w == 8'd6;}
+  }
+
+  function void check(string name, real scale, string elem_name);
+    if (s.name != name || s.scale != scale || sa[1].name != elem_name) $stop;
+    if (name == "abc" ? z != s.x : z != 8'd2) $stop;
+    if (y != (scale > 1.5 ? 8'd7 : 8'd8)) $stop;
+    if (w != (elem_name == "def" ? 8'd5 : 8'd6)) $stop;
+  endfunction
+endclass
+
 module t_constraint_struct;
   PackedStructTest packed_struct_test;
   UnpackedStructTest unpacked_struct_test;
@@ -79,6 +107,25 @@ module t_constraint_struct;
       success = unpacked_struct_test.randomize();
       if (success == 0) $stop;
       unpacked_struct_test.check();  // Self-check for unpacked struct
+    end
+
+    // Test state members read by constraints
+    begin
+      automatic StateMemberTest state_member_test = new();
+      repeat (10) begin
+        state_member_test.s.name = "abc";
+        state_member_test.s.scale = 2.5;
+        state_member_test.sa[1].name = "def";
+        success = state_member_test.randomize();
+        if (success == 0) $stop;
+        state_member_test.check("abc", 2.5, "def");
+        state_member_test.s.name = "xyz";
+        state_member_test.s.scale = 0.5;
+        state_member_test.sa[1].name = "uvw";
+        success = state_member_test.randomize();
+        if (success == 0) $stop;
+        state_member_test.check("xyz", 0.5, "uvw");
+      end
     end
 
     $write("*-* All Finished *-*\n");
