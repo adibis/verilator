@@ -1,0 +1,8 @@
+%Error-UNSUPPORTED: t/t_constraint_with_method_unsup.v:10:36: Unsupported: method call on a non-variable primary in a 'with' clause in a constraint
+   10 |   constraint c {na.sum() with (x + $sformatf("%0d", 1).len()) == 6;}
+      |                                    ^~~~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_with_method_unsup.v:16:46: Unsupported: method call on a non-variable primary in a 'with' clause in a constraint
+   16 |     void'(c.randomize() with {na.sum() with ($sformatf("%0d", x).len()) == 6;});
+      |                                              ^~~~~~~~~
+%Error: Exiting due to

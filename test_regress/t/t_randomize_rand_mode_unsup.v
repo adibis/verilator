@@ -19,4 +19,11 @@ module t;
     p.m_unp_arr[0].rand_mode(0);
     p.m_struct.y.rand_mode(0);
   end
+  initial begin
+    automatic Packet p = new;
+    automatic Packet q = new;
+    automatic bit sel = 1'b1;
+    (sel ? p : q).rand_mode(0);
+    (sel ? p : q).constraint_mode(0);
+  end
 endmodule

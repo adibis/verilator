@@ -615,6 +615,10 @@ class RandomizeMarkVisitor final : public VNVisitor {
             } else if (VN_IS(fromp, QueueSel)) {
                 nodep->v3warn(E_UNSUPPORTED, "Unsupported: 'rand_mode()' on queue element");
                 valid = false;
+            } else if (VN_IS(fromp, Cond)) {
+                nodep->v3warn(E_UNSUPPORTED,
+                              "Unsupported: 'rand_mode()' on conditional operator result");
+                valid = false;
             } else if (VN_IS(fromp, CMethodHard)) {
                 fromp->v3fatalSrc("Unknown rand_mode() receiver");
             }
@@ -684,6 +688,11 @@ class RandomizeMarkVisitor final : public VNVisitor {
                     = VN_CAST(methodCallp->fromp(), ConstraintRef)) {
                     constrp = constrRefp->constrp();
                     if (constrRefp->fromp()) classp = VN_AS(constrRefp->classOrPackagep(), Class);
+                } else if (VN_IS(methodCallp->fromp(), Cond)) {
+                    nodep->v3warn(
+                        E_UNSUPPORTED,
+                        "Unsupported: 'constraint_mode()' on conditional operator result");
+                    valid = false;
                 } else if (AstClassRefDType* classRefDtp
                            = VN_CAST(methodCallp->fromp()->dtypep()->skipRefp(), ClassRefDType)) {
                     classp = classRefDtp->classp();

@@ -3534,6 +3534,8 @@ class LinkDotResolveVisitor final : public VNVisitor {
     int m_indent = 0;  // Indentation (tree depth) for debug
     bool m_inSens = false;  // True if in senitem
     const AstWith* m_currentWithp = nullptr;  // Enclosing 'with' (nullptr if none)
+    bool m_inConstraint = false;  // Inside a constraint or the 'with' block of randomize()
+    bool m_inConstraintWith = false;  // Inside a 'with' clause in a constraint
     std::set<std::string>
         m_restrictedNamesUsed;  // Names from current 'with (id_list)' that resolved into target
     bool m_genericIfaceModule = false;  // True if in module containing generic interface
@@ -5675,7 +5677,9 @@ class LinkDotResolveVisitor final : public VNVisitor {
         }
         VL_RESTORER(m_curSymp);
         VL_RESTORER_COPY(m_ds);
+        VL_RESTORER(m_inConstraint);
         m_ds.m_dotSymp = m_curSymp = m_statep->getNodeSym(nodep);
+        m_inConstraint = true;
         iterateChildren(nodep);
     }
     void visit(AstConstraintRef* nodep) override {
@@ -6585,10 +6589,14 @@ class LinkDotResolveVisitor final : public VNVisitor {
         if (m_ds.m_unresolvedClass) return;
         VL_RESTORER(m_curSymp);
         VL_RESTORER(m_currentWithp);
+        VL_RESTORER(m_inConstraint);
+        VL_RESTORER(m_inConstraintWith);
         VL_RESTORER_COPY(m_restrictedNamesUsed);
         {
             m_ds.m_dotSymp = m_curSymp = m_statep->getNodeSym(nodep);
             m_currentWithp = nodep;
+            m_inConstraintWith = m_inConstraint;
+            if (m_randSymp) m_inConstraint = true;
             // Validate the identifier_list once per AstWith (m_validated travels
             // with cloneTree, so cloned witnesses skip the redundant check).
             const bool firstVisit = !nodep->validated();
@@ -7337,6 +7345,23 @@ class LinkDotResolveVisitor final : public VNVisitor {
             m_inPackedArray = true;
         } else if (!m_inPackedArray) {
             LINKDOT_VISIT_START();
+            // Any primary may be the root of a method call: HERE expr . method()
+            // (IEEE 1800-2023 A.8.2)
+            if (m_ds.m_dotPos == DP_FIRST && m_ds.m_dotp->lhsp() == nodep
+                && VN_IS(m_ds.m_dotp->rhsp(), NodeFTaskRef)) {
+                // A constraint solves the random reads of such a 'with' clause as state
+                if (m_inConstraintWith) {
+                    nodep->v3warn(E_UNSUPPORTED, "Unsupported: method call on a non-variable"
+                                                 " primary in a 'with' clause in a constraint");
+                }
+                {
+                    VL_RESTORER_COPY(m_ds);
+                    m_ds.init(m_curSymp);
+                    iterateChildren(nodep);
+                }
+                m_ds.m_dotPos = DP_MEMBER;
+                return;
+            }
             checkNoDot(nodep);
         }
         iterateChildren(nodep);

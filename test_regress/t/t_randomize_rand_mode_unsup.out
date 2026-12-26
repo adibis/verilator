@@ -15,4 +15,12 @@
                                                          : ... note: In instance 't'
    20 |     p.m_struct.y.rand_mode(0);
       |                  ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:26:19: Unsupported: 'rand_mode()' on conditional operator result
+                                                         : ... note: In instance 't'
+   26 |     (sel ? p : q).rand_mode(0);
+      |                   ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_rand_mode_unsup.v:27:19: Unsupported: 'constraint_mode()' on conditional operator result
+                                                         : ... note: In instance 't'
+   27 |     (sel ? p : q).constraint_mode(0);
+      |                   ^~~~~~~~~~~~~~~
 %Error: Exiting due to
