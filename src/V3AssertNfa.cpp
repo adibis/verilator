@@ -489,6 +489,10 @@ class SvaNfaBuilder final {
         if (AstSAnd* const andp = VN_CAST(nodep, SAnd)) {
             return matchesOnce(andp->lhsp()) && matchesOnce(andp->rhsp());
         }
+        // A first_match in a prefix is not lowered, so it matches as its operand
+        if (AstSFirstMatch* const firstMatchp = VN_CAST(nodep, SFirstMatch)) {
+            return matchesOnce(firstMatchp->exprp());
+        }
         // A cover sequence builds 'or' of booleans only, and no goto or nonconsecutive repetition
         return true;
     }
@@ -1678,6 +1682,23 @@ public:
     // (abort folds synthesize unparented finalCondp trees).
     static void freeUnlinkedCondp(AstNodeExpr* condp) {
         if (condp && !condp->backp()) VL_DO_DANGLING(condp->deleteTree(), condp);
+    }
+
+    // The first_match a cover sequence lowers: its sequence, or the end of a concatenation whose
+    // prefixes match once over fixed delays, so that each attempt starts one evaluation of it
+    static const AstSFirstMatch* coverFirstMatchp(const AstNode* seqp) {
+        while (const AstSClocked* const clockedp = VN_CAST(seqp, SClocked)) {
+            seqp = clockedp->exprp();
+        }
+        while (const AstSExpr* const sexprp = VN_CAST(seqp, SExpr)) {
+            const AstDelay* const delayp = VN_CAST(sexprp->delayp(), Delay);
+            if (!delayp || delayp->isRangeDelay()
+                || (sexprp->preExprp() && !matchesOnce(sexprp->preExprp()))) {
+                break;
+            }
+            seqp = sexprp->exprp();
+        }
+        return VN_CAST(seqp, SFirstMatch);
     }
 
     SvaNfaBuilder(SvaGraph& graph, AstNodeModule* modp, V3UniqueNames& propTempNames,
@@ -2983,19 +3004,16 @@ public:
 // first_match scope
 
 class AssertNfaFirstMatchVisitor final : public VNVisitor {
-    // The NFA lowers the first_match that is the sequence of a cover sequence, which counts
-    // the first match of each attempt (IEEE 1800-2023 16.9.8, 16.14.3). Any other first_match
-    // is replaced with its operand.
+    // The NFA lowers a first_match of a cover sequence, which counts the first match of each
+    // attempt (IEEE 1800-2023 16.9.8, 16.14.3), where SvaNfaBuilder::coverFirstMatchp finds
+    // one. Any other first_match is replaced with its operand.
     const AstSFirstMatch* m_coverFirstMatchp = nullptr;  // first_match of the cover sequence
 
     void visit(AstCover* nodep) override {
         VL_RESTORER(m_coverFirstMatchp);
         if (countsMatches(nodep)) {
-            const AstNode* seqp = VN_AS(nodep->propp(), PropSpec)->propp();
-            while (const AstSClocked* const clockedp = VN_CAST(seqp, SClocked)) {
-                seqp = clockedp->exprp();
-            }
-            m_coverFirstMatchp = VN_CAST(seqp, SFirstMatch);
+            m_coverFirstMatchp
+                = SvaNfaBuilder::coverFirstMatchp(VN_AS(nodep->propp(), PropSpec)->propp());
         }
         iterateChildren(nodep);
     }

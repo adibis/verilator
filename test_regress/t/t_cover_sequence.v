@@ -168,6 +168,26 @@ module t;
     `checkd(hit_first_match_intersect, 3);
   end
 
+  // A first_match ending the sequence keeps the first match of each evaluation. With fg at 70,
+  // fh at 71 and fi at 72 and 73, the attempt at 70 first matches at 72. With fj at 71 and 72,
+  // the attempt at 71 starts evaluations at 72 and 73 and the one at 72 one at 73, each
+  // first matching where it starts.
+  wire fg = cyc == 70;
+  wire fh = cyc == 71;
+  wire fi = cyc == 72 || cyc == 73;
+  wire fj = cyc == 71 || cyc == 72;
+  int hit_first_match_tail = 0;
+  int hit_first_match_tail_range = 0;
+  int hit_first_match_tail_ends = 0;
+  cover sequence (fg ##1 first_match(fh ##[1:$] fi)) hit_first_match_tail++;
+  cover sequence (fg ##1 first_match(fh ##[1:2] fi)) hit_first_match_tail_range++;
+  cover sequence ((fj [* 1: 2]) ##1 first_match(fi ##[0:1] fi)) hit_first_match_tail_ends++;
+  final begin
+    `checkd(hit_first_match_tail, 1);
+    `checkd(hit_first_match_tail_range, 1);
+    `checkd(hit_first_match_tail_ends, 3);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);
