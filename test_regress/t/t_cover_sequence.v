@@ -112,6 +112,19 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // The guard of throughout holds at every tick of a match (IEEE 1800-2023 16.9.9): the attempt
+  // at 60 ends at 61, so a guard true only at 60 gives no match, and one true at 60 and 61 one.
+  wire tg_end = cyc == 60;
+  wire tg_held = cyc == 60 || cyc == 61;
+  int hit_throughout_end = 0;
+  int hit_throughout_held = 0;
+  cover sequence (tg_end throughout ((cyc == 60) ##1 (cyc == 61))) hit_throughout_end++;
+  cover sequence (tg_held throughout ((cyc == 60) ##1 (cyc == 61))) hit_throughout_held++;
+  final begin
+    `checkd(hit_throughout_end, 0);
+    `checkd(hit_throughout_held, 1);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);

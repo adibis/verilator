@@ -2930,20 +2930,30 @@ class AssertNfaVisitor final : public VNVisitor {
         iterateChildren(nodep);
     }
 
+    // The conjunction of the throughout guards of vtxp, or nullptr
+    static AstNodeExpr* newGuardsCondp(const SvaStateVertex* vtxp, FileLine* flp) {
+        AstNodeExpr* condp = nullptr;
+        for (AstNodeExpr* const tcp : vtxp->m_guardps) {
+            AstNodeExpr* const tcClonep = tcp->cloneTreePure(false);
+            condp = condp ? new AstLogAnd{flp, condp, tcClonep} : tcClonep;
+        }
+        return condp;
+    }
+
     // Wire match vertex and mid-window sources for a successful NFA build.
-    static void wireMatchAndMidSources(SvaGraph& graph, const BuildResult& result, FileLine* flp) {
+    static void wireMatchAndMidSources(SvaGraph& graph, const BuildResult& result, FileLine* flp,
+                                       bool countMatches) {
         graph.createMatchVertex();
         // Skip the main term Link when midSources already cover every
         // end-of-match (cover_sequence path); otherwise the per-mid extraction
         // double-counts via the merge vertex.
-        if (!result.termIsMidMerge) { graph.addLink(result.termVertexp, graph.m_matchVertexp); }
+        if (!result.termIsMidMerge) {
+            // A cover sequence counts a match only where its throughout guards still hold
+            graph.addLink(result.termVertexp, graph.m_matchVertexp,
+                          countMatches ? newGuardsCondp(result.termVertexp, flp) : nullptr);
+        }
         for (SvaStateVertex* srcVtxp : result.midSources) {
-            AstNodeExpr* condp = nullptr;
-            for (AstNodeExpr* const tcp : srcVtxp->m_guardps) {
-                AstNodeExpr* const tcClonep = tcp->cloneTreePure(false);
-                condp = condp ? new AstLogAnd{flp, condp, tcClonep} : tcClonep;
-            }
-            graph.addLink(srcVtxp, graph.m_matchVertexp, condp);
+            graph.addLink(srcVtxp, graph.m_matchVertexp, newGuardsCondp(srcVtxp, flp));
             srcVtxp->m_isUnbounded = true;
         }
     }
@@ -3393,7 +3403,7 @@ class AssertNfaVisitor final : public VNVisitor {
                               isCoverSeq, isSeqEvent, coverp != nullptr};
 
         const BuildResult result = buildAssertionGraph(builder, graph, seqBodyp, parts, flp);
-        if (result.valid()) wireMatchAndMidSources(graph, result, flp);
+        if (result.valid()) wireMatchAndMidSources(graph, result, flp, countMatches);
         if (!result.valid()) {
             // Fall through to V3AssertPre for unsupported constructs; only
             // replace the body on real semantic errors. Any hoisted temps
