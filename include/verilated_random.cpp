@@ -24,6 +24,8 @@
 #include "verilated_random.h"
 
 #include <cassert>
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -730,19 +732,23 @@ static std::string readUntilBalanced(std::istream& stream) {
     return result;
 }
 
-static std::string parseSelectRecurse(const std::string& nested_select_expr,
-                                      std::vector<std::string>& indices) {
-    std::istringstream nestedStream(nested_select_expr);
-    std::string name;
-    std::string idx;
-    nestedStream >> name;
-    if (name == "(select") {
-        const std::string further_nested_expr = readUntilBalanced(nestedStream);
-        name = parseSelectRecurse(further_nested_expr, indices);
+// Parse the term of a get-value reply pair at p: a variable name, or "(select <term> <index>)"
+// of an array element. Appends the index texts, the first dimension first, and returns the name
+static std::string parseModelTerm(const char*& p, std::vector<std::string>& indices) {
+    if (std::strncmp(p, "(select", 7) == 0 && std::isspace(static_cast<unsigned char>(p[7]))) {
+        p += 7;
+        while (std::isspace(static_cast<unsigned char>(*p))) ++p;
+        std::string name = parseModelTerm(p, indices);
+        while (std::isspace(static_cast<unsigned char>(*p))) ++p;
+        const char* const indexp = p;
+        while (*p && *p != ')') ++p;
+        indices.emplace_back(indexp, p - indexp);
+        if (*p) ++p;  // The select's ')'
+        return name;
     }
-    std::getline(nestedStream, idx, ')');
-    indices.push_back(idx);
-    return name;
+    const char* const namep = p;
+    while (*p && !std::isspace(static_cast<unsigned char>(*p))) ++p;
+    return std::string{namep, static_cast<size_t>(p - namep)};
 }
 
 //======================================================================
@@ -1639,39 +1645,37 @@ bool VlRandomizer::applyModel(VlSolverSession& sess) VL_REQUIRES(sess.m_mutex) {
         warnSolverReply(reply);
         return false;
     }
-    std::istringstream is{reply};
-    return parseModel(is, requested);
+    return parseModel(reply, requested);
 }
 
-bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
-    // Quasi-parse S-expression of the form ((x #xVALUE) (y #bVALUE) (z #xVALUE))
-    char c = 0;
-    is >> c;  // The '(' opening the readSExpr-balanced reply
+bool VlRandomizer::parseModel(const std::string& reply, size_t requested) {
+    // Quasi-parse S-expression of the form ((x #xVALUE) (y #bVALUE) (z #xVALUE)), in place
+    const char* p = reply.c_str() + 1;  // readSExpr only returns a reply that opens with '('
     // Stage writes; commit only after the whole reply parses so failure keeps prior values
     std::vector<std::tuple<const VlRandomVar*, int, std::string>> staged;
     // Every requested term must come back exactly once, whether or not it is written
-    std::set<std::string> answered;
+    std::unordered_set<std::string> answered;
     // Flattened index of each array element by its indexed name, filled on the first element
     std::unordered_map<std::string, int> elementIndices;
+    std::vector<std::string> indices;
     while (true) {
-        if (VL_UNCOVERABLE(!(is >> c))) return false;  // Balanced reply breaks at ')' first
-        if (c == ')') break;
-        if (c != '(') {
+        while (std::isspace(static_cast<unsigned char>(*p))) ++p;
+        if (VL_UNCOVERABLE(*p == '\0')) return false;  // Balanced reply breaks at ')' first
+        if (*p == ')') break;
+        if (*p != '(') {
             VL_WARN_MT(__FILE__, __LINE__, "randomize",
                        "Internal: Unable to parse solver's response: invalid S-expression");
             return false;
         }
-        std::string name;
-        int idx = 0;
-        std::string value;
-        std::vector<std::string> indices;
-        is >> name;
+        ++p;
+        while (std::isspace(static_cast<unsigned char>(*p))) ++p;
         indices.clear();
-        if (name == "(select") {
-            const std::string selectExpr = readUntilBalanced(is);
-            name = parseSelectRecurse(selectExpr, indices);
-        }
-        std::getline(is, value, ')');
+        const std::string name = parseModelTerm(p, indices);
+        int idx = 0;
+        const char* const valuep = p;
+        while (*p && *p != ')') ++p;
+        std::string value{valuep, static_cast<size_t>(p - valuep)};
+        if (*p) ++p;  // The pair's ')'
         const auto it = m_vars.find(name);
         if (it == m_vars.end()) {
             VL_WARN_MT(__FILE__, __LINE__, "randomize",
@@ -1680,7 +1684,10 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
         }
         const VlRandomVar& varr = *it->second;
         std::string key = name;
-        for (const auto& index : indices) key += index;
+        for (const auto& index : indices) {
+            key += ' ';
+            key += index;
+        }
         if (!answered.insert(key).second) {
             VL_WARN_MT(__FILE__, __LINE__, "randomize",
                        "Internal: Unable to parse solver's response: repeated variable");
@@ -1695,32 +1702,31 @@ bool VlRandomizer::parseModel(std::istream& is, size_t requested) {
         }
         if (m_disabledVars.count(name)) continue;
         if (!indices.empty()) {
-            std::ostringstream oss;
-            oss << varr.name();
+            std::string indexed_name = varr.name();
             for (const auto& hex_index : indices) {
-                const size_t start = hex_index.find_first_not_of(" ");
-                if (start == std::string::npos || hex_index.substr(start, 2) != "#x") {
+                if (hex_index.compare(0, 2, "#x") != 0) {
                     VL_FATAL_MT(__FILE__, __LINE__, "randomize",
                                 "hex_index contains invalid format");
                     continue;
                 }
-                std::string trimmed_hex = hex_index.substr(start + 2);
+                std::string trimmed_hex = hex_index.substr(2);
                 if (!validSMTNum(hex_index)) {
                     VL_WARN_MT(__FILE__, __LINE__, "randomize",
                                "Internal: Unable to parse solver's response: invalid array index");
                     return false;
                 }
 
+                indexed_name += '[';
                 if (trimmed_hex.size() <= 8) {  // Small numbers: <= 32 bits
                     // Convert to decimal and output directly
-                    oss << "[" << std::to_string(std::stoll(trimmed_hex, nullptr, 16)) << "]";
+                    indexed_name += std::to_string(std::stoll(trimmed_hex, nullptr, 16));
                 } else {  // Large numbers: > 32 bits
                     // Trim leading zeros and handle empty case
                     trimmed_hex.erase(0, trimmed_hex.find_first_not_of('0'));
-                    oss << "[" << (trimmed_hex.empty() ? "0" : trimmed_hex) << "]";
+                    indexed_name += trimmed_hex.empty() ? "0" : trimmed_hex;
                 }
+                indexed_name += ']';
             }
-            const std::string indexed_name = oss.str();
 
             if (elementIndices.empty()) {
                 // The first entry of a name wins, as in a search in table order

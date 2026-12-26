@@ -300,7 +300,7 @@ class VlRandomizer VL_NOT_FINAL {
                           const std::vector<std::string>* layerVarsp = nullptr);
     // Fetch the model and write it into the registered variables.
     bool applyModel(VlSolverSession& sess);
-    bool parseModel(std::istream& is, size_t requested);
+    bool parseModel(const std::string& reply, size_t requested);
     // Keep each lower 32-bit key word intact and pad to the stored key width.
     static std::string assocStructKeySuffix(const std::vector<size_t>& words, size_t idxWidth) {
         std::ostringstream oss;
