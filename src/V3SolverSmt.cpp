@@ -87,6 +87,14 @@ public:
         return setupAllTaskp;
     }
 
+    // The array exprp reads, if classp or a base declares it and its size is solved first
+    static AstVar* sizedArrayp(const AstNodeExpr* exprp, const AstClass* classp) {
+        const AstNodeVarRef* const refp = VN_CAST(exprp, NodeVarRef);
+        if (!refp || !refp->varp()->user4p()) return nullptr;
+        const AstClass* const declClassp = VN_CAST(refp->varp()->user2p(), Class);
+        return AstClass::isClassExtendedFrom(classp, declClassp) ? refp->varp() : nullptr;
+    }
+
     // Solver variable name for a constrained dynamic or queue size.
     static std::string sizeVarName(const AstVar* const varp) {
         return "__V" + varp->name() + "_size";
@@ -2262,6 +2270,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         // methods work under a generage block?
     }
     void visit(AstConstraintForeach* nodep) override {
+        // A foreach over an array whose size is solved first holds over the solved size
+        if (AstVar* const arrVarp = SmtUtil::sizedArrayp(nodep->headerp()->fromp(), m_classp)) {
+            if (m_sizeConstrainedArraysp) m_sizeConstrainedArraysp->insert(arrVarp);
+        }
         // Convert to plain foreach
         FileLine* const fl = nodep->fileline();
 
@@ -3096,10 +3108,61 @@ public:
 //######################################################################
 // SMT-LIB solver back-end
 
+//######################################################################
+// Finds what constraints read of the arrays whose size is solved first (IEEE 1800-2023 18.5.7.1)
+
+class SmtSizePhaseVisitor final : public VNVisitorConst {
+    const AstClass* const m_classp;  // Class whose arrays are found
+    bool m_inState = false;  // Under an expression read as a state value
+
+    void visit(AstConstraintExpr* nodep) override {
+        m_soft |= nodep->isSoft() || nodep->isDisableSoft();
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstConstraintForeach* nodep) override {
+        m_soft |= nodep->isSoft();
+        if (AstVar* const arrVarp = SmtUtil::sizedArrayp(nodep->headerp()->fromp(), m_classp)) {
+            m_overSize.insert(arrVarp);
+        }
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNodeExpr* nodep) override {
+        VL_RESTORER(m_inState);
+        m_inState |= !nodep->user1();
+        if (const AstNodeVarRef* const refp = VN_CAST(nodep, NodeVarRef)) {
+            m_readVarps.insert(refp->varp());
+        } else if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+            if (AstVar* const arrVarp = SmtUtil::sizedArrayp(selp->fromp(), m_classp)) {
+                if (m_inState) {
+                    m_stateRead.insert(arrVarp);
+                } else {
+                    m_overSize.insert(arrVarp);
+                }
+            }
+        }
+        iterateChildrenConst(nodep);
+    }
+    void visit(AstNode* nodep) override { iterateChildrenConst(nodep); }
+
+public:
+    std::unordered_set<const AstVar*> m_overSize;  // Iterated, or read by element
+    std::unordered_set<const AstVar*> m_stateRead;  // Read by element as a state value
+    std::unordered_set<const AstVar*> m_readVarps;  // Variables read
+    bool m_soft = false;  // Has a soft or disable soft constraint
+
+    SmtSizePhaseVisitor(const AstNode* nodep, const AstClass* classp)
+        : m_classp{classp} {
+        iterateConst(const_cast<AstNode*>(nodep));
+    }
+    ~SmtSizePhaseVisitor() override = default;
+};
+
 class SolverSmtLowering final : public V3SolverLowering {
     // STATE
     int m_distNum = 0;  // Dist bucket variable counter within a class for var naming
     std::set<std::string> m_writtenVars;  // Track write_var calls per class to avoid duplicates
+    // Per class: arrays that its own constraints read by element as a state value
+    std::unordered_map<const AstClass*, std::unordered_set<const AstVar*>> m_stateReadArrays;
     std::map<AstClass*, VInsertionSet<AstVar*>> m_sizeConstrainedArrays;  // Per-class arrays
     uint32_t m_uniqueConstraintId = 0;  // current ID of unique call
 
@@ -4009,6 +4072,62 @@ class SolverSmtLowering final : public V3SolverLowering {
         return callp;
     }
 
+    // The arrays that a constraint of classp or of a base reads by element as a state value; the
+    // solve of their sizes keeps those constraints, as such a read takes the values before it
+    std::unordered_set<const AstVar*> stateReadArrays(AstClass* classp) {
+        std::unordered_set<const AstVar*> arrays;
+        for (AstClass* cp = classp; cp; cp = cp->extendsp() ? cp->extendsp()->classp() : nullptr) {
+            const auto pair = m_stateReadArrays.emplace(cp, std::unordered_set<const AstVar*>{});
+            if (pair.second) {
+                for (const AstNode* const memberp : cp->memberspList()) {
+                    if (!VN_IS(memberp, Constraint)) continue;
+                    const SmtSizePhaseVisitor scan{memberp, cp};
+                    pair.first->second.insert(scan.m_stateRead.begin(), scan.m_stateRead.end());
+                }
+            }
+            arrays.insert(pair.first->second.begin(), pair.first->second.end());
+        }
+        return arrays;
+    }
+    // Make each item of itemsp that holds over the solved size of an array, reading neither that
+    // size nor being soft, hold only when the constraints are set up again after the resize
+    void guardSizePhase(AstClass* classp, AstNode* itemsp,
+                        const std::unordered_set<const AstVar*>& stateReadArrays) {
+        for (AstNode *itemp = itemsp, *nextp; itemp; itemp = nextp) {
+            nextp = itemp->nextp();
+            const SmtSizePhaseVisitor scan{itemp, classp};
+            bool overSize = false;
+            for (const AstVar* const arrVarp : scan.m_overSize) {
+                if (stateReadArrays.count(arrVarp)) continue;
+                overSize = !scan.m_readVarps.count(VN_AS(arrVarp->user4p(), Var));
+                if (!overSize) break;
+            }
+            if (scan.m_soft || !overSize) continue;
+            FileLine* const fl = itemp->fileline();
+            AstVar* const phaseVarp = sizePhaseVarp(classp, true);
+            AstNodeExpr* const condp
+                = new AstLogNot{fl, new AstVarRef{fl, VN_AS(phaseVarp->user2p(), NodeModule),
+                                                  phaseVarp, VAccess::READ}};
+            condp->dtypeSetBit();
+            VNRelinker relinker;
+            itemp->unlinkFrBack(&relinker);
+            relinker.relink(
+                new AstConstraintIf{fl, condp, VN_AS(itemp, NodeConstraintItem), nullptr});
+        }
+    }
+    // Set while the constraints are set up for the solve of the sizes
+    AstVar* sizePhaseVarp(AstClass* classp, bool create) {
+        AstClass* const rootp = classp->baseMostClassp();
+        AstVar* varp = VN_CAST(m_memberMap.findMember(rootp, "__Vsize_phase"), Var);
+        if (varp || !create) return varp;
+        varp = new AstVar{rootp->fileline(), VVarType::MEMBER, "__Vsize_phase",
+                          rootp->findBitDType()};
+        varp->isInternal(true);
+        varp->user2p(rootp);
+        rootp->addMembersp(varp);
+        m_memberMap.insert(rootp, varp);
+        return varp;
+    }
     AstVar* addSolvep(AstFunc* const randomizep, AstVar* const genp, const char* const namep) {
         FileLine* const fl = randomizep->fileline();
         AstVar* const okVarp = new AstVar{fl, VVarType::BLOCKTEMP, namep,
@@ -4020,7 +4139,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         return okVarp;
     }
 
-    AstVar* addSizeSolvep(AstFunc* const randomizep, AstVar* const genp,
+    AstVar* addSizeSolvep(AstFunc* const randomizep, AstClass* const classp, AstVar* const genp,
                           AstVar* const randModeVarp, const VInsertionSet<AstVar*>& sizeArrayVars,
                           AstNodeStmt* const resizeStmtsp) {
         FileLine* const fl = randomizep->fileline();
@@ -4033,6 +4152,16 @@ class SolverSmtLowering final : public V3SolverLowering {
         if (resizeStmtsp) {
             randomizep->addStmtsp(
                 new AstIf{fl, new AstVarRef{fl, sizeOkVarp, VAccess::READ}, resizeStmtsp});
+        }
+        if (AstVar* const phaseVarp = sizePhaseVarp(classp, false)) {
+            const auto newSetp = [&](bool value) {
+                return new AstAssign{fl,
+                                     new AstVarRef{fl, VN_AS(phaseVarp->user2p(), NodeModule),
+                                                   phaseVarp, VAccess::WRITE},
+                                     new AstConst{fl, AstConst::BitTrue{}, value}};
+            };
+            randomizep->stmtsp()->addHereThisAsNext(newSetp(true));
+            randomizep->addStmtsp(newSetp(false));
         }
         return sizeOkVarp;
     }
@@ -4119,6 +4248,7 @@ public:
             // Phase 1: Process all constraints (create tasks, run ConstraintExprVisitor)
             // Setup task refs are NOT added to setupAllTaskp here -- done in phase 2
             AstTask* const prepareArraysTaskp = createPrepareConstrainedArraysTask(nodep);
+            const std::unordered_set<const AstVar*> stateReads = stateReadArrays(nodep);
             nodep->foreachMember([&](AstClass* const classp, AstConstraint* const constrp) {
                 AstTask* taskp = VN_AS(constrp->user2p(), Task);
                 if (!taskp) {
@@ -4143,6 +4273,7 @@ public:
                     AstBegin* const holderp = SmtUtil::newItemsHolderp(
                         constrp->fileline(), constrp->itemsp()->unlinkFrBackWithNext());
                     taskp->addStmtsp(wrapIfConstraintMode(nodep, constrp, holderp));
+                    guardSizePhase(classp, holderp->declsp(), stateReads);
                     ConstraintExprVisitor{
                         classp,        m_memberMap,  holderp->declsp(), nullptr,
                         genp,          randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
@@ -4228,8 +4359,8 @@ public:
                     = VN_AS(m_memberMap.findMember(nodep, "__Vresize_constrained_arrays"), Task)) {
                     resizeStmtsp = (new AstTaskRef{fl, resizeAllTaskp})->makeStmt();
                 }
-                AstVar* const sizeOkVarp
-                    = addSizeSolvep(randomizep, genp, randModeVarp, sizeArrayVars, resizeStmtsp);
+                AstVar* const sizeOkVarp = addSizeSolvep(randomizep, nodep, genp, randModeVarp,
+                                                         sizeArrayVars, resizeStmtsp);
                 addConstraintRebuild(randomizep, genp, genp, sizeArrayVars,
                                      (new AstTaskRef{fl, setupAllTaskp})->makeStmt());
                 AstVar* const finalOkVarp = addSolvep(randomizep, genp, "__Vfinal_ok");
@@ -4394,6 +4525,12 @@ public:
         // A pristine copy of the with-block's own constraint tree, taken before any
         // mutation, in case a size phase (below) needs to re-lower it a second time
         // against post-resize arrays.
+        {
+            std::unordered_set<const AstVar*> stateReads = stateReadArrays(classp);
+            const SmtSizePhaseVisitor withScan{holderp, classp};
+            stateReads.insert(withScan.m_stateRead.begin(), withScan.m_stateRead.end());
+            guardSizePhase(classp, holderp->declsp(), stateReads);
+        }
         AstBegin* const capturedClonep = holderp->cloneTree(false);
 
         // Arrays that gain a size var from THIS with-block's own inline .size()==expr
@@ -4440,8 +4577,8 @@ public:
             // Resize constrained arrays before rebuilding constraints: both any
             // class-wide resize task (class-level size constraints) and this
             // with-block's own inline-size resize statements.
-            AstVar* const sizeOkVarp = addSizeSolvep(randomizeFuncp, localGenp, randModeVarp,
-                                                     allSizeArrays, resizeStmtsp);
+            AstVar* const sizeOkVarp = addSizeSolvep(randomizeFuncp, classp, localGenp,
+                                                     randModeVarp, allSizeArrays, resizeStmtsp);
 
             // Clear this call's constraints, then rebuild them fresh against the
             // resized arrays: the class's own constraints (re-copied from a freshly
