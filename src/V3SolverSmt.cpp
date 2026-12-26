@@ -2098,6 +2098,23 @@ class ConstraintExprVisitor final : public VNVisitor {
         return true;
     }
     void visit(AstMemberRef* nodep) override {
+        if (nodep->user1()) {
+            const AstNode* rootp = nodep->fromp();
+            while (const AstMemberRef* const memberRefp = VN_CAST(rootp, MemberRef)) {
+                rootp = memberRefp->fromp();
+            }
+            // Only a randomized struct registers its fields with the solver
+            const AstStructSel* const structSelp = VN_CAST(rootp, StructSel);
+            if (structSelp && structSelp->user1()
+                && VN_IS(structSelp->dtypep()->skipRefp(), ClassRefDType)) {
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: constraint reading a member through a"
+                                             " class handle in an unpacked struct");
+                nodep->replaceWith(getConstFormat(
+                    new AstConst{nodep->fileline(), AstConst::WidthedValue{}, nodep->width(), 0}));
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                return;
+            }
+        }
         // Check if rootVar is globalConstrained
         if (nodep->varp()->rand().isRandomizable() && nodep->fromp()) {
             FileLine* const fl = nodep->fileline();

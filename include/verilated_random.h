@@ -521,6 +521,11 @@ public:
         modifyMembers(var, var.memberIndices(), name, randmodeIdx);
     }
 
+    // A class handle held in a struct is not a solver value
+    template <typename T_Class>
+    void write_var(VlClassRef<T_Class>&, int, const std::string&, int,
+                   std::uint32_t = std::numeric_limits<std::uint32_t>::max()) {}
+
     // Register queue of non-struct types
     template <typename T, size_t N_MaxSize>
     typename std::enable_if<!VlContainsCustomStruct<T>::value, void>::type
@@ -875,6 +880,10 @@ public:
                                                                                const char* name) {
         updateMembers(var, var.memberIndices(), name);
     }
+
+    // A class handle held in a struct is not registered, so there is nothing to update
+    template <typename T_Class>
+    void update_var(VlClassRef<T_Class>&, const char*) {}
 
     template <typename T, size_t N_MaxSize>
     typename std::enable_if<!VlContainsCustomStruct<T>::value, void>::type

@@ -15,6 +15,20 @@ typedef struct {
   int non_rand_value;  // Non-randomized member
 } UnpackedStruct;
 
+class Payload;
+  rand bit [3:0] v;
+endclass
+
+typedef struct {
+  rand Payload handle;
+  rand bit [6:0] value;
+} HandleStruct;
+
+typedef struct {
+  Payload handle;
+  bit [6:0] value;
+} StateHandleStruct;
+
 class PackedStructTest;
   rand PackedStruct packed_struct;
 
@@ -59,9 +73,38 @@ class UnpackedStructTest;
   endfunction
 endclass
 
+// Unpacked structs that hold a class handle, constrained through value members
+class HandleStructTest;
+  rand HandleStruct handle_struct;
+  StateHandleStruct state_struct;
+  rand bit [6:0] copy;
+  rand bit [3:0] state_copy;
+
+  function new();
+    handle_struct.handle = new;
+    state_struct.handle = new;
+    state_struct.handle.v = 4'd9;
+    state_struct.value = 7'd33;
+  endfunction
+
+  constraint handle_struct_constraint {
+    handle_struct.value inside {[5 : 20]};
+    copy == handle_struct.value;
+    state_copy == state_struct.handle.v;
+  }
+
+  function void check();
+    if (!(handle_struct.value inside {[5 : 20]})) $stop;
+    if (copy != handle_struct.value) $stop;
+    if (handle_struct.handle == null) $stop;
+    if (state_copy != 4'd9 || state_struct.value != 7'd33) $stop;
+  endfunction
+endclass
+
 module t_constraint_struct;
   PackedStructTest packed_struct_test;
   UnpackedStructTest unpacked_struct_test;
+  HandleStructTest handle_struct_test;
   int success;
 
   initial begin
@@ -79,6 +122,14 @@ module t_constraint_struct;
       success = unpacked_struct_test.randomize();
       if (success == 0) $stop;
       unpacked_struct_test.check();  // Self-check for unpacked struct
+    end
+
+    // Test unpacked structs holding a class handle
+    handle_struct_test = new();
+    repeat (10) begin
+      success = handle_struct_test.randomize();
+      if (success == 0) $stop;
+      handle_struct_test.check();
     end
 
     $write("*-* All Finished *-*\n");

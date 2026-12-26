@@ -1,0 +1,11 @@
+%Error-UNSUPPORTED: t/t_constraint_struct_handle_unsup.v:25:26: Unsupported: constraint reading a member through a class handle in an unpacked struct
+   25 |   constraint c {y == s.h.v;}
+      |                          ^
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_struct_handle_unsup.v:31:28: Unsupported: constraint reading a member through a class handle in an unpacked struct
+   31 |   constraint c {y == o.s.h.v;}
+      |                            ^
+%Error-UNSUPPORTED: t/t_constraint_struct_handle_unsup.v:37:28: Unsupported: constraint reading a member through a class handle in an unpacked struct
+   37 |   constraint c {y == s.m.l.v;}
+      |                            ^
+%Error: Exiting due to
