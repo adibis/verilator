@@ -1236,6 +1236,7 @@ class RandomizeVisitor final : public VNVisitor {
     std::unordered_map<AstNodeModule*, AstVar*> m_stdMap;  // Map from module/class to AST Var
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
+    bool m_inDefaultDisable = false;  // Under a default disable iff condition
     AstDynArrayDType* m_dynarrayDtp = nullptr;  // Dynamic array type (for rand mode)
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
     std::map<std::string, AstCDType*> m_randcDtypes;  // RandC data type deduplication
@@ -2272,9 +2273,10 @@ class RandomizeVisitor final : public VNVisitor {
         relinker.relink(new AstCond{fl, checkp, callp, new AstConst{fl, 0}});
     }
 
-    // Handle inline random variable control. After this, the randomize() call has no args
-    void handleRandomizeArgs(AstNodeFTaskRef* const nodep) {
-        if (!nodep->argsp()) return;
+    // Handle inline random variable control. After this, the randomize() call has no args.
+    // Returns false if the call is replaced, as its arguments are illegal there.
+    bool handleRandomizeArgs(AstNodeFTaskRef* const nodep) {
+        if (!nodep->argsp()) return true;
         // Strip the null literal arg. V3Width already rejected mixed/non-null
         // AstConst args.
         bool hasNullArg = false;
@@ -2286,6 +2288,14 @@ class RandomizeVisitor final : public VNVisitor {
                 hasNullArg = true;
                 VL_DO_DANGLING(argp->unlinkFrBack()->deleteTree(), argp);
             }
+        }
+        if (m_inDefaultDisable && nodep->argsp()) {
+            nodep->v3error("'randomize()' with arguments not allowed in a 'default disable iff'"
+                           " condition (IEEE 1800-2023 16.6)");
+            nodep->replaceWith(
+                new AstConst{nodep->fileline(), AstConst::DTyped{}, nodep->dtypep()});
+            VL_DO_DANGLING(pushDeletep(nodep), nodep);
+            return false;
         }
         // This assumes arguments to always be a member sel from nodep->fromp(), if applicable
         // e.g. LinkDot transformed a.randomize(b, a.c) -> a.randomize(a.b, a.c)
@@ -2380,6 +2390,7 @@ class RandomizeVisitor final : public VNVisitor {
             // After relinking, so the function body is complete
             addTempVarsp(tmpVarps);
         }
+        return true;
     }
 
     // Create a class method `__Vrandomize_null` that implements the IEEE
@@ -2433,8 +2444,10 @@ class RandomizeVisitor final : public VNVisitor {
     void visit(AstClass* nodep) override {
         VL_RESTORER(m_modp);
         VL_RESTORER(m_randCaseNum);
+        VL_RESTORER(m_inDefaultDisable);
         m_modp = nodep;
         m_randCaseNum = 0;
+        m_inDefaultDisable = false;
         m_solverp->startClass(nodep);
 
         iterateChildren(nodep);
@@ -2750,7 +2763,7 @@ class RandomizeVisitor final : public VNVisitor {
             UINFOTREE(9, randomizeFuncp, "", "std::rnd-func");
             return;
         }
-        handleRandomizeArgs(nodep);
+        if (!handleRandomizeArgs(nodep)) return;
 
         AstWith* const withp = nodep->withp();
         if (!withp) {
@@ -2847,6 +2860,11 @@ class RandomizeVisitor final : public VNVisitor {
         UINFO(9, "Added `%s` randomization procedure");
         wrapRandomizeCallWithNullGuard(nodep);
         VL_DO_DANGLING(withp->deleteTree(), withp);
+    }
+    void visit(AstDefaultDisable* nodep) override {
+        VL_RESTORER(m_inDefaultDisable);
+        m_inDefaultDisable = true;
+        iterateChildren(nodep);
     }
     void visit(AstConstraint* nodep) override {
         VL_RESTORER(m_constraintp);
