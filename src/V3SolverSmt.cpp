@@ -3604,6 +3604,14 @@ class SolverSmtLowering final : public V3SolverLowering {
                              newDistGate(bopp->rhsp(), randModeVarp, fl));
         }
         if (distBoundRefsModeVar(nodep)) {
+            // A call re-draws while an argument can (IEEE 1800-2023 18.5.11)
+            if (const AstNodeFTaskRef* const callp = VN_CAST(nodep, NodeFTaskRef)) {
+                AstNodeExpr* gatep = new AstConst{fl, AstConst::BitFalse{}};
+                for (AstArg* const argp : VNList<AstArg>{callp->argsp()}) {
+                    gatep = newGateOr(fl, gatep, newDistGate(argp->exprp(), randModeVarp, fl));
+                }
+                return gatep;
+            }
             nodep->v3warn(E_UNSUPPORTED,
                           "Unsupported: 'rand_mode' on a variable used inside this form of"
                           " 'dist' expression");

@@ -333,6 +333,22 @@ class QVal;
   endfunction
 endclass
 
+// A frozen function argument
+class CallArg;
+  rand bit [7:0] x;
+  function bit [7:0] f(bit [7:0] a);
+    return a;
+  endfunction
+  // verilog_format: off
+  constraint c {
+    f(x) dist {
+      5 := 1,
+      6 := 1
+    };
+  }
+  // verilog_format: on
+endclass
+
 module t;
   int ok;
   initial begin
@@ -986,6 +1002,29 @@ module t;
         ok = qv.randomize();
         `checkd(ok, 1);
         if (qv.q[0] != 30 && qv.q[0] != 90) $stop;
+      end
+    end
+
+    // Frozen function argument: membership decides; unfreezing restores drawing.
+    begin
+      CallArg ca;
+      ca = new;
+      ca.x.rand_mode(0);
+      ca.x = 5;
+      for (int i = 0; i < 8; ++i) begin
+        ok = ca.randomize();
+        `checkd(ok, 1);
+        `checkd(ca.x, 5);
+      end
+      ca.x = 7;
+      ok = ca.randomize();
+      `checkd(ok, 0);
+      `checkd(ca.x, 7);
+      ca.x.rand_mode(1);
+      for (int i = 0; i < 8; ++i) begin
+        ok = ca.randomize();
+        `checkd(ok, 1);
+        if (ca.x != 5 && ca.x != 6) $stop;
       end
     end
 
