@@ -229,6 +229,40 @@ module t;
   endgroup
   cg_overlap cg_overlap_inst = new;
 
+  // An array of transition bins has a bin for each transition, named by it (IEEE 1800-2023
+  // 19.5.2), and none for a transition of a value the coverpoint cannot hold (IEEE 1800-2023
+  // 19.5.7)
+  covergroup cg_trans_array with function sample (bit [3:0] v, bit signed [3:0] s);
+    cp_pairs: coverpoint v {
+      bins pairs[] = (1, 5 => 6, 7);  // pairs[1=>6], pairs[1=>7], pairs[5=>6], pairs[5=>7]
+    }
+    cp_seqs: coverpoint v {
+      bins seqs[] = (4 => 5 => 6), (7 => 11, 12), (8 => 11);
+      ignore_bins ignored[] = (1 => 6), (5 => 7);
+      illegal_bins illegal[] = (14 => 15), (15 => 14);
+    }
+    cp_signed: coverpoint s {
+      bins neg[] = (-1, 9 => -2, 3);  // 9 is no 4-bit signed value
+    }
+  endgroup
+  cg_trans_array cg_trans_array_inst = new;
+
+  // A cross reads each transition of an array by its last value (IEEE 1800-2023 19.6.1), here
+  // of a coverpoint whose ignored value gives its bins' values to the runtime
+  covergroup cg_trans_array_cross with function sample (bit [2:0] v, bit b);
+    cp_last: coverpoint v {
+      bins last[] = (0 => 1), (0 => 2);
+      bins zero = {0};
+      ignore_bins ignored = {7};
+    }
+    cp_b: coverpoint b;
+    x_last: cross cp_last, cp_b{
+      bins ones = binsof (cp_last) intersect {1};
+      bins lasts = binsof (cp_last.last);
+    }
+  endgroup
+  cg_trans_array_cross cg_trans_array_cross_inst = new;
+
   initial begin
     // Drive sequence 0->1->2->3->4 which hits all bins
     state = 0;
@@ -345,6 +379,27 @@ module t;
       automatic bit [1:0] samples[8] = '{1, 2, 1, 2, 1, 1, 1, 2};
       foreach (samples[i]) cg_overlap_inst.sample(samples[i]);
     end
+
+    // cg_trans_array: samples 1, 6, 5, 7, 1, 7 complete three of the four pairs, then 4, 5, 6, 8,
+    // 11 the last pair and two of the four seqs; -1 then -2 complete one of the two negs
+    begin
+      automatic bit [3:0] values[11] = '{1, 6, 5, 7, 1, 7, 4, 5, 6, 8, 11};
+      foreach (values[i]) begin
+        cg_trans_array_inst.sample(values[i], i == 0 ? -4'sd1 : -4'sd2);
+        if (i == 5) `checkr(cg_trans_array_inst.cp_pairs.get_inst_coverage(), 75.0);
+      end
+    end
+    `checkr(cg_trans_array_inst.cp_pairs.get_inst_coverage(), 100.0);
+    `checkr(cg_trans_array_inst.cp_seqs.get_inst_coverage(), 50.0);
+    `checkr(cg_trans_array_inst.cp_signed.get_inst_coverage(), 50.0);
+
+    // cg_trans_array_cross: 0 then 1 completes last[0=>1], which alone has last value 1; 0 then
+    // 2 completes last[0=>2]
+    cg_trans_array_cross_inst.sample(3'd0, 1'b0);
+    cg_trans_array_cross_inst.sample(3'd1, 1'b0);
+    cg_trans_array_cross_inst.sample(3'd0, 1'b1);
+    cg_trans_array_cross_inst.sample(3'd2, 1'b1);
+    `checkr(cg_trans_array_cross_inst.cp_last.get_inst_coverage(), 100.0);
 
     $write("*-* All Finished *-*\n");
     $finish;

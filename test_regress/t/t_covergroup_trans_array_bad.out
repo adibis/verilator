@@ -1,0 +1,20 @@
+%Warning-COVERIGN: t/t_covergroup_trans_array_bad.v:20:30: Unsupported: '[*]' in cover transition
+   20 |       bins repetition[] = (1 [* 2]);
+      |                              ^~
+                   ... For warning description see https://verilator.org/warn/COVERIGN?v=latest
+                   ... Use "/* verilator lint_off COVERIGN */" and lint_on around source to disable this message.
+%Warning-COVERIGN: t/t_covergroup_trans_array_bad.v:16:12: Unsupported: transition array 'bins' of more than --coverage-max-bins of 3 transitions; bin 'over_limit' treated as one bin
+                                                         : ... note: In instance 't'
+                                                         : ... Suggest a larger --coverage-max-bins
+   16 |       bins over_limit[] = (1, 2 => 3, 4);
+      |            ^~~~~~~~~~
+%Error: t/t_covergroup_trans_array_bad.v:18:35: Non-constant expression in transition bin; values must be constants (IEEE 1800-2023 19.5)
+                                              : ... note: In instance 't'
+   18 |       bins non_constant[] = (1 => size_var);
+      |                                   ^~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_covergroup_trans_array_bad.v:20:12: Transition set without items
+                                              : ... note: In instance 't'
+   20 |       bins repetition[] = (1 [* 2]);
+      |            ^~~~~~~~~~
+%Error: Exiting due to
