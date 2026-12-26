@@ -1709,7 +1709,7 @@ constexpr bool operator==(VDisplayType::en lhs, const VDisplayType& rhs) { retur
 
 class VDumpCtlType final {
 public:
-    enum en : uint8_t { FILE, VARS, ALL, FLUSH, LIMIT, OFF, ON };
+    enum en : uint8_t { FILE, VARS, ALL, FLUSH, LIMIT, OFF, ON, COVERAGE_FILE };
     enum en m_e;
     VDumpCtlType()
         : m_e{ON} {}
@@ -1722,7 +1722,7 @@ public:
     const char* ascii() const {
         static constexpr const char* const names[]
             = {"$dumpfile",  "$dumpvars", "$dumpall", "$dumpflush",
-               "$dumplimit", "$dumpoff",  "$dumpon"};
+               "$dumplimit", "$dumpoff",  "$dumpon",  "$set_coverage_db_name"};
         return names[m_e];
     }
 };

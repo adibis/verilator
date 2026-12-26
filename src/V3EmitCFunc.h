@@ -1170,6 +1170,11 @@ public:
         case VDumpCtlType::ON:
             if (v3Global.opt.trace()) putns(nodep, "vlSymsp->_traceDumpOn();\n");
             break;
+        case VDumpCtlType::COVERAGE_FILE:  // Written by the coverage runtime at the end
+            putns(nodep, "vlSymsp->_vm_contextp__->coverageFilename(");
+            iterateConst(nodep->exprp());
+            puts(");\n");
+            break;
         default: nodep->v3fatalSrc("Bad case, unexpected " << nodep->ctlType().ascii());
         }
     }

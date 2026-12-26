@@ -38,7 +38,9 @@ class EmitCInlines final : EmitCBaseVisitorConst {
         iterateChildrenConst(nodep);
     }
     void visit(AstDumpCtl* nodep) override {
-        if (v3Global.opt.trace()) v3Global.needTraceDumper(true);
+        if (v3Global.opt.trace() && nodep->ctlType() != VDumpCtlType::COVERAGE_FILE) {
+            v3Global.needTraceDumper(true);
+        }
         iterateChildrenConst(nodep);
     }
     void visit(AstNodeDistBiop* nodep) override {

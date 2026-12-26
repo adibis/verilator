@@ -19,8 +19,6 @@ module t;
 
     r = $get_coverage();
 
-    $set_coverage_db_name("filename");
-
     i = $coverage_save(coverage_type, "filename");
     // returns `SV_COV_OK, `SC_COV_NOCOV, `SC_COV_ERROR
 

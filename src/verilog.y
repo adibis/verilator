@@ -734,6 +734,7 @@ BISONPRE_VERSION(3.7,%define api.header.include {"V3ParseBison.h"})
 %token<fl>              yD_RTOI         "$rtoi"
 %token<fl>              yD_SAMPLED      "$sampled"
 %token<fl>              yD_SDF_ANNOTATE "$sdf_annotate"
+%token<fl>              yD_SET_COVERAGE_DB_NAME "$set_coverage_db_name"
 %token<fl>              yD_SETUPHOLD    "$setuphold"
 %token<fl>              yD_SFORMAT      "$sformat"
 %token<fl>              yD_SFORMATF     "$sformatf"
@@ -4301,6 +4302,7 @@ system_t_stmt_call<nodeStmtp>:  // IEEE: part of system_tf_call (as task returni
                     $$ = cstmtp;
                 }
         |       yD_SDF_ANNOTATE '(' exprEListE ')'      { $$ = nullptr; $1->v3warn(SPECIFYIGN, "Ignoring unsupported: $sdf_annotate"); DEL($3); }
+        |       yD_SET_COVERAGE_DB_NAME '(' expr ')'    { $$ = new AstDumpCtl{$<fl>1, VDumpCtlType::COVERAGE_FILE, $3}; }
         |       yD_STACKTRACE parenE                    { $$ = new AstStackTraceT{$1}; }
         |       yD_SYSTEM '(' expr ')'                  { $$ = new AstSystemT{$1, $3}; }
         //
