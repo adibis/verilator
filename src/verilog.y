@@ -7213,18 +7213,24 @@ cover_point<nodep>:  // ==IEEE: cover_point
         |       id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
                         { $$ = new AstCoverpoint{$<fl>3, *$1, $4, $5, $6}; }
         //                      // data_type_or_implicit expansion
+        //                      // A data type or range applies to the expression as if assigned
         |       data_type id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
-                        { $$ = new AstCoverpoint{$<fl>4, *$2, $5, $6, $7};
-                          DEL($1); }
+                        { $$ = new AstCoverpoint{$<fl>4, *$2,
+                                                 new AstCast{$5->fileline(), $5, VFlagChildDType{}, $1},
+                                                 $6, $7}; }
         |       yVAR data_type id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
-                        { $$ = new AstCoverpoint{$<fl>5, *$3, $6, $7, $8};
-                          DEL($2); }
+                        { $$ = new AstCoverpoint{$<fl>5, *$3,
+                                                 new AstCast{$6->fileline(), $6, VFlagChildDType{}, $2},
+                                                 $7, $8}; }
         |       yVAR implicit_typeE id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
                         { $$ = new AstCoverpoint{$<fl>5, *$3, $6, $7, $8};
                           DEL($2); }
         |       signingE rangeList id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
-                        { $$ = new AstCoverpoint{$<fl>5, *$3, $6, $7, $8};
-                          DEL($2); }
+                        { AstNodeDType* const dtypep
+                              = GRAMMARP->addRange(new AstBasicDType{$2->fileline(), LOGIC_IMPLICIT, $1}, $2, true);
+                          $$ = new AstCoverpoint{$<fl>5, *$3,
+                                                 new AstCast{$6->fileline(), $6, VFlagChildDType{}, dtypep},
+                                                 $7, $8}; }
         |       signing id/*cover_point_id*/ ':' yCOVERPOINT expr iffE bins_or_empty
                         { $$ = new AstCoverpoint{$<fl>4, *$2, $5, $6, $7}; }
         //                      // IEEE-2012:

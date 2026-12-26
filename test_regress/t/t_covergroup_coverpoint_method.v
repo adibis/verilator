@@ -139,4 +139,26 @@ module t (
     `checkp(obj.cg_emb.cp.get_inst_coverage(), "50.00");
     `checkp(obj.cp_coverage(), "50.00");
   end
+
+  // A coverpoint with a data type samples the value its expression assigns to a variable of
+  // that type, and takes its automatic bins from the type (IEEE 1800-2023 19.5)
+  int tv;
+  covergroup cg_typed;
+    bit [2:0] t3: coverpoint tv {
+      bins one = {1};
+      bins seven = {7};
+    }
+    var bit [1:0] t2: coverpoint tv;
+    [4:1] t4: coverpoint tv;
+    signed [2:0] ts: coverpoint tv;
+  endgroup
+  cg_typed ct = new;
+  initial begin
+    tv = 9;
+    ct.sample();
+    `checkp(ct.t3.get_inst_coverage(), "50.00");
+    `checkp(ct.t2.get_inst_coverage(), "25.00");
+    `checkp(ct.t4.get_inst_coverage(), "6.25");
+    `checkp(ct.ts.get_inst_coverage(), "12.50");
+  end
 endmodule
