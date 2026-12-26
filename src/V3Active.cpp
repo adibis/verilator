@@ -779,9 +779,12 @@ class CovergroupInjectVisitor final : public VNVisitor {
 
     // STATE
     ActiveNamer m_namer;  // Reuse active naming infrastructure
+    // The scope's covergroup variables given a sampling process so far, by covergroup type
+    std::unordered_map<const AstClass*, std::vector<AstVarScope*>> m_samplers;
 
     // VISITORS
     void visit(AstScope* nodep) override {
+        VL_RESTORER_CLEAR(m_samplers);
         m_namer.main(nodep);  // Initialize active naming for this scope
         iterateChildren(nodep);
     }
@@ -833,10 +836,22 @@ class CovergroupInjectVisitor final : public VNVisitor {
         AstActive* const activep = m_namer.getActive(fl, senTreep);
         VL_DO_DANGLING(pushDeletep(senTreep), senTreep);
 
+        // An instance is sampled once per clocking event, however many variables hold it
+        // (IEEE 1800-2023 19.3), so only by the first of the scope's variables that holds it.
+        // Quadratic in the variables of one covergroup type in one scope, which are few.
+        AstNodeStmt* samplep = cmethodCallp->makeStmt();
+        AstNodeExpr* condp = nullptr;
+        for (AstVarScope* const otherp : m_samplers[classp]) {
+            AstNodeExpr* const neqp = new AstNeq{fl, new AstVarRef{fl, nodep, VAccess::READ},
+                                                 new AstVarRef{fl, otherp, VAccess::READ}};
+            condp = condp ? new AstLogAnd{fl, condp, neqp} : neqp;
+        }
+        if (condp) samplep = new AstIf{fl, condp, samplep};
+        m_samplers[classp].push_back(nodep);
+
         // Wrap the sample() call in an AstAlways so SchedPartition handles it
         // via visit(AstNodeProcedure*) like any other clocked always block.
-        activep->addProcsp(
-            new AstAlways{fl, VAlwaysKwd::ALWAYS_FF, nullptr, cmethodCallp->makeStmt()});
+        activep->addProcsp(new AstAlways{fl, VAlwaysKwd::ALWAYS_FF, nullptr, samplep});
     }
 
     void visit(AstClass* nodep) override {

@@ -19,6 +19,10 @@ module t;
 
   cg cg_inst = new;
 
+  // One instance held by two variables is sampled once per clocking event (IEEE 1800-2023 19.3)
+  cg cg_alias;
+  initial cg_alias = cg_inst;
+
   // Covergroup sampled when an event is triggered
   event ev;
   covergroup cg_ev @(ev);
