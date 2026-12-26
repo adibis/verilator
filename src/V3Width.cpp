@@ -9363,6 +9363,17 @@ class WidthVisitor final : public VNVisitor {
         AstWith* withp = nullptr;
         if (nodep->name() == "rand_mode" || nodep->name() == "constraint_mode") {
             v3Global.useRandomizeMethods(true);
+            // An unpacked variable cannot be the bit on_off argument (IEEE 1800-2023 18.8, 18.9)
+            for (const AstArg* const argp : nodep->argspList()) {
+                if (!VN_IS(argp->exprp(), NodeVarRef)) continue;
+                userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
+                const AstNodeDType* const argDtp = argp->exprp()->dtypep()->skipRefp();
+                if (argDtp->isAggregateType()) {
+                    nodep->v3error(ucfirst(nodep->prettyOperatorName())
+                                   << " expects a numeric argument operand, but it has data type "
+                                   << argDtp->prettyDTypeNameQ() << " (IEEE 1800-2023 11.3)");
+                }
+            }
             nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
             return;  // Handled in V3Randomize
         } else if (nodep->name() == "randomize" || nodep->name() == "srandom"

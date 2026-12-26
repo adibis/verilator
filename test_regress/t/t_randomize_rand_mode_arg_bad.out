@@ -1,0 +1,30 @@
+%Error: t/t_randomize_rand_mode_arg_bad.v:22:5: Operator TASKREF 'rand_mode' expects a numeric argument operand, but it has data type 'struct $unit::us_t' (IEEE 1800-2023 11.3)
+                                              : ... note: In instance 't'
+   22 |     rand_mode(us);
+      |     ^~~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_randomize_rand_mode_arg_bad.v:23:5: Operator TASKREF 'rand_mode' expects a numeric argument operand, but it has data type 'bit$[]' (IEEE 1800-2023 11.3)
+                                              : ... note: In instance 't'
+   23 |     rand_mode(da);
+      |     ^~~~~~~~~
+%Error: t/t_randomize_rand_mode_arg_bad.v:24:5: Operator TASKREF 'constraint_mode' expects a numeric argument operand, but it has data type 'bit$[0:1]' (IEEE 1800-2023 11.3)
+                                              : ... note: In instance 't'
+   24 |     constraint_mode(ua);
+      |     ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_rand_mode_arg_bad.v:25:5: Operator TASKREF 'constraint_mode' expects a numeric argument operand, but it has data type 'bit$[$]' (IEEE 1800-2023 11.3)
+                                              : ... note: In instance 't'
+   25 |     constraint_mode(q);
+      |     ^~~~~~~~~~~~~~~
+%Error: t/t_randomize_rand_mode_arg_bad.v:26:5: Operator TASKREF 'rand_mode' expects a numeric argument operand, but it has data type 'int$[int]' (IEEE 1800-2023 11.3)
+                                              : ... note: In instance 't'
+   26 |     rand_mode(aa);
+      |     ^~~~~~~~~
+%Error: t/t_randomize_rand_mode_arg_bad.v:27:10: Operator TASKREF 'rand_mode' expects a numeric argument operand, but it has data type 'struct $unit::us_t' (IEEE 1800-2023 11.3)
+                                               : ... note: In instance 't'
+   27 |     this.rand_mode(us);
+      |          ^~~~~~~~~
+%Error: t/t_randomize_rand_mode_arg_bad.v:28:10: Operator TASKREF 'constraint_mode' expects a numeric argument operand, but it has data type 'bit$[$]' (IEEE 1800-2023 11.3)
+                                               : ... note: In instance 't'
+   28 |     this.constraint_mode(q);
+      |          ^~~~~~~~~~~~~~~
+%Error: Exiting due to
