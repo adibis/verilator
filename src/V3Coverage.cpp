@@ -168,6 +168,7 @@ class CoverageVisitor final : public VNVisitor {
     std::vector<const AstJumpBlock*> m_jumpBlocks;  // Jump blocks above, outermost first
     // Jumps visited in this procedure, each with the depth of its jump block
     std::vector<std::pair<AstJumpGo*, size_t>> m_jumps;
+    size_t m_loopFirstJump = 0;  // First of m_jumps in the loop block being visited
 
     // STATE - cleared each module
     std::unordered_map<std::string, uint32_t> m_varnames;  // Uniquify inserted variable names
@@ -226,15 +227,19 @@ class CoverageVisitor final : public VNVisitor {
         }
         return incp;
     }
-    // Iterate the statements of a leg, returning the jumps out of the leg
-    std::vector<AstJumpGo*> iterateLeg(AstNode* stmtsp) {
-        const size_t first = m_jumps.size();
-        iterateAndNextNull(stmtsp);
+    // The jumps visited since m_jumps[first] that leave the statements visited since then
+    std::vector<AstJumpGo*> jumpsOut(size_t first) const {
         std::vector<AstJumpGo*> jumpps;
         for (size_t i = first; i < m_jumps.size(); ++i) {
             if (m_jumps[i].second < m_jumpBlocks.size()) jumpps.push_back(m_jumps[i].first);
         }
         return jumpps;
+    }
+    // Iterate the statements of a leg, returning the jumps out of the leg
+    std::vector<AstJumpGo*> iterateLeg(AstNode* stmtsp) {
+        const size_t first = m_jumps.size();
+        iterateAndNextNull(stmtsp);
+        return jumpsOut(first);
     }
     // A counter at the end of a leg, which a jump out of the leg also increments
     AstCoverInc* newLegCoverInc(const std::vector<AstJumpGo*>& jumpps, FileLine* fl,
@@ -366,8 +371,10 @@ class CoverageVisitor final : public VNVisitor {
         VL_RESTORER(m_state);
         VL_RESTORER(m_exprStmtsp);
         VL_RESTORER(m_inToggleOff);
+        VL_RESTORER(m_loopFirstJump);
         m_exprStmtsp = nodep;
         m_inToggleOff = true;
+        m_loopFirstJump = m_jumps.size();
         createHandle(nodep);
         iterateAndNextNull(nodep->stmtsp());
         if (m_state.lineCoverageOn(nodep)) {
@@ -376,8 +383,8 @@ class CoverageVisitor final : public VNVisitor {
                                         "block", linesCov(m_state, nodep), 0};
             setCoverageHier(declp);
             m_modp->addStmtsp(declp);
-            AstCoverInc* const newp
-                = newCoverInc(nodep->fileline(), declp, traceNameForLine(nodep, "block"));
+            AstCoverInc* const newp = newLegCoverInc(jumpsOut(m_loopFirstJump), nodep->fileline(),
+                                                     declp, traceNameForLine(nodep, "block"));
             insertProcStatement(nodep, newp);
         }
     }
@@ -390,9 +397,10 @@ class CoverageVisitor final : public VNVisitor {
                                         "block", linesCov(m_state, nodep), 0};
             setCoverageHier(declp);
             m_modp->addStmtsp(declp);
-            AstNode* const newp
-                = newCoverInc(nodep->fileline(), declp, traceNameForLine(nodep, "block"));
+            AstNode* const newp = newLegCoverInc(jumpsOut(m_loopFirstJump), nodep->fileline(),
+                                                 declp, traceNameForLine(nodep, "block"));
             nodep->addHereThisAsNext(newp);
+            m_loopFirstJump = m_jumps.size();
             createHandle(nodep);
         }
         iterateChildren(nodep);
