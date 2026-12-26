@@ -1823,6 +1823,17 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
         return VN_IS(exprp, NodeVarRef);
     }
+    // Whether dtypep is an unpacked struct holding an unpacked array, or a struct that does, which
+    // a compare keeps as one value
+    static bool holdsArray(const AstNodeDType* dtypep) {
+        const AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
+        if (!structp || structp->packed()) return false;
+        for (const AstMemberDType* const memberp : structp->memberspList()) {
+            const AstNodeDType* const subDTypep = memberp->subDTypep()->skipRefp();
+            if (subDTypep->isNonPackedArray() || holdsArray(subDTypep)) return true;
+        }
+        return false;
+    }
     // Unpacked structs are equal when all their members are (IEEE 1800-2023 11.2.2): compare the
     // members
     void editStructCompare(AstNodeBiop* nodep) {
@@ -1863,7 +1874,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         // a real is reported as a real value.
         AstStructDType* const structp = VN_CAST(nodep->lhsp()->dtypep()->skipRefp(), StructDType);
         if ((VN_IS(nodep, Eq) || VN_IS(nodep, Neq)) && structp && !structp->packed()
-            && !SmtUtil::dtypeContainsReal(structp)) {
+            && !SmtUtil::dtypeContainsReal(structp) && !holdsArray(structp)) {
             if (isMemberwiseStruct(structp) && isMemberwiseOperand(nodep->lhsp())
                 && isMemberwiseOperand(nodep->rhsp())) {
                 editStructCompare(nodep);

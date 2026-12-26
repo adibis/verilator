@@ -102,6 +102,24 @@ class StructCompareTest;
   endfunction
 endclass
 
+// A struct holding a queue, compared whole through a function
+typedef struct {
+  rand bit [7:0] y;
+  rand bit [7:0] q[$];
+} QueueStruct;
+
+class QueueStructCompareTest;
+  rand QueueStruct c;
+  rand QueueStruct d;
+  rand bit z;
+
+  function bit same(QueueStruct x, QueueStruct y);
+    return x == y;
+  endfunction
+
+  constraint c_func {z == same(c, d);}
+endclass
+
 module t_constraint_struct;
   PackedStructTest packed_struct_test;
   UnpackedStructTest unpacked_struct_test;
@@ -139,6 +157,20 @@ module t_constraint_struct;
         seen[compare_test.same_pair] = 1'b1;
       end
       if (seen != 2'b11) $stop;
+    end
+
+    // Test a struct holding a queue compared whole, its operands held equal
+    begin
+      automatic QueueStructCompareTest queue_test = new();
+      queue_test.c.y = 8'd2;
+      queue_test.d.y = 8'd2;
+      queue_test.c.rand_mode(0);
+      queue_test.d.rand_mode(0);
+      repeat (4) begin
+        success = queue_test.randomize();
+        if (success == 0) $stop;
+        if (queue_test.z != 1'b1) $stop;
+      end
     end
 
     $write("*-* All Finished *-*\n");
