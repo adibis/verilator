@@ -158,6 +158,58 @@ protected:
     }
 
 public:
+    // Read one complete paren-balanced s-expression, which may span lines. Replies can be
+    // megabytes, so the read buffer is scanned in place and appended a run at a time; stream
+    // state is set as reading through the stream would set it
+    bool readSExpr(std::string& outr) {
+        outr.clear();
+        if (VL_UNLIKELY(!good())) {
+            setstate(std::ios_base::failbit);
+            return false;
+        }
+        std::string pre;
+        int depth = 0;
+        bool inString = false;
+        while (true) {
+            if (gptr() == egptr() && traits_type::eq_int_type(underflow(), traits_type::eof())) {
+                setstate(std::ios_base::eofbit | std::ios_base::failbit);
+                return false;
+            }
+            if (depth == 0) {
+                const char c = *gptr();
+                gbump(1);
+                if (c == '(') {
+                    if (!pre.empty()) return false;
+                    outr += c;
+                    depth = 1;
+                } else if (c == '\n') {
+                    if (pre == "success") pre.clear();
+                    if (!pre.empty()) return false;
+                } else if (c != ' ' && c != '\t' && c != '\r') {
+                    pre += c;
+                }
+                continue;
+            }
+            const char* const startp = gptr();
+            const char* p = startp;
+            while (p != egptr()) {
+                const char c = *p++;
+                if (inString) {
+                    if (c == '"') inString = false;
+                } else if (c == '"') {
+                    inString = true;
+                } else if (c == '(') {
+                    ++depth;
+                } else if (c == ')') {
+                    if (--depth == 0) break;
+                }
+            }
+            outr.append(startp, p - startp);
+            gbump(static_cast<int>(p - startp));
+            if (depth == 0) return true;
+        }
+    }
+
     explicit VlRProcess(const char* const* const cmd = nullptr)
         : std::streambuf{}
         , std::iostream{this}
@@ -518,42 +570,6 @@ static VlSolverStatus readStatus(std::istream& is) {
     return VlSolverStatus::FAIL;
 }
 
-// Read one complete paren-balanced s-expression, which may span lines
-static bool readSExpr(std::istream& is, std::string& outr) {
-    outr.clear();
-    std::string pre;
-    int depth = 0;
-    bool inString = false;
-    char c = 0;
-    while (is.get(c)) {
-        if (depth == 0) {
-            if (c == '(') {
-                if (!pre.empty()) break;
-                outr += c;
-                depth = 1;
-            } else if (c == '\n') {
-                if (pre == "success") pre.clear();
-                if (!pre.empty()) break;
-            } else if (c != ' ' && c != '\t' && c != '\r') {
-                pre += c;
-            }
-            continue;
-        }
-        outr += c;
-        if (inString) {
-            if (c == '"') inString = false;
-        } else if (c == '"') {
-            inString = true;
-        } else if (c == '(') {
-            ++depth;
-        } else if (c == ')') {
-            assert(depth > 0);
-            if (--depth == 0) return true;
-        }
-    }
-    return false;
-}
-
 //======================================================================
 // Solver session lifecycle
 
@@ -598,7 +614,7 @@ public:
     // An unreadable reply means text of it may still be queued, so it is not
     // safe to read anything more from this solver
     bool readSExpr(std::string& outr) VL_REQUIRES(m_mutex) {
-        if (::readSExpr(m_proc, outr)) return true;
+        if (m_proc.readSExpr(outr)) return true;
         abandon();
         return false;
     }
