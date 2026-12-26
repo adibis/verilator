@@ -96,6 +96,20 @@ module t;
       `checkh(w inside {[cw +/- 100]}, (w >= cw - 65'd100 && w <= cw + 65'd100));
       `checkh(5'(k) inside {[cl +/- 4]}, (5'(k) >= 5'd4 && 5'(k) <= 5'd12));
     end
+    // Test: center narrower than the compared value, bounds extended as values of its type
+    for (int k = 0; k < 300; ++k) begin
+      automatic bit [15:0] w16 = 16'(k);
+      automatic int si = k - 150;
+      automatic bit [7:0] cv = 8'd10 + 8'(k / 3);
+      automatic bit signed [6:0] cs = -7'sd50 + 7'(k / 100);
+      `checkh(w16 inside {[8'd254 +/- 3]}, (w16 >= 16'd1 && w16 <= 16'd251));
+      `checkh(si inside {[8'd254 +/- 3]}, (si >= 1 && si <= 251));
+      `checkh(si inside {[cs +/- 5]}, (si >= int'(cs) - 5 && si <= int'(cs) + 5));
+      `checkh(si inside {[-7'sd62 +/- 5]}, (si >= -57 && si <= 61));
+      `checkh(w16 inside {[8'd100 +%- 10]}, (w16 >= 16'd90 && w16 <= 16'd110));
+      `checkh(w16 dist {[8'd100 +/- 3] := 1}, (w16 >= 16'd97 && w16 <= 16'd103));
+      `checkh(si inside {[cv +/- 3], 1000}, (si >= int'(cv) - 3 && si <= int'(cv) + 3));
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;

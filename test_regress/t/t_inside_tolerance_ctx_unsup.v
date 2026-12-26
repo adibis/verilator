@@ -36,9 +36,7 @@ module t;
     if (rr inside {[64'sd2 +/- 64'sd0]}) $stop;
     // verilator lint_on REALCVT
     if (a8 inside {[2 +/- 4]}) $stop;
-    if (i inside {[a8 +/- 3]}) $stop;
     // verilator lint_off WIDTHEXPAND
-    if (a8 inside {[a8 +/- 3], 1000}) $stop;
     if (r inside {[2 +/- 1]}) $stop;
     if (i inside {[2.0 +/- 1]}) $stop;
     // verilator lint_on WIDTHEXPAND

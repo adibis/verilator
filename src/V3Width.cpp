@@ -4948,8 +4948,6 @@ class WidthVisitor final : public VNVisitor {
             unsupp = "Unsupported: tolerance range with side effects";
         } else if (centerp->isDouble() != cmpDTypep->isDouble()) {
             unsupp = "Unsupported: tolerance range mixing real and integral types";
-        } else if (centerp->width() < cmpDTypep->width()) {
-            unsupp = "Unsupported: tolerance range center narrower than the compared value";
         }
         if (unsupp) {
             unsupTolerance(nodep, unsupp);
@@ -4970,10 +4968,17 @@ class WidthVisitor final : public VNVisitor {
                   : nodep->findBitOrLogicDType(dtypep->width(), dtypep->width(), dtypep->numeric(),
                                                dtypep->isFourstate());
         tolp = new AstCast{fl, tolp, tolDTypep};
-        AstNodeExpr* const lop
+        AstNodeExpr* lop
             = new AstCast{fl, new AstSub{fl, centerp->cloneTreePure(false), tolp}, dtypep};
-        AstNodeExpr* const hip = new AstCast{
+        AstNodeExpr* hip = new AstCast{
             fl, new AstAdd{fl, centerp->cloneTreePure(false), tolp->cloneTreePure(false)}, dtypep};
+        if (centerp->width() < cmpDTypep->width()) {
+            // Bounds of a narrower center are extended as values of the type of the center
+            AstNodeDType* const wideDTypep = nodep->findBitOrLogicDType(
+                cmpDTypep->width(), cmpDTypep->width(), dtypep->numeric(), dtypep->isFourstate());
+            lop = new AstCast{fl, lop, wideDTypep};
+            hip = new AstCast{fl, hip, wideDTypep};
+        }
         AstNodeExpr* const orderedp
             = new AstLte{fl, lop->cloneTreePure(false), hip->cloneTreePure(false)};
         AstInsideRange* const newp = new AstInsideRange{
