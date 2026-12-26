@@ -2979,20 +2979,23 @@ class ConstraintExprVisitor final : public VNVisitor {
     // variable referenced by the given AstConstraintExpr.  Parser enforces
     // constraint_primary operand (verilog.y, IEEE 1800-2023 18.5.13).
     AstNodeStmt* buildDisableSoftCallStmt(AstConstraintExpr* nodep) {
-        std::string varName;
+        // The solver text of the variable, as the soft constraints reading it contain it: its
+        // name, or for a select, as of an array element or a member, the text of the select
+        AstNodeExpr* textp;
         if (const AstNodeVarRef* const vrefp = VN_CAST(nodep->exprp(), NodeVarRef)) {
-            varName = vrefp->name();
-        } else if (const AstMemberRef* const memberRefp = VN_CAST(nodep->exprp(), MemberRef)) {
-            varName = memberRefp->name();
+            textp = new AstConst{nodep->fileline(), AstConst::String{}, vrefp->name()};
         } else {
-            nodep->v3fatalSrc("Unexpected expression type in disable soft");
+            // Not a constraint, so the names it reads are not recorded for one
+            std::set<std::string> varNames;
+            VL_RESTORER(m_constraintVarsp);
+            m_constraintVarsp = &varNames;
+            textp = VN_AS(iterateSubtreeReturnEdits(nodep->exprp()->cloneTree(false)), NodeExpr);
         }
         AstCMethodHard* const callp = new AstCMethodHard{
             nodep->fileline(),
             new AstVarRef{nodep->fileline(), VN_AS(m_genp->user2p(), NodeModule), m_genp,
                           VAccess::READWRITE},
-            VCMethod::RANDOMIZER_DISABLE_SOFT,
-            new AstConst{nodep->fileline(), AstConst::String{}, varName}};
+            VCMethod::RANDOMIZER_DISABLE_SOFT, textp};
         callp->dtypeSetVoid();
         return callp->makeStmt();
     }

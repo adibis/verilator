@@ -130,6 +130,40 @@ class DisSoftBothArms;
   }
 endclass
 
+// disable soft of an element or a member discards the soft constraints reading it, also as a
+// reduction does, but not those of an element, member or variable whose name it prefixes
+typedef struct {
+  rand bit [3:0] m;
+  rand bit [3:0] mm;
+} pair_t;
+
+class DisSoftSelect;
+  bit gate;
+  rand bit [3:0] a[12];
+  rand bit [3:0] f[3];
+  rand bit [3:0] b[2];
+  rand pair_t s;
+  rand bit [3:0] x;
+  rand bit [3:0] xx;
+  constraint c_soft {
+    foreach (a[i]) soft a[i] == 4'h5;
+    foreach (f[i]) soft f[i] == 4'h5;
+    soft b.sum() == 4'h5;
+    soft s.m == 4'h2;
+    soft s.mm == 4'h2;
+    soft x == 4'h3;
+    soft xx == 4'h3;
+  }
+  constraint c_disable {
+    disable soft a[1];
+    foreach (f[i]) disable soft f[i];
+    if (gate) disable soft a[2];
+    disable soft b[0];
+    disable soft s.m;
+    disable soft x;
+  }
+endclass
+
 module t;
   Forms obj;
   DisSoft ds;
@@ -246,6 +280,29 @@ module t;
         `checkd(ok, 1);
         `checkh(dba.b, 4'h2);
       end
+    end
+
+    begin
+      automatic DisSoftSelect dss = new();
+      automatic int changed[string];
+      repeat (20) begin
+        dss.gate = 1'b0;
+        ok = dss.randomize();
+        `checkd(ok, 1);
+        foreach (dss.a[i]) if (i != 1) `checkh(dss.a[i], 4'h5);
+        `checkh(dss.s.mm, 4'h2);
+        `checkh(dss.xx, 4'h3);
+        if (dss.a[1] != 4'h5) changed["a1"] = 1;
+        if (dss.f[0] != 4'h5 && dss.f[1] != 4'h5 && dss.f[2] != 4'h5) changed["f"] = 1;
+        if (4'(dss.b[0] + dss.b[1]) != 4'h5) changed["b"] = 1;
+        if (dss.s.m != 4'h2) changed["m"] = 1;
+        if (dss.x != 4'h3) changed["x"] = 1;
+        dss.gate = 1'b1;
+        ok = dss.randomize();
+        `checkd(ok, 1);
+        if (dss.a[2] != 4'h5) changed["a2"] = 1;
+      end
+      `checkd(changed.num(), 6);
     end
 
     $write("*-* All Finished *-*\n");

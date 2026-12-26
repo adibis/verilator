@@ -1788,10 +1788,21 @@ void VlRandomizer::soft(std::string constraint, const char* /*filename*/, uint32
 }
 
 void VlRandomizer::disable_soft(const std::string& varName) {
-    // IEEE 1800-2023 18.5.13: Remove all soft constraints referencing the variable
+    // IEEE 1800-2023 18.5.13: Remove all soft constraints referencing the variable, where its
+    // text is a whole term or the start of a member path, not a part of another name
+    const auto references = [&](const std::string& c) {
+        for (size_t pos = c.find(varName); pos != std::string::npos;
+             pos = c.find(varName, pos + 1)) {
+            const size_t end = pos + varName.size();
+            if ((pos == 0 || c[pos - 1] == '(' || c[pos - 1] == ' ')
+                && (end == c.size() || c[end] == ')' || c[end] == ' ' || c[end] == '.')) {
+                return true;
+            }
+        }
+        return false;
+    };
     m_softConstraints.erase(
-        std::remove_if(m_softConstraints.begin(), m_softConstraints.end(),
-                       [&](const std::string& c) { return c.find(varName) != std::string::npos; }),
+        std::remove_if(m_softConstraints.begin(), m_softConstraints.end(), references),
         m_softConstraints.end());
 }
 
