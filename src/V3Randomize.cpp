@@ -1987,7 +1987,7 @@ class RandomizeVisitor final : public VNVisitor {
             // 1. Call member.pre/post_randomize() if exists in hierarchy
             if (AstTask* const userFuncp = findPrePostTask(memberClassp, cbName)) {
                 AstMethodCall* const callp = new AstMethodCall{
-                    fl, new AstVarRef{fl, ownerClassp, memberVarp, VAccess::WRITE}, cbName};
+                    fl, new AstVarRef{fl, ownerClassp, memberVarp, VAccess::READ}, cbName};
                 callp->taskp(userFuncp);
                 callp->dtypeSetVoid();
                 stmtsp = AstNode::addNext(stmtsp, callp->makeStmt());
@@ -2000,7 +2000,7 @@ class RandomizeVisitor final : public VNVisitor {
                 // A cycle of rand class handles makes the callbacks recursive
                 if (m_activeClasses.count(memberClassp)) nestedTaskp->recursive(true);
                 AstMethodCall* const recurseCallp = new AstMethodCall{
-                    fl, new AstVarRef{fl, ownerClassp, memberVarp, VAccess::WRITE},
+                    fl, new AstVarRef{fl, ownerClassp, memberVarp, VAccess::READ},
                     nestedTaskp->name()};
                 recurseCallp->taskp(nestedTaskp);
                 recurseCallp->dtypeSetVoid();
@@ -2162,12 +2162,11 @@ class RandomizeVisitor final : public VNVisitor {
                 AstMethodCall* const callp
                     = memberVarp->globalConstrained()
                           ? new AstMethodCall{fl,
-                                              new AstVarRef{fl, classp, memberVarp,
-                                                            VAccess::WRITE},
+                                              new AstVarRef{fl, classp, memberVarp, VAccess::READ},
                                               BASIC_RANDOMIZE_FUNC_NAME}
-                          : new AstMethodCall{
-                                fl, new AstVarRef{fl, classp, memberVarp, VAccess::WRITE},
-                                "randomize"};
+                          : new AstMethodCall{fl,
+                                              new AstVarRef{fl, classp, memberVarp, VAccess::READ},
+                                              "randomize"};
                 callp->taskp(memberFuncp);
                 callp->dtypeFrom(memberFuncp);
                 AstVarRef* const basicFvarRefReadp = basicFvarRefp->cloneTree(false);
