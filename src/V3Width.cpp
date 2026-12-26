@@ -3645,8 +3645,9 @@ class WidthVisitor final : public VNVisitor {
                 m_underCast = nodep->dtypep()->skipRefp()->isIntegralOrPacked();
                 // Braces, parsed as a replication, cast to an unpacked array are an unpacked
                 // array concatenation, as if assigned (IEEE 1800-2023 10.8, 10.10.2)
+                const AstNodeDType* const toDtp = nodep->dtypep()->skipRefp();
                 if (VN_IS(nodep->fromp(), Replicate)
-                    && VN_IS(nodep->dtypep()->skipRefp(), UnpackArrayDType)) {
+                    && (VN_IS(toDtp, UnpackArrayDType) || VN_IS(toDtp, QueueDType))) {
                     userIterateAndNext(
                         nodep->fromp(),
                         WidthVP{nodep->dtypep(), PRELIM, STREAM_USE_NONE, true}.p());

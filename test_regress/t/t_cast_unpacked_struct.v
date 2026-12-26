@@ -188,6 +188,40 @@ module t (
     `checkh(int'(bytes_t'({crc[31:24], duo, crc[7:0]})), crc[31:0]);
   end
 
+  typedef int ints_q_t[$];
+  typedef byte bytes_q_t[$];
+
+  // Braces cast to a queue are an unpacked array concatenation, as if assigned
+  // (IEEE 1800-2023 6.24.1, 10.10)
+  always @(posedge clk) begin
+    automatic ints_q_t q1 = '{crc[31:0], crc[63:32]};
+    automatic ints_q_t q2 = '{crc[47:16]};
+    automatic ints_q_t got;
+    automatic ints_q_t assigned;
+    automatic bytes_q_t got_bytes;
+    automatic bytes_q_t assigned_bytes;
+    got = ints_q_t'({q1, q2});
+    assigned = {q1, q2};
+    `checkh(got == assigned, 1'b1);
+    `checkd(got.size(), 3);
+    `checkh(got[2], crc[47:16]);
+    got = ints_q_t'({q1});
+    assigned = {q1};
+    `checkh(got == assigned, 1'b1);
+    `checkd(got.size(), 2);
+    got = ints_q_t'({q1, int'(crc[15:0])});
+    assigned = {q1, int'(crc[15:0])};
+    `checkh(got == assigned, 1'b1);
+    `checkh(got[2], {16'h0, crc[15:0]});
+    // verilator lint_off WIDTHTRUNC
+    got_bytes = bytes_q_t'({crc[15:0]});
+    assigned_bytes = {crc[15:0]};
+    // verilator lint_on WIDTHTRUNC
+    `checkh(got_bytes == assigned_bytes, 1'b1);
+    `checkd(got_bytes.size(), 1);
+    `checkh(got_bytes[0], crc[7:0]);
+  end
+
   typedef real reals_t[1:2];
   typedef Monitor monitors_t[3:2];
 
