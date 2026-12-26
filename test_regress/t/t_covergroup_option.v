@@ -43,9 +43,21 @@ module t;
     }
   endgroup
 
+  // Cross-level options goal and comment
+  covergroup cg4;
+    a: coverpoint data[0];
+    b: coverpoint data[1];
+    x: cross a, b{
+      option.goal = 70;
+      option.comment = "x comment";
+      type_option.comment = "x type comment";
+    }
+  endgroup
+
   cg cov1;
   cg2 cov2;
   cg3 cov3;
+  cg4 cov4;
 
   initial begin
     cov1 = new;
@@ -65,10 +77,16 @@ module t;
     cov2.sample();
 
     cov3 = new;
+    `checkd(cov3.cp.option.goal, 90);
+    `checks(cov3.cp.option.comment, "cp comment");
     data = 3;
     cov3.sample();
     data = 10;
     cov3.sample();
+
+    cov4 = new;
+    `checkd(cov4.x.option.goal, 70);
+    `checks(cov4.x.option.comment, "x comment");
 
     $write("*-* All Finished *-*\n");
     $finish;

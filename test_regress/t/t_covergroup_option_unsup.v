@@ -12,6 +12,10 @@ module t;
 
   covergroup cg;
     cp1: coverpoint cp_expr {option.detect_overlap = 1;}
+    cp2: coverpoint cp_expr {
+      option.goal = 90;
+      option.comment = "cp2";
+    }
   endgroup
 
   cg cg_inst = new;

@@ -16,3 +16,11 @@ t.cg2.cp.auto_8: 0
 t.cg2.cp.auto_9: 0
 t.cg3.cp.hi: 1
 t.cg3.cp.lo: 1
+t.cg4.a.auto_0: 0
+t.cg4.a.auto_1: 0
+t.cg4.b.auto_0: 0
+t.cg4.b.auto_1: 0
+t.cg4.x.<auto_0,auto_0> [cross]: 0
+t.cg4.x.<auto_0,auto_1> [cross]: 0
+t.cg4.x.<auto_1,auto_0> [cross]: 0
+t.cg4.x.<auto_1,auto_1> [cross]: 0

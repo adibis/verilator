@@ -1609,7 +1609,9 @@ class LinkParseVisitor final : public VNVisitor {
                 optp->unlinkFrBack();
                 if (optp->optType() == VCoverOptionType::AT_LEAST
                     || optp->optType() == VCoverOptionType::AUTO_BIN_MAX
-                    || optp->optType() == VCoverOptionType::WEIGHT) {
+                    || optp->optType() == VCoverOptionType::WEIGHT
+                    || optp->optType() == VCoverOptionType::GOAL
+                    || optp->optType() == VCoverOptionType::COMMENT) {
                     nodep->addOptionsp(new AstCoverOption{optp->fileline(), optp->typeOption(),
                                                           optp->optType(),
                                                           optp->valuep()->cloneTree(false)});
@@ -1718,7 +1720,8 @@ class LinkParseVisitor final : public VNVisitor {
             if (dropDeprecatedCoverageOption(optp)) continue;
             itemp->unlinkFrBack();
             const VCoverOptionType optType = optp->optType();
-            if (!(optType == VCoverOptionType::AT_LEAST || optType == VCoverOptionType::WEIGHT)) {
+            if (!(optType == VCoverOptionType::AT_LEAST || optType == VCoverOptionType::WEIGHT
+                  || optType == VCoverOptionType::GOAL || optType == VCoverOptionType::COMMENT)) {
                 optp->v3warn(COVERIGN,
                              "Ignoring unsupported coverage cross option: " + optp->prettyNameQ());
             }

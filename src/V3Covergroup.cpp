@@ -508,6 +508,21 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         }
     }
 
+    // Store an item's option.goal and option.comment, which do not change its coverage
+    void generateItemGoalComment(FileLine* fl, AstNodeFuncCovItem* itemp, AstNode* optionsp) {
+        for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
+            const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            if (optp->typeOption()) continue;
+            if (!(optp->optType() == VCoverOptionType::GOAL
+                  || optp->optType() == VCoverOptionType::COMMENT)) {
+                continue;
+            }
+            m_constructorp->addStmtsp(new AstAssign{
+                fl, newOptionSel(fl, itemp->optionVarp(), optp->optType().ascii(), VAccess::WRITE),
+                optp->valuep()->cloneTree(false)});
+        }
+    }
+
     void processCovergroup() {
         UINFO(4, "Processing covergroup: " << m_covergroupp->name() << " with "
                                            << m_coverpoints.size() << " coverpoints and "
@@ -2324,6 +2339,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_constructorp->addStmtsp(makeItemCreate(fl, cpVarp, VCMethod::COVERGROUP_ADD_COVERPOINT));
         generateItemWeight(fl, coverpointp, cpVarp, coverpointp->optionsp());
         lendItemWeight(fl, coverpointp, cpVarp, coverpointp->optionsp());
+        generateItemGoalComment(fl, coverpointp, coverpointp->optionsp());
 
         // A cross reads this coverpoint's hit list, so clear it at the start of the
         // coverpoint's sample() contribution (before any incrementBin appends to it), even
@@ -3932,6 +3948,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                                                          : VCMethod::COVERGROUP_ADD_CROSS));
         generateItemWeight(fl, crossp, cxVarp, crossp->optionsp());
         lendItemWeight(fl, crossp, cxVarp, crossp->optionsp());
+        generateItemGoalComment(fl, crossp, crossp->optionsp());
         int atLeastValue;
         int autoBinMax;  // Not a cross option
         extractItemOptions(crossp->optionsp(), atLeastValue, autoBinMax);

@@ -2612,6 +2612,15 @@ class WidthVisitor final : public VNVisitor {
             widthCoverInt(nodep);
             return;
         }
+        // V3Covergroup stores these into the item's option
+        if (nodep->optType() == VCoverOptionType::GOAL) {
+            iterateCheckSigned32(nodep, "goal", nodep->valuep(), BOTH);
+            return;
+        }
+        if (nodep->optType() == VCoverOptionType::COMMENT) {
+            iterateCheckString(nodep, "comment", nodep->valuep(), BOTH);
+            return;
+        }
         userIterateAndNext(nodep->valuep(), WidthVP{SELF, BOTH}.p());
     }
     void visit(AstCoverCross* nodep) override {
