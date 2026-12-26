@@ -162,6 +162,23 @@ module t;
     `check_alias(wild[i])
   end
 
+  // The on_off argument is a bit: an integral value gives its least significant bit, and a real
+  // value is rounded first
+  initial begin
+    automatic Bar bar = new;
+    automatic int two = 2;
+    automatic real quarter = 0.25;
+    automatic real three_quarters = 0.75;
+    /* verilator lint_off WIDTHTRUNC */
+    bar.constraint_mode(two);
+    /* verilator lint_on WIDTHTRUNC */
+    `checkd(bar.cons_x.constraint_mode(), 0);
+    bar.cons_y.constraint_mode(three_quarters);
+    `checkd(bar.cons_y.constraint_mode(), 1);
+    bar.cons_y.constraint_mode(quarter);
+    `checkd(bar.cons_y.constraint_mode(), 0);
+  end
+
   initial begin
     #1;
     $write("*-* All Finished *-*\n");

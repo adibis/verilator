@@ -6463,7 +6463,7 @@ class WidthVisitor final : public VNVisitor {
             // IEEE 1800-2023 18.9
             methodOkArguments(nodep, 0, 1);
             if (nodep->argsp()) {
-                iterateCheckBool(nodep, "argument", methodArg(nodep, 0), BOTH);
+                iterateCheckModeArg(nodep);
                 nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
             } else {
                 nodep->dtypeSetVoid();
@@ -6475,11 +6475,25 @@ class WidthVisitor final : public VNVisitor {
             VL_DO_DANGLING(pushDeletep(nodep), nodep);
         }
     }
+    // The on_off argument of rand_mode() and constraint_mode() is a bit (IEEE 1800-2023 18.8,
+    // 18.9), so it takes the least significant bit of the value, after rounding a real
+    void iterateCheckModeArg(AstMethodCall* nodep) {
+        AstNodeDType* const bitDTypep = nodep->findBitDType();
+        userIterate(methodArg(nodep, 0), WidthVP{bitDTypep, PRELIM}.p());
+        if (methodArg(nodep, 0)->isDouble()) {
+            // A real is rounded to the bit without a warning, as a truth value would be
+            AstNodeExpr* const roundp = spliceCvtS(methodArg(nodep, 0), false, 32);
+            VNRelinker relinker;
+            roundp->unlinkFrBack(&relinker);
+            relinker.relink(new AstSel{roundp->fileline(), roundp, 0, 1});
+        }
+        iterateCheckAssign(nodep, "argument", methodArg(nodep, 0), FINAL, bitDTypep);
+    }
     void methodCallRandMode(AstMethodCall* nodep) {
         methodOkArguments(nodep, 0, 1);
         // IEEE 1800-2023 18.8
         if (nodep->argsp()) {
-            iterateCheckBool(nodep, "argument", methodArg(nodep, 0), BOTH);
+            iterateCheckModeArg(nodep);
             nodep->dtypeSetVoid();
         } else {
             nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));

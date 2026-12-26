@@ -137,6 +137,29 @@ module t;
       `checkh(idxq.size(), 0);
     end
 
+    begin
+      // The on_off argument is a bit: an integral value gives its least significant bit, and a
+      // real value is rounded first
+      automatic Packet pm = new;
+      automatic int two = 2;
+      automatic int three = 3;
+      automatic real quarter = 0.25;
+      automatic real three_quarters = 0.75;
+      /* verilator lint_off WIDTHTRUNC */
+      pm.rand_mode(two);
+      `checkh(pm.m_one.rand_mode(), 0);
+      pm.rand_mode(three);
+      `checkh(pm.m_one.rand_mode(), 1);
+      pm.m_two.rand_mode(two);
+      `checkh(pm.m_two.rand_mode(), 0);
+      /* verilator lint_on WIDTHTRUNC */
+      pm.m_two.rand_mode(three_quarters);
+      `checkh(pm.m_two.rand_mode(), 1);
+      pm.rand_mode(quarter);
+      `checkh(pm.m_one.rand_mode(), 0);
+      `checkh(pm.m_two.rand_mode(), 0);
+    end
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
