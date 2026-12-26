@@ -2665,7 +2665,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         AstNodeExpr* condp = nullptr;
 
         for (AstNode* const valp : itemp->valuespList()) {
-            if (!VN_IS(valp, Const)) {
+            // A value, or a range of values bounded by values or '$'
+            const AstInsideRange* const rangep = VN_CAST(valp, InsideRange);
+            const bool constant
+                = rangep
+                      ? (VN_IS(rangep->lhsp(), Const) || VN_IS(rangep->lhsp(), Unbounded))
+                            && (VN_IS(rangep->rhsp(), Const) || VN_IS(rangep->rhsp(), Unbounded))
+                      : VN_IS(valp, Const);
+            if (!constant) {
                 valp->v3error("Non-constant expression in transition bin; "
                               "values must be constants (IEEE 1800-2023 19.5)");
                 return new AstConst{valp->fileline(), AstConst::BitFalseErroring{}};

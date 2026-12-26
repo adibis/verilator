@@ -14,7 +14,6 @@ module t;
       wildcard bins wild_array[] = (1 => 2), (3 => 4) iff (gate);
       wildcard ignore_bins wild_ignored[] = (5 => 6);
       wildcard illegal_bins wild_illegal = (7 => 8) iff (gate);
-      bins ranged = ([1 : 2], [3 : 4] => 5);
     }
     defaults: coverpoint value {
       illegal_bins illegal_gated[2] = default iff (gate);

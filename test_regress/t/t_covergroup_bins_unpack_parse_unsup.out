@@ -21,29 +21,23 @@
 %Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:16:7: Unsupported: 'wildcard' transition list in cover bin
    16 |       wildcard illegal_bins wild_illegal = (7 => 8) iff (gate);
       |       ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:17:22: Unsupported: covergroup value range '[...]'
-   17 |       bins ranged = ([1 : 2], [3 : 4] => 5);
-      |                      ^
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:17:31: Unsupported: covergroup value range '[...]'
-   17 |       bins ranged = ([1 : 2], [3 : 4] => 5);
-      |                               ^
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:20:34: Unsupported: 'bins' explicit array size (treated as '[]')
-   20 |       illegal_bins illegal_gated[2] = default iff (gate);
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:19:34: Unsupported: 'bins' explicit array size (treated as '[]')
+   19 |       illegal_bins illegal_gated[2] = default iff (gate);
       |                                  ^
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:21:35: Unsupported: 'sequence' in default cover bin
-   21 |       bins sequence_bin = default sequence;
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:20:35: Unsupported: 'sequence' in default cover bin
+   20 |       bins sequence_bin = default sequence;
       |                                   ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:22:37: Unsupported: 'sequence' in default cover bin
-   22 |       bins sequence_gated = default sequence iff (gate);
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:21:37: Unsupported: 'sequence' in default cover bin
+   21 |       bins sequence_gated = default sequence iff (gate);
       |                                     ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:23:47: Unsupported: 'sequence' in default cover bin
-   23 |       illegal_bins illegal_sequence = default sequence;
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:22:47: Unsupported: 'sequence' in default cover bin
+   22 |       illegal_bins illegal_sequence = default sequence;
       |                                               ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:24:53: Unsupported: 'sequence' in default cover bin
-   24 |       illegal_bins illegal_sequence_gated = default sequence iff (gate);
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:23:53: Unsupported: 'sequence' in default cover bin
+   23 |       illegal_bins illegal_sequence_gated = default sequence iff (gate);
       |                                                     ^~~~~~~~
-%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:20:20: Unsupported: Array of default cover bins 'illegal_gated' (treated as one bin).
+%Warning-COVERIGN: t/t_covergroup_bins_unpack_parse_unsup.v:19:20: Unsupported: Array of default cover bins 'illegal_gated' (treated as one bin).
                                                                  : ... note: In instance 't'
-   20 |       illegal_bins illegal_gated[2] = default iff (gate);
+   19 |       illegal_bins illegal_gated[2] = default iff (gate);
       |                    ^~~~~~~~~~~~~
 %Error: Exiting due to

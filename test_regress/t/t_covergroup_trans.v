@@ -103,12 +103,7 @@ module t;
       bins overlap = (`SEQ128);  // Its matches overlap
       bins alt = (`SEQ64 => 0, 1), (1 => 0);  // Complete together, counting once
       bins never = (`SEQ64 => 5);  // 5 is no 2-bit value: the bin leaves the report
-      // Nor do bins with an item of only a range, which is ignored as unsupported
-      // verilator lint_off COVERIGN
-      bins range_short = (1 => [2 : 3]);
-      bins range_long = (`SEQ64 => [2 : 3]);  // 65 values
     }
-    // verilator lint_on COVERIGN
     // An ignored sequence, apart from the transition bins, from which other simulators remove the
     // transitions holding it (IEEE 1800-2023 19.5.5)
     cp_ignore: coverpoint v iff (en) {
@@ -117,6 +112,17 @@ module t;
     }
   endgroup
   cg_long cg_long_inst = new;
+
+  // A transition item holds ranges of values as well as values (IEEE 1800-2023 19.5.2)
+  covergroup cg_range with function sample (bit [3:0] v);
+    cp_range: coverpoint v {
+      bins r = ([1 : 3] => [8 : 9]);
+      bins q = (5 => [10 : 12], 14);
+      bins open = ([$ : 1] => [14 : $]);
+      bins long = (`SEQ64 => [6 : 7]);  // 65 values
+    }
+  endgroup
+  cg_range cg_range_inst = new;
 
   // Transition values resolve to the coverpoint's type, as bin values do, and one that it
   // cannot hold does not participate (IEEE 1800-2023 19.5.7): a sequence with an item of only
@@ -269,6 +275,16 @@ module t;
     // Every bin is hit but those without a sequence that can match, which count toward coverage
     // no more than the report
     `checkr(cg_long_inst.get_inst_coverage(), 100.0);
+
+    // cg_range: 2, 9 and 3, 8 complete r; 5, 11 and 5, 14 complete q; 0, 15 completes open; and
+    // 0, 1, ... then 7 completes long
+    begin
+      automatic bit [3:0] vs[10] = '{2, 9, 3, 8, 5, 11, 5, 14, 0, 15};
+      foreach (vs[i]) cg_range_inst.sample(vs[i]);
+      for (int i = 0; i < 64; ++i) cg_range_inst.sample(4'(i % 2));
+      cg_range_inst.sample(4'd7);
+    end
+    `checkr(cg_range_inst.get_inst_coverage(), 100.0);
 
     // cg_signed
     cg_signed_inst.sample(-4'sd1, -1);

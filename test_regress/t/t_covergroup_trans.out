@@ -65,6 +65,10 @@ t.cg_multi.cp_multi.multi: 4
 t.cg_overlap.cp_overlap.aab: 1
 t.cg_overlap.cp_overlap.aba: 2
 t.cg_pair.cp_pair.long: 1
+t.cg_range.cp_range.long: 1
+t.cg_range.cp_range.open: 1
+t.cg_range.cp_range.q: 2
+t.cg_range.cp_range.r: 2
 t.cg_signed.cp_longint.neg: 1
 t.cg_signed.cp_signed.neg: 1
 t.cg_signed.cp_signed.neg_long: 1
