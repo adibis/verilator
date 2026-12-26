@@ -155,6 +155,8 @@ class CoverageVisitor final : public VNVisitor {
     AstNodeModule* m_modp = nullptr;  // Current module to add statement to
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     AstNode* m_exprStmtsp = nullptr;  // Node to add expr coverage to
+    // Expression probes at the end of m_exprStmtsp's statements, each with m_jumps' size when made
+    std::vector<std::pair<AstIf*, size_t>> m_exprProbes;
     bool m_then = false;  // Whether we're iterating the then or else branch
                           // when m_exprStmtps is an AstIf
     const AstIf* m_chainNextp = nullptr;  // Next if of the if/else-if chain being iterated
@@ -226,10 +228,23 @@ class CoverageVisitor final : public VNVisitor {
         }
         return incp;
     }
+    // Copy the expression probes at the end of the statements visited since m_jumps[first]
+    // before each later jump out of them
+    void copyExprProbes(size_t first) {
+        for (size_t i = first; i < m_jumps.size(); ++i) {
+            if (m_jumps[i].second >= m_jumpBlocks.size()) continue;
+            for (const std::pair<AstIf*, size_t>& probe : m_exprProbes) {
+                if (probe.second <= i) {
+                    m_jumps[i].first->addHereThisAsNext(probe.first->cloneTree(false));
+                }
+            }
+        }
+    }
     // Iterate the statements of a leg, returning the jumps out of the leg
     std::vector<AstJumpGo*> iterateLeg(AstNode* stmtsp) {
         const size_t first = m_jumps.size();
         iterateAndNextNull(stmtsp);
+        copyExprProbes(first);
         std::vector<AstJumpGo*> jumpps;
         for (size_t i = first; i < m_jumps.size(); ++i) {
             if (m_jumps[i].second < m_jumpBlocks.size()) jumpps.push_back(m_jumps[i].first);
@@ -350,6 +365,7 @@ class CoverageVisitor final : public VNVisitor {
             // Handle continuous assigns for expression coverage (but not line coverage)
             VL_RESTORER(m_state);
             VL_RESTORER(m_exprStmtsp);
+            VL_RESTORER_CLEAR(m_exprProbes);
             VL_RESTORER(m_inToggleOff);
             m_exprStmtsp = nodep;
             m_inToggleOff = true;
@@ -365,11 +381,14 @@ class CoverageVisitor final : public VNVisitor {
         UASSERT_OBJ(!nodep->contsp(), nodep, "'contsp' only used before LinkJump");
         VL_RESTORER(m_state);
         VL_RESTORER(m_exprStmtsp);
+        VL_RESTORER_CLEAR(m_exprProbes);
         VL_RESTORER(m_inToggleOff);
         m_exprStmtsp = nodep;
         m_inToggleOff = true;
         createHandle(nodep);
+        const size_t firstJump = m_jumps.size();
         iterateAndNextNull(nodep->stmtsp());
+        copyExprProbes(firstJump);
         if (m_state.lineCoverageOn(nodep)) {
             AstCoverOtherDecl* const declp
                 = new AstCoverOtherDecl{nodep->fileline(), "v_line/" + m_modp->prettyName(),
@@ -432,6 +451,7 @@ class CoverageVisitor final : public VNVisitor {
     void iterateProcedure(AstNode* nodep) {
         VL_RESTORER(m_state);
         VL_RESTORER(m_exprStmtsp);
+        VL_RESTORER_CLEAR(m_exprProbes);
         VL_RESTORER(m_inToggleOff);
         VL_RESTORER_CLEAR(m_jumps);
         m_exprStmtsp = nodep;
@@ -666,6 +686,7 @@ class CoverageVisitor final : public VNVisitor {
             std::vector<AstJumpGo*> elseJumpps;  // Jumps out of the else statements
             {
                 VL_RESTORER(m_exprStmtsp);
+                VL_RESTORER_CLEAR(m_exprProbes);
                 VL_RESTORER(m_then);
                 m_exprStmtsp = nodep;
                 m_then = true;
@@ -677,6 +698,7 @@ class CoverageVisitor final : public VNVisitor {
             m_state = lastState;
             {
                 VL_RESTORER(m_exprStmtsp);
+                VL_RESTORER_CLEAR(m_exprProbes);
                 VL_RESTORER(m_then);
                 VL_RESTORER(m_chainNextp);
                 VL_RESTORER(m_chainAboveOn);
@@ -798,6 +820,7 @@ class CoverageVisitor final : public VNVisitor {
         if (m_state.coverageOn(nodep)) {
             VL_RESTORER(m_state);
             VL_RESTORER(m_exprStmtsp);
+            VL_RESTORER_CLEAR(m_exprProbes);
             m_exprStmtsp = nodep;  // Expression coverage counts only when this item runs
             createHandle(nodep);
             const std::vector<AstJumpGo*> jumpps = iterateLeg(nodep->stmtsp());
@@ -829,6 +852,7 @@ class CoverageVisitor final : public VNVisitor {
     }
     void visit(AstPropSpec* nodep) override {
         VL_RESTORER(m_exprStmtsp);
+        VL_RESTORER_CLEAR(m_exprProbes);
         m_exprStmtsp = nullptr;
         iterateChildren(nodep);
     }
@@ -877,6 +901,7 @@ class CoverageVisitor final : public VNVisitor {
     void visit(AstForkItem* nodep) override {
         // Expression coverage of a process goes in it
         VL_RESTORER(m_exprStmtsp);
+        VL_RESTORER_CLEAR(m_exprProbes);
         m_exprStmtsp = nodep;
         iterateChildren(nodep);
         lineTrack(nodep);
@@ -889,12 +914,15 @@ class CoverageVisitor final : public VNVisitor {
         VL_RESTORER_COPY(m_beginHier);
         VL_RESTORER(m_inToggleOff);
         VL_RESTORER(m_exprStmtsp);
+        VL_RESTORER_CLEAR(m_exprProbes);
         m_exprStmtsp = nodep;
         m_inToggleOff = true;
         if (nodep->name() != "") {
             m_beginHier = m_beginHier + (m_beginHier != "" ? "__DOT__" : "") + nodep->name();
         }
+        const size_t firstJump = m_jumps.size();
         iterateChildren(nodep);
+        copyExprProbes(firstJump);
         lineTrack(nodep);
     }
 
@@ -973,6 +1001,7 @@ class CoverageVisitor final : public VNVisitor {
             AstIf* const ifp = new AstIf{fl, condp, newp, nullptr};
             ifp->user2(true);
             insertProcStatement(m_exprStmtsp, ifp);
+            m_exprProbes.emplace_back(ifp, m_jumps.size());
             ++count;
         }
     }
