@@ -135,6 +135,8 @@ struct VlCoverpoint::ValueData final {
         bool m_full = false;  // Too many values kept: no bins
         std::vector<Range> m_kept;  // Runs of values kept, in order
         Value m_values;  // Values of m_kept, a position, for Values grouping
+        std::vector<SizedElement> m_placed;  // Runs kept at their positions, for Distributed
+        Value m_positions;  // Positions of the candidates, for Distributed grouping
     };
     // Candidates each bin's filter may evaluate, when the covergroup is constructed
     static constexpr int CANDIDATE_LIMIT_LOG2 = 32;
@@ -151,6 +153,8 @@ struct VlCoverpoint::ValueData final {
     std::vector<uint32_t> m_reported;  // Declared bins that have values, in declaration order
     std::vector<Sized> m_sized;  // Sized arrays, in sizedFinish() order
     std::vector<SizedElement> m_sizedElements;  // sizedRange() elements of the next array
+    // Positions of m_sizedElements, if they carry their own (see withFinish()); else empty
+    Value m_sizedPositions;
     With m_with;  // The bins of a 'with' filter being built
 
     ValueData(uint32_t bits, bool isSigned, uint32_t bins)
@@ -841,11 +845,14 @@ void VlCoverpoint::sizedFinish(VlCovBinKind kind, QData count, bool positive, ui
     // The position of each element's first value, and the number of values
     const ValueData::Value one = data.toPosition(1);
     ValueData::Value total{data.positionWords()};
-    for (ValueData::SizedElement& element : sized.m_elements) {
-        element.m_position = total;
-        data.increase(total,
-                      data.distance(ValueData::view(element.m_lo), ValueData::view(element.m_hi)));
-        data.increase(total, one);
+    if (!data.m_sizedPositions.empty()) {
+        total = std::move(data.m_sizedPositions);
+        data.m_sizedPositions.clear();
+    } else {
+        for (ValueData::SizedElement& element : sized.m_elements) {
+            element.m_position = total;
+            data.countValues(element.m_lo, element.m_hi, total);
+        }
     }
     const ValueData::Value declared = data.toPosition(count);
     const bool fewer = data.compare(total, declared) < 0;  // Values for fewer bins than declared
@@ -882,16 +889,18 @@ void VlCoverpoint::sizedFinish(VlCovBinKind kind, QData count, bool positive, ui
             data.increase(last, sized.m_perBin);
         }
         data.decrease(last, one);
-        while (data.compare(first, last) <= 0) {
-            ValueData::Value end = element + 1 < sized.m_elements.size()
-                                       ? sized.m_elements[element + 1].m_position
-                                       : total;
-            data.decrease(end, one);  // Last position of the element
+        // Elements may leave positions without a value between them (see withFinish())
+        while (data.compare(first, last) <= 0 && element < sized.m_elements.size()) {
+            const ValueData::SizedElement& source = sized.m_elements[element];
+            ValueData::Value end = source.m_position;  // Last position of the element
+            data.increase(
+                end, data.distance(ValueData::view(source.m_lo), ValueData::view(source.m_hi)));
             if (data.compare(end, first) < 0) {
                 ++element;
                 continue;
             }
-            const ValueData::SizedElement& source = sized.m_elements[element];
+            if (data.compare(last, source.m_position) < 0) break;
+            if (data.compare(first, source.m_position) < 0) first = source.m_position;
             const ValueData::Value& upper = data.compare(last, end) < 0 ? last : end;
             ValueData::Value from = first;  // Positions from the element's first value
             ValueData::Value to = upper;
@@ -905,6 +914,8 @@ void VlCoverpoint::sizedFinish(VlCovBinKind kind, QData count, bool positive, ui
             first = upper;
             data.increase(first, one);
         }
+        first = last;
+        data.increase(first, one);
     }
     if (data.m_bits <= 64 && data.narrow(total)) {
         for (const ValueData::SizedElement& source : sized.m_elements) {
@@ -933,7 +944,7 @@ void VlCoverpoint::withBegin(VlCovBinGrouping grouping, uint32_t limit) {
     with.m_limit = std::min(limit, UINT32_MAX - m_total);  // Bins index with 32 bits
     with.m_values = ValueData::Value{data.positionWords()};
     std::vector<ValueData::SizedElement>& elements = data.m_sizedElements;
-    if (grouping != VlCovBinGrouping::Fixed) {
+    if (grouping != VlCovBinGrouping::Fixed && grouping != VlCovBinGrouping::Distributed) {
         // One bin, or a bin per value, holds a set of values, so the filter tests each
         // candidate once, in value order: then the values it keeps come in order, and the
         // limits hold when checked as they come
@@ -947,11 +958,14 @@ void VlCoverpoint::withBegin(VlCovBinGrouping grouping, uint32_t limit) {
             elements.push_back({std::move(range.m_lo), std::move(range.m_hi), {}});
         }
     }
-    // The filter is evaluated for each candidate, so bound the construction time
+    // The filter is evaluated for each candidate, so bound the construction time; the
+    // candidates' positions are those of a distribution before the filter
     ValueData::Value candidates{data.positionWords()};
-    for (const ValueData::SizedElement& element : elements) {
+    for (ValueData::SizedElement& element : elements) {
+        element.m_position = candidates;
         data.countValues(element.m_lo, element.m_hi, candidates);
     }
+    with.m_positions = candidates;
     with.m_candidates = data.compare(candidates, data.toPosition(ValueData::CANDIDATE_LIMIT)) > 0;
     if (with.m_candidates) elements.clear();
 }
@@ -999,6 +1013,15 @@ bool VlCoverpoint::withRunW(WDataInP lop, WDataInP hip) {
     ValueData::With& with = data.m_with;
     ValueData::Value lo = data.read(lop);
     ValueData::Value hi = data.read(hip);
+    if (with.m_grouping == VlCovBinGrouping::Distributed) {
+        // Keep the values at their positions among the candidates, of the run withNext() gave
+        const ValueData::SizedElement& element = data.m_sizedElements[with.m_next - 1];
+        ValueData::Value position = element.m_position;
+        data.increase(position, data.distance(ValueData::view(element.m_lo), lop));
+        with.m_placed.push_back({std::move(lo), std::move(hi), std::move(position)});
+        with.m_full = with.m_placed.size() > with.m_limit;
+        return !with.m_full;
+    }
     const bool values = with.m_grouping == VlCovBinGrouping::Values;
     if (values) data.countValues(lo, hi, with.m_values);
     std::vector<ValueData::Range>& kept = with.m_kept;
@@ -1037,6 +1060,7 @@ void VlCoverpoint::withFinish(VlCovBinKind kind, QData count, bool positive, con
                              name);
     } else if (VL_UNLIKELY(with.m_full)) {
         kept.clear();
+        with.m_placed.clear();
         _vl_cov_warn_ignored(file, line,
                              values ? "Coverage bin array needs more bins than --coverage-max-bins"
                                     : "Coverage bin 'with' filter keeps values in more ranges than"
@@ -1048,6 +1072,14 @@ void VlCoverpoint::withFinish(VlCovBinKind kind, QData count, bool positive, con
         for (ValueData::Range& range : kept) {
             data.m_sizedElements.push_back({std::move(range.m_lo), std::move(range.m_hi), {}});
         }
+        sizedFinish(kind, count, positive, with.m_limit, name, file, line, col);
+        return;
+    }
+    if (with.m_grouping == VlCovBinGrouping::Distributed) {
+        // Distributed first, then filtered: the values kept stay at their positions among the
+        // candidates (IEEE 1800-2023 19.5.1.1)
+        data.m_sizedElements.swap(with.m_placed);
+        if (!data.m_sizedElements.empty()) data.m_sizedPositions = with.m_positions;
         sizedFinish(kind, count, positive, with.m_limit, name, file, line, col);
         return;
     }

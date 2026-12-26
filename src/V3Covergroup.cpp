@@ -283,6 +283,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
+    bool m_cgDistributeFirst = false;  // The covergroup's type_option.distribute_first
 
     struct EmbeddedEventTrigger final {
         FileLine* eventFl;  // Clocking-event source location
@@ -393,13 +394,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // Store the covergroup-level options (IEEE 1800-2023 19.7) where SystemVerilog and the
     // runtime read them.  The instance options, option.weight and option.get_inst_coverage,
     // are evaluated by the constructor, as are the other instance options; the type options,
-    // type_option.weight and type_option.merge_instances, are constant, and initialize the
+    // type_option.weight, merge_instances and distribute_first, are constant, and initialize the
     // static member.  Without its own type_option.merge_instances, a covergroup has the
     // default of --coverage-merge-instances.  A constant option.at_least is the default of
     // the coverpoints and crosses.
     void lowerCovergroupOptions() {
         bool mergeSet = false;  // The covergroup sets type_option.merge_instances
         m_cgAtLeast = 1;
+        m_cgDistributeFirst = false;
         for (AstCgOptionAssign* const optp : m_cgOptions) {
             if (optp->optType() == VCoverOptionType::AT_LEAST) {
                 if (const AstConst* const constp = constOption(optp->valuep(), optp->optType())) {
@@ -416,6 +418,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 member = "merge_instances";
                 m_cgMergeInstances = !constp->num().isEqZero();
                 mergeSet = true;
+            } else if (optp->optType() == VCoverOptionType::DISTRIBUTE_FIRST) {
+                member = "distribute_first";
+                m_cgDistributeFirst = !constp->num().isEqZero();
             } else if (optp->optType() == VCoverOptionType::GET_INST_COVERAGE) {
                 member = "get_inst_coverage";
             } else {
@@ -2030,8 +2035,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                             AstNodeExpr* exprp, const string& prefix) {
         FileLine* const fl = withp->fileline();
         const bool wide = exprp->isWide();
+        const string sized = m_cgDistributeFirst ? "Distributed" : "Fixed";
         const string grouping = !binp->isArray()     ? "Single"
-                                : binp->arraySizep() ? "Fixed"
+                                : binp->arraySizep() ? sized
                                                      : "Values";
         m_constructorp->addStmtsp(itemCall(fl, cpVarp, VCMethod::COVERGROUP_WITH_BEGIN,
                                            {ctext(fl, "VlCovBinGrouping::" + grouping),

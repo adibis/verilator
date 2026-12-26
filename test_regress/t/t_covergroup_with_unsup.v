@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: CC0-1.0
 
 // Unsupported 'with' filters: of wildcard patterns of more ranges of values than
-// --coverage-max-bins 8, distributed first, or of a cross bin reading, or counting, real values
+// --coverage-max-bins 8, or of a cross bin reading, or counting, real values
 
 module t;
   bit [7:0] v;
@@ -27,19 +27,6 @@ module t;
     }
     ct: coverpoint t;
     x: cross mixed, ct{bins sel = binsof (mixed.odd);}
-  endgroup
-  // Filters apply before values are distributed (IEEE 1800-2023 19.5.1.1)
-  covergroup cg_first;
-    type_option.distribute_first = 1;  // <--- Unsupported
-    cp: coverpoint v {
-      bins f[3] = {[0 : 5]} with (item < 3);
-    }
-  endgroup
-  covergroup cg_default;
-    type_option.distribute_first = 0;
-    cp: coverpoint v {
-      bins f[3] = {[0 : 5]} with (item < 3);
-    }
   endgroup
   // Each is evaluated for at most 2**32 candidates, known when verilated
   covergroup cg_candidates;
@@ -67,9 +54,7 @@ module t;
     }
   endgroup
   cg inst = new;
-  cg_first first_inst = new;
   cg_candidates candidates_inst = new;
-  cg_default default_inst = new;
   cg_real real_inst = new;
   initial $finish;
 endmodule

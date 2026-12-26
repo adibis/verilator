@@ -61,6 +61,7 @@ enum class VlCovBinGrouping : uint8_t {
     Single,  // bins b = ...: one bin
     Values,  // bins b[] = ...: a bin for each value, in value order
     Fixed,  // bins b[N] = ...: distributed over N bins, as a sized array's
+    Distributed,  // Fixed, but distributed before the filter (type_option.distribute_first)
 };
 
 // Specifies the naming scheme for a range of bins, allowing the

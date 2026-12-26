@@ -44,7 +44,6 @@ module t;
     type_option.comment = "type_option_comment";  // cg, cp, cross
     type_option.strobe = 0;  // cg
     type_option.merge_instances = 1;  // cg
-    type_option.distribute_first = 1;  // cg
     option.name = "the_name";  // cg
     option.weight = 1;  // cg, cp, cross
     option.goal = 98;  // cg, cp, cross

@@ -130,6 +130,28 @@ module t;
     }
   endgroup
 
+  // Distributed first, then filtered: values kept stay in their bins of the unfiltered values,
+  // and a bin left without values is not created (IEEE 1800-2023 19.5.1.1)
+  covergroup cg_distributed;
+    type_option.distribute_first = 1;
+    // <0, 1, 2, 3>, <4, 5>
+    split: coverpoint value {
+      bins split[2] = {[0 : 7]} with (item < 6);
+    }
+    // <0, 0, 1>, <2>
+    dupfix: coverpoint value {
+      bins duplicated[2] = {0, 0, 1, 2, 3, 4} with (item < 3);
+    }
+    // <5, 1>, <7>
+    order: coverpoint value {
+      bins ordered[2] = {5, 1, 3, 7} with (item != 3);
+    }
+    // <0>, <7>, of the first and last of four bins
+    gaps: coverpoint value {
+      bins gaps[4] = {[0 : 7]} with (item inside {0, 7});
+    }
+  endgroup
+
   // A default bin excludes a filtered bin's values, even when its guard is false
   covergroup cg_default;
     cp: coverpoint value {
@@ -426,6 +448,7 @@ module t;
   endgroup
 
   cg_values values_inst = new;
+  cg_distributed distributed_inst = new;
   cg_default default_inst = new;
   cg_cross cross_inst = new;
   cg_types types_inst;
@@ -581,8 +604,10 @@ module t;
         item_ref_inst.sample();
         item_member.cg_member.sample();
         joined_inst.sample();
+        distributed_inst.sample();
       end
     end
+    `checkr(distributed_inst.get_inst_coverage(), 100.0);
     $write("*-* All Finished *-*\n");
     $finish;
   end
