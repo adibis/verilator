@@ -1948,6 +1948,20 @@ class RandomizeVisitor final : public VNVisitor {
                     // an array/assoc/queue/unpacked array of class handles.
                     const AstVarRef* const refp = VN_CAST(rootp, VarRef);
                     if (refp && handleClassp(refp->varp())) owns = true;
+                } else if (const AstCMethodHard* const methodp = VN_CAST(exprp, CMethodHard)) {
+                    // So does a with clause over an array of class handles that may refer to the
+                    // objects of its own rand handles
+                    const AstVarRef* const refp = VN_CAST(methodp->fromp(), VarRef);
+                    const AstClass* const elemClassp
+                        = methodp->withp() && refp ? handleClassp(refp->varp()) : nullptr;
+                    if (elemClassp
+                        && classp->existsMember([&](const AstClass*, const AstVar* varp) {
+                               const AstClass* const randClassp = handleClassp(varp);
+                               return varp->rand().isRandomizable() && randClassp
+                                      && AstClass::isClassRelated(randClassp, elemClassp);
+                           })) {
+                        owns = true;
+                    }
                 }
             });
             return owns;

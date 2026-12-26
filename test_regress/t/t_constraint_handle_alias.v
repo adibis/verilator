@@ -93,6 +93,19 @@ class Keyed;
   endfunction
 endclass
 
+// A reduction over a non-rand array of handles, one of them an alias
+class Reduced;
+  rand Item r;
+  Item nra[2];
+  constraint c {nra.sum() with (int'(item.x)) == 7;}
+  function new();
+    r = new;
+    nra[0] = r;
+    nra[1] = new;
+    nra[1].x = 7'd1;
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Scalar s = new;
@@ -164,6 +177,21 @@ module t;
       `checkd(randomize_result, 1);
       if (k.m.x < 10 || k.m.x > 20) `stop;
     end
+  end
+
+  initial begin
+    automatic Reduced d = new;
+    automatic int randomize_result;
+    repeat (8) begin
+      d.r.x = 7'd3;
+      randomize_result = d.randomize();
+      `checkd(randomize_result, 1);
+      `checkd(d.r.x, 6);
+      `checkd(d.nra[1].x, 1);
+    end
+    d.nra[0] = d.nra[1];
+    randomize_result = d.randomize();
+    `checkd(randomize_result, 0);
   end
 
   initial begin

@@ -1399,6 +1399,21 @@ class ConstraintExprVisitor final : public VNVisitor {
                 = VN_AS(refp->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp();
             marked |= aliasCandidates(refp->fileline(), classp, nullptr) > 0;
         }
+        // So is a reduction over a non-rand array of handles whose items' rand members it reads
+        const AstCMethodHard* const methodp = VN_CAST(nodep, CMethodHard);
+        if (methodp && methodp->withp() && !methodp->fromp()->user1() && !m_inlineInitBlockp
+            && VN_IS(methodp->fromp(), VarRef)) {
+            const AstNodeDType* const arrayDtp = methodp->fromp()->dtypep()->skipRefp();
+            const AstClassRefDType* const elemRefp
+                = arrayDtp->subDTypep() ? VN_CAST(arrayDtp->subDTypep()->skipRefp(), ClassRefDType)
+                                        : nullptr;
+            if (elemRefp && methodp->withp()->exists([](const AstMemberRef* const itemRefp) {
+                    return VN_IS(itemRefp->fromp(), LambdaArgRef)
+                           && itemRefp->varp()->rand().isRandomizable();
+                })) {
+                marked |= aliasCandidates(methodp->fileline(), elemRefp->classp(), nullptr) > 0;
+            }
+        }
         if (marked) nodep->user1(true);
         return marked;
     }
@@ -2939,6 +2954,8 @@ class ConstraintExprVisitor final : public VNVisitor {
                 const VSigning resultSigning = nodep->dtypep()->numeric();
 
                 AstNode* perElemExprp = withp->exprp()->cloneTreePure(false);
+                // Elements of a non-rand array of handles: their objects are not randomized here
+                std::vector<AstNodeExpr*> stateItemps;
                 if (AstLambdaArgRef* const rootRefp = VN_CAST(perElemExprp, LambdaArgRef)) {
                     if (rootRefp->index()) {
                         // item.index at root -> replace with loop variable, adjust width
@@ -2959,7 +2976,11 @@ class ConstraintExprVisitor final : public VNVisitor {
                             refp->replaceWith(replacementp);
                         } else {
                             // item -> replace with array element
-                            refp->replaceWith(elemSelp->cloneTreePure(false));
+                            AstNodeExpr* const itemp = elemSelp->cloneTreePure(false);
+                            refp->replaceWith(itemp);
+                            if (!randArr && VN_IS(itemp->dtypep()->skipRefp(), ClassRefDType)) {
+                                stateItemps.push_back(itemp);
+                            }
                         }
                         VL_DO_DANGLING(pushDeletep(refp), refp);
                     });
@@ -2979,6 +3000,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                         }
                     }
                 });
+                for (AstNodeExpr* const itemp : stateItemps) {
+                    itemp->foreach([](AstNode* const np) { np->user1(false); });
+                }
 
                 // Apply the operator to the text so far and the element's term
                 AstNodeExpr* const openp = new AstConcatN{
