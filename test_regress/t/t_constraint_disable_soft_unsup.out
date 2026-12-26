@@ -1,0 +1,8 @@
+%Error-UNSUPPORTED: t/t_constraint_disable_soft_unsup.v:12:59: Unsupported: 'disable soft' in a foreach under a constraint 'if', or under a condition on a random variable in a foreach
+   12 |   constraint c_rand_cond {foreach (a[i]) if (a[i] > 4'h7) disable soft p;}
+      |                                                           ^~~~~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_disable_soft_unsup.v:13:53: Unsupported: 'disable soft' in a foreach under a constraint 'if', or under a condition on a random variable in a foreach
+   13 |   constraint c_if_foreach {if (gate) foreach (a[i]) disable soft p;}
+      |                                                     ^~~~~~~
+%Error: Exiting due to

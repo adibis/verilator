@@ -2286,6 +2286,11 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
             AstBegin* const holderp
                 = SmtUtil::newItemsHolderp(fl, nodep->bodyp()->unlinkFrBackWithNext());
+            // Conditional disable soft directives of the body run in its loop, for each element
+            if (AstNode* const hoistp
+                = extractConditionalDisableSofts(holderp->declsp(), nullptr, true)) {
+                holderp->addDeclsp(hoistp);
+            }
             m_foreachBodyp = holderp;
             AstNodeStmt* const bodyp = prependDistPreamble(nodep, holderp);
             nodep->replaceWith(
@@ -2538,7 +2543,16 @@ class ConstraintExprVisitor final : public VNVisitor {
         VL_RESTORER(m_constraintVarsp);
         m_constraintVarsp = m_wantSingle ? &m_constraintVars : &vars;
         if (nodep->isDisableSoft()) {
-            nodep->replaceWith(buildDisableSoftCallStmt(nodep));
+            if (m_wantSingle) {
+                // Under a condition not evaluated before solving (see
+                // extractConditionalDisableSofts)
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: 'disable soft' in a foreach under a"
+                                             " constraint 'if', or under a condition on a random"
+                                             " variable in a foreach");
+                nodep->replaceWith(new AstSFormatF{nodep->fileline(), "#b1", false, nullptr});
+            } else {
+                nodep->replaceWith(buildDisableSoftCallStmt(nodep));
+            }
             VL_DO_DANGLING(nodep->deleteTree(), nodep);
             return;
         }
@@ -3006,10 +3020,13 @@ class ConstraintExprVisitor final : public VNVisitor {
     // list to the constraint-items chain; that chain becomes the setup task
     // body, which runs before the solver on every randomize() call -- giving
     // disable-soft real conditional semantics per IEEE 1800-2023 18.5.13.
-    AstNode* extractConditionalDisableSofts(AstNode* itemsp, AstNodeExpr* outerCondp) {
+    // With stateOnly, only directives under conditions not depending on random variables.
+    AstNode* extractConditionalDisableSofts(AstNode* itemsp, AstNodeExpr* outerCondp,
+                                            bool stateOnly = false) {
         AstNode* hoistListp = nullptr;
         for (AstNode* const stmtp : VNList<AstNode>{itemsp}) {
-            if (AstConstraintIf* const ifp = VN_CAST(stmtp, ConstraintIf)) {
+            AstConstraintIf* const ifp = VN_CAST(stmtp, ConstraintIf);
+            if (ifp && !(stateOnly && ifp->condp()->user1())) {
                 FileLine* const fl = ifp->fileline();
                 // then branch: accumulated = outer && this.cond
                 AstNodeExpr* const thenCondp
@@ -3018,7 +3035,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                                                      ifp->condp()->cloneTreePure(false)})
                                  : ifp->condp()->cloneTreePure(false);
                 if (AstNode* const thenHoistp
-                    = extractConditionalDisableSofts(ifp->thensp(), thenCondp)) {
+                    = extractConditionalDisableSofts(ifp->thensp(), thenCondp, stateOnly)) {
                     hoistListp
                         = hoistListp ? AstNode::addNext(hoistListp, thenHoistp) : thenHoistp;
                 }
@@ -3032,7 +3049,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                                            fl, outerCondp->cloneTreePure(false), notInnerp})
                                      : notInnerp;
                     if (AstNode* const elseHoistp
-                        = extractConditionalDisableSofts(ifp->elsesp(), elseCondp)) {
+                        = extractConditionalDisableSofts(ifp->elsesp(), elseCondp, stateOnly)) {
                         hoistListp
                             = hoistListp ? AstNode::addNext(hoistListp, elseHoistp) : elseHoistp;
                     }
@@ -3054,9 +3071,9 @@ class ConstraintExprVisitor final : public VNVisitor {
                     VL_DO_DANGLING(exprp->deleteTree(), exprp);
                 }
             }
-            // foreach/unique bodies are left untouched: disable-soft inside
-            // a foreach would need per-iteration condition support, and
-            // unique cannot legally contain disable-soft.
+            // foreach bodies are handled where the foreach is lowered (see
+            // visit(AstConstraintForeach*)), and unique cannot legally
+            // contain disable-soft.
         }
         return hoistListp;
     }

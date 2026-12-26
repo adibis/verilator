@@ -111,6 +111,24 @@ class DisSoftMember;
   function new(); inner = new(); endfunction
 endclass
 
+// Conditional `disable soft` in a foreach body applies for the elements whose condition holds
+class DisSoftForeach;
+  bit gate;
+  rand bit [3:0] a[4];
+  rand bit [3:0] p;
+  rand bit [3:0] q;
+  constraint c_soft {
+    soft p == 4'h5;
+    soft q == 4'h5;
+  }
+  constraint c_foreach {
+    foreach (a[i]) if (i == 2) disable soft p;
+    // verilog_format: off
+    foreach (a[i]) if (gate && i == 1) disable soft q; else a[i] <= 4'h9;
+    // verilog_format: on
+  }
+endclass
+
 // `disable soft` in BOTH then and else arms of a single if.  Exercises the
 // hoist-list concat path in the else branch (a then-arm hoist already
 // exists when the else-arm hoist is appended).  We only check that the
@@ -228,6 +246,24 @@ module t;
         `checkd(ok, 1);
         `checkh(dsm.inner.y, 4'hc);
       end
+    end
+
+    begin
+      automatic DisSoftForeach dsf = new();
+      automatic bit [1:0] changed = '0;
+      repeat (20) begin
+        dsf.gate = 1'b0;
+        ok = dsf.randomize();
+        `checkd(ok, 1);
+        `checkh(dsf.q, 4'h5);
+        foreach (dsf.a[i]) `checkh(dsf.a[i] <= 4'h9, 1'b1);
+        if (dsf.p != 4'h5) changed[0] = 1'b1;
+        dsf.gate = 1'b1;
+        ok = dsf.randomize();
+        `checkd(ok, 1);
+        if (dsf.q != 4'h5) changed[1] = 1'b1;
+      end
+      `checkh(changed, 2'b11);
     end
 
     begin
