@@ -806,6 +806,46 @@ void VlCoverpoint::sizedRangeW(WDataInP lop, WDataInP hip) {
     data.m_sizedElements.push_back({data.read(lop), data.read(hip), {}});
 }
 
+void VlCoverpoint::sizedElement(QData value, uint32_t bits, bool isSigned) {
+    VlWide<VL_WQ_WORDS_E> wide;
+    VL_SET_WQ(wide, value);
+    sizedElementW(wide, bits, isSigned);
+}
+
+void VlCoverpoint::sizedElementW(WDataInP valuep, uint32_t bits, bool isSigned) {
+    const ValueData& data = *m_valuesp;
+    // A coverpoint value (IEEE 1800-2023 19.5.7) is the coverpoint type's extension of its own
+    // low bits, compared in a width holding it and every coverpoint value
+    const int width = static_cast<int>(std::max(bits, data.m_bits) + 1);
+    const uint32_t words = VL_WORDS_I(width);
+    ValueData::Value value{words};
+    ValueData::Value low{words};
+    ValueData::Value back{words};
+    (isSigned ? VL_EXTENDS_WW : VL_EXTEND_WW)(width, static_cast<int>(bits), ValueData::out(value),
+                                              valuep);
+    std::copy(value.begin(), value.begin() + data.m_words, low.begin());
+    low[data.m_words - 1] &= VL_MASK_E(data.m_bits);
+    (data.m_isSigned ? VL_EXTENDS_WW : VL_EXTEND_WW)(width, static_cast<int>(data.m_bits),
+                                                     ValueData::out(back), ValueData::view(low));
+    value.back() &= VL_MASK_E(width);
+    back.back() &= VL_MASK_E(width);
+    if (VL_EQ_W(static_cast<int>(words), ValueData::view(value), ValueData::view(back))) {
+        sizedRangeW(ValueData::view(low), ValueData::view(low));
+    }
+}
+
+void VlCoverpoint::elementsFinish(VlCovBinGrouping grouping, VlCovBinKind kind, QData count,
+                                  bool positive, uint32_t limit, const char* name,
+                                  const char* file, int line, int col) {
+    withBegin(grouping, limit);
+    const ValueData& data = *m_valuesp;
+    while (withNext()) {
+        const ValueData::SizedElement& element = data.m_sizedElements[data.m_with.m_next - 1];
+        if (!withRunW(ValueData::view(element.m_lo), ValueData::view(element.m_hi))) break;
+    }
+    withFinish(kind, count, positive, name, file, line, col);
+}
+
 // Warn that the bins 'name' are ignored, because of 'reason'.  From an mtask, VL_WARN_MT reports
 // after returning, so the text is kept for the program, once for all instances.
 static void _vl_cov_warn_ignored(const char* file, int line, const std::string& reason,

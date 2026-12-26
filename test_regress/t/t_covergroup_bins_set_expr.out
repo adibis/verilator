@@ -1,0 +1,33 @@
+t.cg_cross.ca.high: 0
+t.cg_cross.ca.low: 2
+t.cg_cross.cb.auto_0: 1
+t.cg_cross.cb.auto_1: 1
+t.cg_cross.x.<high,auto_0> [cross]: 0
+t.cg_cross.x.<high,auto_1> [cross]: 0
+t.cg_cross.x.<low,auto_0> [cross]: 1
+t.cg_cross.x.low_set [cross]: 1
+t.cg_domain.negative_cp.b[3]: 1
+t.cg_domain.wide_cp.b[5]: 1
+t.cg_groupings.once.b[3]: 1
+t.cg_groupings.once.b[5]: 1
+t.cg_groupings.repeats.b[2]: 0
+t.cg_groupings.repeats.b[6]: 1
+t.cg_groupings.single.b: 2
+t.cg_groupings.sized.b[0]: 1
+t.cg_groupings.sized.b[1]: 1
+t.cg_groupings.values.b[1]: 0
+t.cg_groupings.values.b[3]: 1
+t.cg_groupings.values.b[5]: 1
+t.cg_groupings.wild.b[1]: 0
+t.cg_groupings.wild.b[3]: 1
+t.cg_groupings.wild.b[5]: 1
+t.cg_kinds.cp.b[1]: 1
+t.cg_kinds.cp.b[3]: 0
+t.cg_kinds.cp.guarded[8]: 1
+t.cg_kinds.cp.guarded[9]: 0
+t.cg_kinds.cp.ign [ignore]: 0
+t.cg_kinds.cp.ill[7] [illegal]: 0
+t.source_t::cg_members.own.b[1]: 0
+t.source_t::cg_members.own.b[3]: 1
+t.source_t::cg_members.parent.b[2]: 0
+t.source_t::cg_members.parent.b[4]: 1

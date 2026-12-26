@@ -992,6 +992,7 @@ static constexpr bool validateArgsDescriptor(const char* descrp) {
     macro(COVERGROUP_CROSS_WITH_TEST,         "withTest",               false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_CROSS_WITH_VALUE,        "withValue",              false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_CROSS_WITH_VALUE_W,      "withValueW",             false,  CLEAN,  false,      "rw") \
+    macro(COVERGROUP_ELEMENTS_FINISH,         "elementsFinish",         false,  CLEAN,  false,      "r+") \
     macro(COVERGROUP_FINALIZE_BINS,           "finalizeBins",           false,  CLEAN,  false,      "") \
     macro(COVERGROUP_INCREMENT_BIN,           "incrementBin",           false,  CLEAN,  false,      "r") \
     macro(COVERGROUP_INIT,                    "init",                   false,  CLEAN,  false,      "r+") \
@@ -1010,6 +1011,7 @@ static constexpr bool validateArgsDescriptor(const char* descrp) {
     macro(COVERGROUP_SELECT_OR,               "selectOr",               false,  CLEAN,  false,      "") \
     macro(COVERGROUP_SELECT_RANGE,            "selectRange",            false,  CLEAN,  false,      "rr") \
     macro(COVERGROUP_SELECT_RANGE_W,          "selectRangeW",           false,  CLEAN,  false,      "rr") \
+    macro(COVERGROUP_SIZED_ELEMENTS,          "sizedElements",          false,  CLEAN,  false,      "rrr") \
     macro(COVERGROUP_SIZED_END,               "sizedEnd",               PURE,   CLEAN,  false,      "r") \
     macro(COVERGROUP_SIZED_FINISH,            "sizedFinish",            false,  CLEAN,  false,      "r+") \
     macro(COVERGROUP_SIZED_FIRST,             "sizedFirst",             PURE,   CLEAN,  false,      "r") \

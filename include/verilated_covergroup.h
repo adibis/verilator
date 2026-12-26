@@ -158,6 +158,13 @@ private:
     // Count a sample, if enabled, in a bin of a sized array holding the value, unless it is
     // 'last', the bin found before; set 'last'
     void sizedHit(VlCovBinKind kind, uint32_t bin, bool enabled, uint32_t& last);
+    // sizedElements() of an element of 'bits' bits, signed if 'isSigned'
+    void sizedElement(QData value, uint32_t bits, bool isSigned);
+    template <std::size_t N_Words>
+    void sizedElement(const VlWide<N_Words>& value, uint32_t bits, bool isSigned) {
+        sizedElementW(value, bits, isSigned);
+    }
+    void sizedElementW(WDataInP valuep, uint32_t bits, bool isSigned);
 
 public:
     // CONSTRUCTORS
@@ -236,6 +243,19 @@ public:
     /// sizedFinish())
     void withFinish(VlCovBinKind kind, QData count, bool positive, const char* name,
                     const char* file, int line, int col);
+    /// Add, as sizedRange() does, each element of a set_covergroup_expression's array that is a
+    /// coverpoint value (IEEE 1800-2023 19.5.1.2, 19.5.7); elements of 'bits' bits
+    template <typename T_Value, size_t N_MaxSize>
+    void sizedElements(const VlQueue<T_Value, N_MaxSize>& values, uint32_t bits, bool isSigned) {
+        for (int i = 0; i < values.size(); ++i) sizedElement(values.at(i), bits, isSigned);
+    }
+    template <typename T_Value, std::size_t N_Depth>
+    void sizedElements(const VlUnpacked<T_Value, N_Depth>& values, uint32_t bits, bool isSigned) {
+        for (std::size_t i = 0; i < N_Depth; ++i) sizedElement(values[i], bits, isSigned);
+    }
+    /// Make the bins of the sizedElements() values, as withFinish() of a filter keeping them all
+    void elementsFinish(VlCovBinGrouping grouping, VlCovBinKind kind, QData count, bool positive,
+                        uint32_t limit, const char* name, const char* file, int line, int col);
     // Add a transition sequence too long for generated matching, of values of 'words' words,
     // numbered from 0 in the order added, which transitionSample() matches from a table of
     // its values that transitionTable() gives.

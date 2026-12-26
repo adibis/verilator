@@ -677,10 +677,32 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         return VN_CAST(binp->rangesp(), CoverWith);
     }
 
-    // True for bins whose values the covergroup constructor computes: a sized array, or bins of
-    // the values a 'with' filter keeps
+    // True for bins whose values the covergroup constructor computes: a sized array, bins of
+    // the values a 'with' filter keeps, or of the array a set_covergroup_expression evaluates to
     static bool isConstructedBins(const AstCoverBin* binp) {
-        return isSizedArray(binp) || binWith(binp);
+        return isSizedArray(binp) || binWith(binp) || binp->isSetExpr();
+    }
+
+    // Why the bins of a set_covergroup_expression are unsupported, or nullptr
+    static const char* setExprUnsupported(const AstCoverBin* binp, bool integral) {
+        if (!integral) return "set_covergroup_expression bins of a real coverpoint";
+        const AstNodeDType* const dtypep = binp->rangesp()->dtypep()->skipRefp();
+        if (!VN_IS(dtypep, UnpackArrayDType) && !VN_IS(dtypep, DynArrayDType)
+            && !VN_IS(dtypep, QueueDType)) {
+            return "set_covergroup_expression bins of a packed array";
+        }
+        // V3Width makes a cast of an unpacked concatenation a packed one, without C++
+        if (binp->rangesp()->exists([](const AstConcat* concatp) {
+                return !concatp->lhsp()->dtypep()->skipRefp()->isIntegralOrPacked();
+            })) {
+            return "set_covergroup_expression bins of a cast of an unpacked concatenation";
+        }
+        const AstNodeDType* const elementp = dtypep->subDTypep()->skipRefp();
+        if (!elementp->isIntegralOrPacked()) return "set_covergroup_expression bins of reals";
+        if (binp->isWildcard() && elementp->isFourstate()) {
+            return "'wildcard' set_covergroup_expression bins of four-state values";
+        }
+        return nullptr;
     }
 
     // The range list of a bin's values, or of the candidates of its 'with' filter; null for all
@@ -744,11 +766,13 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         for (AstNode* const nodep : coverpointp->binspList()) {
             AstCoverBin* const binp = VN_AS(nodep, CoverBin);
             if (binp->isSetExpr()) {
-                if (!binp->arraySizep() || checkBinsArrayCount(binp)) {
-                    binp->v3warn(COVERIGN, "Unsupported: Bin set_covergroup_expression.");
+                if (const char* const whyp = setExprUnsupported(binp, integral)) {
+                    binp->v3warn(COVERIGN, "Unsupported: " << whyp);
+                    if (binp->binsType().binIsNormal()) coverpointp->user2(true);
+                    dropBins(coverpointp, binp);
+                } else if (isSizedArray(binp)) {
+                    checkBinsArraySize(coverpointp, binp, integral);
                 }
-                if (binp->binsType().binIsNormal()) coverpointp->user2(true);
-                dropBins(coverpointp, binp);
                 continue;
             }
             if (!isConstructedBins(binp)) continue;
@@ -1287,6 +1311,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             ++slotCount;
             bins.push_back({{0, maxVal}});
             return exprp->width() <= 64;
+        }
+        if (cbinp->isSetExpr()) {  // Values known when constructed; a sized array repeats them
+            ++slotCount;
+            return false;
         }
         if (binWith(cbinp)) {
             // A value is in one bin of a filter's, but of a sized array, in one for each range
@@ -1972,6 +2000,17 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const std::pair<AstNodeExpr*, AstNodeExpr*> count
             = binp->arraySizep() ? newCountArgs(fl, prefix + "_count", binp->arraySizep())
                                  : newCountArgs(fl, 1);
+        // The values of a set_covergroup_expression, evaluated once (IEEE 1800-2023 19.5.1.2)
+        if (binp->isSetExpr()) {
+            AstNodeExpr* const valuesp = VN_AS(binp->rangesp(), NodeExpr);
+            const AstNodeDType* const elementp
+                = valuesp->dtypep()->skipRefp()->subDTypep()->skipRefp();
+            m_constructorp->addStmtsp(
+                itemCall(fl, cpVarp, VCMethod::COVERGROUP_SIZED_ELEMENTS,
+                         {valuesp->cloneTree(false), cnum(fl, elementp->width()),
+                          cnum(fl, elementp->isSigned())})
+                    ->makeStmt());
+        }
         AstCoverWith* const withp = binWith(binp);
         if (withp && !binRangesp(binp)) {  // The coverpoint's name: all of its values
             for (const std::pair<V3Number, V3Number>& run : coverpointValues(binp, exprp)) {
@@ -1985,7 +2024,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             }
         }
         uint32_t element = 0;
-        for (AstNode* const rangep : VNList<AstNode>{binRangesp(binp)}) {
+        for (AstNode* const rangep :
+             VNList<AstNode>{binp->isSetExpr() ? nullptr : binRangesp(binp)}) {
             if (VN_IS(rangep, Unbounded)) {  // A parameter of '$'
                 binp->v3error("Bins value may not be '$', which may only bound a range "
                               "(IEEE 1800-2023 6.20.7)");
@@ -2003,11 +2043,16 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         args.push_back(ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->lineno())));
         args.push_back(cnum(fl, static_cast<uint32_t>(fl->firstColumn())));
-        m_constructorp->addStmtsp(
-            itemCall(fl, cpVarp,
-                     withp ? VCMethod::COVERGROUP_WITH_FINISH : VCMethod::COVERGROUP_SIZED_FINISH,
-                     args)
-                ->makeStmt());
+        VCMethod method
+            = withp ? VCMethod::COVERGROUP_WITH_FINISH : VCMethod::COVERGROUP_SIZED_FINISH;
+        if (binp->isSetExpr()) {
+            const string grouping = !binp->isArray()     ? "Single"
+                                    : binp->arraySizep() ? "Fixed"
+                                                         : "Values";
+            args.insert(args.begin(), ctext(fl, "VlCovBinGrouping::" + grouping));
+            method = VCMethod::COVERGROUP_ELEMENTS_FINISH;
+        }
+        m_constructorp->addStmtsp(itemCall(fl, cpVarp, method, args)->makeStmt());
     }
 
     // Emit the constructor code evaluating the 'with' filter of 'binp' for each of its candidate
