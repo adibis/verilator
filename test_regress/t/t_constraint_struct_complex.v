@@ -455,6 +455,31 @@ class MixedStructure;
   /* verilator lint_off WIDTHTRUNC */
 endclass
 
+// A state index narrower than 32 bits selects a queue or dynamic array element of struct type
+class StructArrayStateIndex;
+  typedef struct {rand bit [6:0] x;} elem_t;
+
+  rand elem_t s_que_arr[$];
+  rand elem_t s_dyn_arr[];
+  bit [1:0] k;
+  rand bit [6:0] y_que;
+  rand bit [6:0] y_dyn;
+
+  constraint c_elems {
+    foreach (s_que_arr[i]) s_que_arr[i].x == 7'(30 + i);
+    foreach (s_dyn_arr[i]) s_dyn_arr[i].x == 7'(40 + i);
+  }
+  constraint c_sel {
+    y_que == s_que_arr[k].x;
+    y_dyn == s_dyn_arr[k+2'd1].x;
+  }
+
+  function new();
+    s_que_arr = '{'{x: 0}, '{x: 0}, '{x: 0}, '{x: 0}};
+    s_dyn_arr = new[4];
+  endfunction
+endclass
+
 module t_constraint_struct_complex;
 
   int success;
@@ -484,6 +509,17 @@ module t_constraint_struct_complex;
     mixed_c.self_test();
     // mixed_c.print();
     // $display(" MixedStructure passed! \n");
+
+    begin
+      automatic StructArrayStateIndex si_c = new();
+      for (int n = 0; n < 4; n++) begin
+        si_c.k = 2'(n);
+        success = si_c.randomize();
+        if (success != 1) $stop;
+        if (si_c.y_que != 7'(30 + n)) $stop;
+        if (si_c.y_dyn != 7'(40 + (n + 1) % 4)) $stop;
+      end
+    end
 
     $write("*-* All Finished *-*\n");
     $finish;

@@ -1238,6 +1238,15 @@ class ConstraintExprVisitor final : public VNVisitor {
                 = m_structSel ? new AstCMethodHard{fl, nodep->fromp()->cloneTreePure(false),
                                                    VCMethod::DYN_SIZE}
                               : nullptr;
+            if (m_structSel && !indexIsRand && nodep->bitp()->width() < 32) {
+                // Element names and their size check use 32-bit indices
+                AstNodeExpr* const bitp = nodep->bitp()->unlinkFrBack();
+                if (bitp->isSigned()) {
+                    nodep->bitp(new AstExtendS{fl, bitp, 32});
+                } else {
+                    nodep->bitp(new AstExtend{fl, bitp, 32});
+                }
+            }
             AstNodeExpr* const originalBitp = nodep->bitp();
             iterateChildren(nodep);
             AstNodeExpr* const bitp = nodep->bitp()->unlinkFrBack();
