@@ -1,0 +1,78 @@
+//      // verilator_coverage annotation
+        // DESCRIPTION: Verilator: Verilog Test module
+        //
+        // This file ONLY is placed under the Creative Commons Public Domain.
+        // SPDX-FileCopyrightText: 2026 Aditya Shevade
+        // SPDX-License-Identifier: CC0-1.0
+        
+        // A block that enters a loop that never ends counts each time it runs
+        
+        module t;
+          bit clk;
+          int cyc;
+          int total;
+        
+%000001   initial begin  // CHECK_COVER(0,"t","block",1)
+-000001  point: type=line comment=block hier=t
+%000001     clk = 0;
+-000001  point: type=line comment=block hier=t
+ 000020     forever #5 clk = ~clk;
++000020  point: type=line comment=block hier=t
+          end
+        
+%000002   task automatic watch(input int step);  // CHECK_COVER(0,"t","block",2)
+-000002  point: type=line comment=block hier=t
+%000002     if (step > 0) begin  // CHECK_COVER(0,"t","if",2)
+-000002  point: type=line comment=if hier=t
+-000000  point: type=line comment=else hier=t
+ 000020       forever @(posedge clk) total += step;
++000020  point: type=line comment=block hier=t
+            end
+          endtask
+        
+          // A loop that never ends in a forked process ends only that process
+%000001   initial begin  // CHECK_COVER(0,"t","block",1)
+-000001  point: type=line comment=block hier=t
+%000001     fork
+-000001  point: type=line comment=block hier=t
+%000001       watch(1);
+-000001  point: type=line comment=block hier=t
+%000001       watch(2);
+-000001  point: type=line comment=block hier=t
+~000010       forever @(posedge clk) cyc += 1;
+-000001  point: type=line comment=block hier=t
++000010  point: type=line comment=block hier=t
+            join_none
+          end
+        
+          // A loop that a break leaves ends
+%000001   initial begin  // CHECK_COVER(0,"t","block",1)
+-000001  point: type=line comment=block hier=t
+%000001     int k;
+-000001  point: type=line comment=block hier=t
+%000001     k = 0;
+-000001  point: type=line comment=block hier=t
+%000002     forever begin
+-000001  point: type=line comment=block hier=t
+-000002  point: type=line comment=block hier=t
+%000002       @(posedge clk);
+-000002  point: type=line comment=block hier=t
+%000002       k += 1;
+-000002  point: type=line comment=block hier=t
+%000002       if (k == 3) break;
+-000001  point: type=line comment=if hier=t
+-000002  point: type=line comment=else hier=t
+            end
+          end
+        
+%000001   initial begin
+-000001  point: type=line comment=block hier=t
+%000001     #100;
+-000001  point: type=line comment=block hier=t
+%000001     $write("*-* All Finished *-*\n");
+-000001  point: type=line comment=block hier=t
+%000001     $finish;
+-000001  point: type=line comment=block hier=t
+          end
+        endmodule
+        
