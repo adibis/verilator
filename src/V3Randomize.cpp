@@ -950,6 +950,7 @@ class CaptureVisitor final : public VNVisitor {
     AstNodeModule* m_callerp;  // Module of the outer context (for capturing `this`)
     AstClass* m_targetp;  // Module of inner context (for symbol lookup)
     std::map<const AstVar*, AstVar*> m_varCloneMap;  // Map original var nodes to their clones
+    V3UniqueNames m_cloneNames{"", false};  // Clone names, unique as arguments of one function
     std::set<AstNode*> m_ignore;  // Nodes to ignore for capturing
     std::unordered_set<const AstVar*> m_constraintIterators;  // Enclosing foreach loop variables
     AstVar* m_thisp = nullptr;  // Variable for outer context's object, if necessary
@@ -962,6 +963,7 @@ class CaptureVisitor final : public VNVisitor {
         if (it == m_varCloneMap.end()) {
             AstVar* const newVarp = varrefp->varp()->cloneTree(false);
             newVarp->fileline(fileline);
+            newVarp->name(m_cloneNames.get(newVarp->name()));
             newVarp->varType(VVarType::BLOCKTEMP);
             newVarp->funcLocal(true);
             newVarp->funcReturn(false);

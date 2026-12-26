@@ -10,6 +10,12 @@ endclass
 class c2;
       rand int c2_f;
 endclass
+class StaticA;
+  static int k = 3;
+endclass
+class StaticB;
+  static int k = 4;
+endclass
 localparam int PARAM = 42;
 class Cls;
   rand int x;
@@ -130,6 +136,9 @@ module t;
   initial begin
     if (obj.doit != 1) $stop;
     if (lext.doit() != 2) $stop;
+    // Variables of the same name from different scopes
+    if (obj.f.randomize() with { x == StaticA::k * 10 + StaticB::k; } != 1) $stop;
+    if (obj.f.x != 34) $stop;
     $write("*-* All Finished *-*\n");
     $finish;
   end
