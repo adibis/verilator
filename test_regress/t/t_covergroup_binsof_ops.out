@@ -341,6 +341,7 @@ t.cg_sets.logic_ops.repeated [cross]: 8
 t.cg_sets.ranges.lower [cross]: 8
 t.cg_sets.ranges.middle [cross]: 12
 t.cg_sets.ranges.named [cross]: 2
+t.cg_sets.ranges.tolerance [cross]: 8
 t.cg_sets.ranges.upper [cross]: 2
 t.cg_sets.ranges.values [cross]: 14
 t.cg_transition.cp_a.combined: 4

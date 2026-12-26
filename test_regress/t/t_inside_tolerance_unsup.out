@@ -1,8 +1,0 @@
-%Error-UNSUPPORTED: t/t_inside_tolerance_unsup.v:19:18: Unsupported: +/- range
-   19 |       bins b1 = {[1492 +/- 2]};
-      |                  ^
-                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
-%Error-UNSUPPORTED: t/t_inside_tolerance_unsup.v:20:18: Unsupported: +%- range
-   20 |       bins b2 = {[1490 +%- 10]};
-      |                  ^
-%Error: Exiting due to

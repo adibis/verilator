@@ -23,6 +23,10 @@ t.cg_namers.cx.<middle[1],zero> [cross]: 3
 t.cg_namers.cx.<middle[2],zero> [cross]: 4
 t.cg_sel.cp.hi: 1
 t.cg_sel.cp.lo: 1
+t.cg_tolerance.cp_int.neg: 1
+t.cg_tolerance.cp_int.pos: 1
+t.cg_tolerance.cp_real.near: 1
+t.cg_tolerance.cp_real.pct: 1
 t.cg_unbounded.cp.lo: 1
 t.cg_unbounded.cp.others: 1
 t.cg_unbounded_all.cp.all: 1

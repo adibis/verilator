@@ -80,6 +80,20 @@ module t;
     }
   endgroup
 
+  // cg_tolerance: tolerance ranges (IEEE 1800-2023 11.4.13); of an integral center, a real
+  // tolerance truncates, and the bounds are ordered
+  real rdata;
+  covergroup cg_tolerance;
+    cp_real: coverpoint rdata {
+      bins near = {[-100.0 +/- 0.1]};  // -100.1 .. -99.9
+      bins pct = {[100 +%- 1.0]};  // 99 .. 101
+    }
+    cp_int: coverpoint sdata {
+      bins pos = {[3 +/- 1.5]};  // 2 .. 4
+      bins neg = {[-7 +%- 25]};  // -8 .. -6
+    }
+  endgroup
+
   // cg_sel: coverpoint over a struct-member part-select expression (AstSel)
   covergroup cg_sel;
     cp: coverpoint f1.value[3:0] {  // low nibble only; upper bits ignored
@@ -121,6 +135,7 @@ module t;
   cg_unbounded_lo cg_unbounded_lo_inst;
   cg_unbounded_all cg_unbounded_all_inst;
   cg_unbounded_signed cg_unbounded_signed_inst;
+  cg_tolerance cg_tolerance_inst;
   cg_sel cg_sel_inst;
   cg_namers cg_namers_inst;
   cg_empty_namers cg_empty_namers_inst;
@@ -133,6 +148,7 @@ module t;
     cg_unbounded_lo_inst = new;
     cg_unbounded_all_inst = new;
     cg_unbounded_signed_inst = new;
+    cg_tolerance_inst = new;
     cg_sel_inst = new;
     cg_namers_inst = new;
     cg_empty_namers_inst = new;
@@ -199,6 +215,21 @@ module t;
     sdata = -5;
     cg_unbounded_signed_inst.sample();  // lo ([$:-2] covers -5)
     `checkr(cg_unbounded_signed_inst.get_inst_coverage(), 100.0);
+
+    // Tolerance ranges: a value in each, then one just outside each
+    rdata = -100.05;
+    sdata = 4;
+    cg_tolerance_inst.sample();  // near, pos
+    rdata = 100.5;
+    sdata = -8;
+    cg_tolerance_inst.sample();  // pct, neg
+    rdata = -99.85;
+    sdata = 5;
+    cg_tolerance_inst.sample();
+    rdata = 101.5;
+    sdata = -5;
+    cg_tolerance_inst.sample();
+    `checkr(cg_tolerance_inst.get_inst_coverage(), 100.0);
 
     // Part-select coverpoint: only the low nibble is sampled (upper bits ignored)
     f1.value = 8'h03;

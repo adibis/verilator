@@ -2596,6 +2596,15 @@ class WidthVisitor final : public VNVisitor {
         };
         for (AstNode *nextp, *itemp = rangesp; itemp; itemp = nextp) {
             nextp = itemp->nextp();
+            if (AstInsideTolerance* const tolp = VN_CAST(itemp, InsideTolerance)) {
+                // The range a tolerance range designates, of its center's type
+                // (IEEE 1800-2023 11.4.13)
+                userIterateAndNext(tolp->centerp(), WidthVP{SELF, BOTH}.p());
+                itemp = userIterateSubtreeReturnEdits(
+                    tolp, WidthVP{tolp->centerp()->dtypep(), BOTH}.p());
+                // An unsupported tolerance range was removed, leaving no item to width
+                if (itemp == nextp) continue;
+            }
             if (AstInsideRange* const rangep = VN_CAST(itemp, InsideRange)) {
                 userIterate(rangep, nullptr);
                 fill(rangep->lhsp());

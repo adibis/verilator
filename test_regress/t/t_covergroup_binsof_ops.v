@@ -39,6 +39,7 @@ module t;
       bins named = binsof (cp_a.arrayed) intersect {9};
       bins lower = binsof (cp_a) intersect {[$ : 0]};
       bins upper = binsof (cp_a) intersect {[9 : $]};
+      bins tolerance = binsof (cp_a) intersect {[8 +/- 1]};
       bins values = binsof (cp_a) intersect {1, [7 : 8]};
       bins absent = binsof (cp_a) intersect {30};
       bins outside_domain = binsof (cp_a) intersect {128};
