@@ -1,0 +1,15 @@
+%Warning-CONSTRAINTIGN: t/t_constraint_struct_eq_unsup.v:29:32: Unsupported: unpacked struct operand in constraint, treating as state
+                                                              : ... note: In instance 't'
+   29 |   constraint c_array_member {s == target;}
+      |                                ^~
+                        ... For warning description see https://verilator.org/warn/CONSTRAINTIGN?v=latest
+                        ... Use "/* verilator lint_off CONSTRAINTIGN */" and lint_on around source to disable this message.
+%Warning-CONSTRAINTIGN: t/t_constraint_struct_eq_unsup.v:30:24: Unsupported: unpacked struct operand in constraint, treating as state
+                                                              : ... note: In instance 't'
+   30 |   constraint c_cond {p == (sel ? t1 : t2);}
+      |                        ^~
+%Warning-CONSTRAINTIGN: t/t_constraint_struct_eq_unsup.v:33:11: Unsupported: unpacked struct operand in constraint, treating as state
+                                                              : ... note: In instance 't'
+   33 |     sq[0] == t1;
+      |           ^~
+%Error: Exiting due to

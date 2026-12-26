@@ -1797,8 +1797,84 @@ class ConstraintExprVisitor final : public VNVisitor {
     void visit(AstShiftL* nodep) override { handleShift(nodep); }
     void visit(AstShiftR* nodep) override { handleShift(nodep); }
     void visit(AstShiftRS* nodep) override { handleShift(nodep); }
+    // Whether dtypep is an unpacked struct whose members, and those of the unpacked structs it
+    // holds, are all integral
+    static bool isMemberwiseStruct(const AstNodeDType* dtypep) {
+        const AstStructDType* const structp = VN_CAST(dtypep->skipRefp(), StructDType);
+        if (!structp || structp->packed()) return false;
+        for (const AstMemberDType* const memberp : structp->memberspList()) {
+            const AstNodeDType* const subDTypep = memberp->subDTypep()->skipRefp();
+            if (!subDTypep->isIntegralOrPacked() && !isMemberwiseStruct(subDTypep)) return false;
+        }
+        return true;
+    }
+    // Whether exprp is a variable, or a member or an element at a non-random index of one, so its
+    // members can be selected as the solver holds them. Not an element of an array the solver
+    // sizes, which does not exist yet when its size is solved.
+    static bool isMemberwiseOperand(const AstNodeExpr* exprp) {
+        if (const AstStructSel* const selp = VN_CAST(exprp, StructSel)) {
+            return isMemberwiseOperand(selp->fromp());
+        }
+        if (const AstNodeSel* const selp = VN_CAST(exprp, NodeSel)) {
+            const AstNodeVarRef* const arrRefp = VN_CAST(selp->fromp(), NodeVarRef);
+            return (VN_IS(selp, ArraySel) || VN_IS(selp, DynArraySel) || VN_IS(selp, QueueSel))
+                   && !selp->bitp()->user1() && !(arrRefp && arrRefp->varp()->user4p())
+                   && isMemberwiseOperand(selp->fromp());
+        }
+        return VN_IS(exprp, NodeVarRef);
+    }
+    // Unpacked structs are equal when all their members are (IEEE 1800-2023 11.2.2): compare the
+    // members
+    void editStructCompare(AstNodeBiop* nodep) {
+        FileLine* const fl = nodep->fileline();
+        const bool eq = VN_IS(nodep, Eq);
+        AstNodeExpr* newp = nullptr;
+        for (AstMemberDType* const memberp :
+             VN_AS(nodep->lhsp()->dtypep()->skipRefp(), StructDType)->memberspList()) {
+            const bool randMember = memberp->rand().isRandomizable();
+            AstStructSel* const lhsp
+                = new AstStructSel{fl, nodep->lhsp()->cloneTreePure(false), memberp};
+            lhsp->user1(nodep->lhsp()->user1() && randMember);
+            AstStructSel* const rhsp
+                = new AstStructSel{fl, nodep->rhsp()->cloneTreePure(false), memberp};
+            rhsp->user1(nodep->rhsp()->user1() && randMember);
+            AstNodeBiop* const termp = eq ? static_cast<AstNodeBiop*>(new AstEq{fl, lhsp, rhsp})
+                                          : new AstNeq{fl, lhsp, rhsp};
+            termp->dtypeSetBit();
+            termp->user1(lhsp->user1() || rhsp->user1());
+            if (newp) {
+                AstNodeBiop* const joinp
+                    = eq ? static_cast<AstNodeBiop*>(new AstLogAnd{fl, newp, termp})
+                         : new AstLogOr{fl, newp, termp};
+                joinp->dtypeSetBit();
+                joinp->user1(newp->user1() || termp->user1());
+                newp = joinp;
+            } else {
+                newp = termp;
+            }
+        }
+        nodep->replaceWith(newp);
+        VL_DO_DANGLING(pushDeletep(nodep), nodep);
+        iterate(newp);
+    }
     void visit(AstNodeBiop* nodep) override {
         if (editFormat(nodep)) return;
+        // The solver holds an unpacked struct member by member, never as one value. One holding
+        // a real is reported as a real value.
+        AstStructDType* const structp = VN_CAST(nodep->lhsp()->dtypep()->skipRefp(), StructDType);
+        if ((VN_IS(nodep, Eq) || VN_IS(nodep, Neq)) && structp && !structp->packed()
+            && !SmtUtil::dtypeContainsReal(structp)) {
+            if (isMemberwiseStruct(structp) && isMemberwiseOperand(nodep->lhsp())
+                && isMemberwiseOperand(nodep->rhsp())) {
+                editStructCompare(nodep);
+                return;
+            }
+            nodep->v3warn(CONSTRAINTIGN,
+                          "Unsupported: unpacked struct operand in constraint, treating as state");
+            nodep->user1(false);
+            editFormat(nodep);
+            return;
+        }
         editSMT(nodep, nodep->lhsp(), nodep->rhsp());
     }
     void visit(AstNodeUniop* nodep) override {

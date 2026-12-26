@@ -59,6 +59,49 @@ class UnpackedStructTest;
   endfunction
 endclass
 
+// Unpacked structs compared whole, directly and through a function
+typedef struct {
+  rand bit [3:0] a;
+  rand bit [6:0] b;
+} PairStruct;
+
+typedef struct {
+  rand PairStruct pair;
+  rand bit [2:0] c;
+} NestStruct;
+
+class StructCompareTest;
+  rand PairStruct pq[$];
+  rand PairStruct s;
+  PairStruct target;
+  rand NestStruct n;
+  NestStruct ntarget;
+  rand bit same_pair;
+
+  function bit same(PairStruct x, PairStruct y);
+    return x == y;
+  endfunction
+
+  constraint c_func {
+    pq[0].a == pq[1].a;
+    pq[0].b inside {[0 : 1]};
+    pq[1].b inside {[0 : 1]};
+    same_pair == same(pq[0], pq[1]);
+  }
+  constraint c_whole {
+    s != target;
+    s.a == target.a;
+    pq[2] == target;
+    n == ntarget;
+  }
+
+  function new();
+    pq = '{'{a: 1, b: 1}, '{a: 2, b: 2}, '{a: 3, b: 3}};
+    target = '{a: 5, b: 9};
+    ntarget = '{pair: '{a: 6, b: 10}, c: 3};
+  endfunction
+endclass
+
 module t_constraint_struct;
   PackedStructTest packed_struct_test;
   UnpackedStructTest unpacked_struct_test;
@@ -79,6 +122,23 @@ module t_constraint_struct;
       success = unpacked_struct_test.randomize();
       if (success == 0) $stop;
       unpacked_struct_test.check();  // Self-check for unpacked struct
+    end
+
+    // Test unpacked structs compared whole
+    begin
+      automatic StructCompareTest compare_test = new();
+      automatic bit [1:0] seen = '0;
+      repeat (20) begin
+        success = compare_test.randomize();
+        if (success == 0) $stop;
+        if (compare_test.same_pair != (compare_test.pq[0] == compare_test.pq[1])) $stop;
+        if (compare_test.s == compare_test.target) $stop;
+        if (compare_test.s.a != compare_test.target.a) $stop;
+        if (compare_test.pq[2] != compare_test.target) $stop;
+        if (compare_test.n != compare_test.ntarget) $stop;
+        seen[compare_test.same_pair] = 1'b1;
+      end
+      if (seen != 2'b11) $stop;
     end
 
     $write("*-* All Finished *-*\n");
