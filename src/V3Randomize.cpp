@@ -1252,8 +1252,6 @@ class RandomizeVisitor final : public VNVisitor {
     const std::unordered_set<const AstNodeStmt*>& m_sampledStmtps;
     bool m_inCopiedExpr = false;  // Under a statement whose expressions a later pass copies
     bool m_inCopiedStmts = false;  // Under a statement whose nested statements a later pass copies
-    // Else-if statements of a unique if, whose conditions the uniqueness check copies
-    std::unordered_set<const AstIf*> m_uniqueElseIfps;
     bool m_inContAssign = false;  // Under a continuous assignment
     AstDynArrayDType* m_dynarrayDtp = nullptr;  // Dynamic array type (for rand mode)
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
@@ -2934,17 +2932,11 @@ class RandomizeVisitor final : public VNVisitor {
         iterateChildren(nodep);
         if (m_constraintp) m_solverp->lowerConstraintMethod(m_modp, m_constraintp, nodep);
     }
-    // Whether later passes copy, move or resample the expressions of the statement: uniqueness
-    // checks, monitors and strobes, concurrent and observed deferred assertions and sampled value
-    // functions
+    // Whether later passes copy, move or resample the expressions of the statement: monitors and
+    // strobes, concurrent and observed deferred assertions and sampled value functions. The
+    // uniqueness check of a unique if or case evaluates conditions with a side effect once.
     bool copiesExprs(const AstNodeStmt* stmtp) const {
         if (m_sampledStmtps.count(stmtp)) return true;
-        if (const AstIf* const ifp = VN_CAST(stmtp, If)) {
-            return ifp->uniquePragma() || ifp->unique0Pragma();
-        }
-        if (const AstCase* const casep = VN_CAST(stmtp, Case)) {
-            return casep->uniquePragma() || casep->unique0Pragma() || casep->parallelPragma();
-        }
         if (const AstDisplay* const dispp = VN_CAST(stmtp, Display)) {
             return dispp->displayType() == VDisplayType::DT_MONITOR
                    || dispp->displayType() == VDisplayType::DT_STROBE;
@@ -2961,19 +2953,12 @@ class RandomizeVisitor final : public VNVisitor {
         VL_RESTORER(m_inCopiedStmts);
         VL_RESTORER(m_inContAssign);
         m_stmtp = nodep;
-        const AstIf* const ifp = VN_CAST(nodep, If);
-        // Of the nested statements, as action blocks, only an observed deferred assertion's and
-        // the else-ifs of a unique if, whose conditions the uniqueness check copies, are copied
-        m_inCopiedExpr = m_inCopiedStmts || copiesExprs(nodep) || m_uniqueElseIfps.erase(ifp);
+        // Of the nested statements, as action blocks, only an observed deferred assertion's are
+        // copied
+        m_inCopiedExpr = m_inCopiedStmts || copiesExprs(nodep);
         if (const AstNodeCoverOrAssert* const assertp = VN_CAST(nodep, NodeCoverOrAssert)) {
             if (assertp->userType().containsAny(VAssertType::OBSERVED_DEFERRED_IMMEDIATE)) {
                 m_inCopiedStmts = true;
-            }
-        }
-        if (ifp && (ifp->uniquePragma() || ifp->unique0Pragma())) {
-            for (const AstIf* elseIfp = VN_CAST(ifp->elsesp(), If); elseIfp;
-                 elseIfp = VN_CAST(elseIfp->elsesp(), If)) {
-                m_uniqueElseIfps.emplace(elseIfp);
             }
         }
         if (VN_IS(nodep, AssignW)) m_inContAssign = true;

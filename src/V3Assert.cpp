@@ -1242,13 +1242,26 @@ class AssertVisitor final : public VNVisitor {
         VIsCached::clearCacheTree();
     }
 
-    // True if exprp calls a function Verilator made rather than one the source declares, such as
-    // randomize(), also with a with clause, or std::randomize(). The arguments of a randomize()
-    // call, lowered before this pass, save and restore rand_mode around the whole statement,
-    // which lifting a condition does not handle, so such conditions are left as they are.
-    static bool callsMadeFunction(const AstNode* exprp) {
-        return exprp->exists([](const AstNodeFTaskRef* refp) {
-            return refp->taskp() && !refp->taskp()->verilogFunction();
+    // Find the calls in exprp of functions Verilator made rather than ones the source declares,
+    // such as randomize(), also with a with clause, or std::randomize(). Set madeFunctionr for one
+    // outside a statement expression: the arguments of a randomize() call, lowered before this
+    // pass, save and restore rand_mode around the whole statement, which lifting a condition does
+    // not handle, so such conditions are left as they are. Set aroundCallr for one inside a
+    // statement expression, which saves and restores around that call alone; the calls of one
+    // statement all save and restore the same way, so then the conditions are lifted.
+    static void findMadeFunctions(const AstNode* exprp, bool& madeFunctionr, bool& aroundCallr) {
+        std::unordered_set<const AstNodeFTaskRef*> aroundCallps;
+        exprp->foreach([&](const AstExprStmt* stmtp) {
+            stmtp->stmtsp()->foreachAndNext(
+                [&](const AstNodeFTaskRef* refp) { aroundCallps.emplace(refp); });
+        });
+        exprp->foreach([&](const AstNodeFTaskRef* refp) {
+            if (!refp->taskp() || refp->taskp()->verilogFunction()) return;
+            if (aroundCallps.count(refp)) {
+                aroundCallr = true;
+            } else {
+                madeFunctionr = true;
+            }
         });
     }
 
@@ -1273,11 +1286,12 @@ class AssertVisitor final : public VNVisitor {
                 // evaluated anyway (IEEE 1800-2023 12.4.2)
                 bool impure = false;
                 bool madeFunction = false;
+                bool aroundCall = false;
                 for (const AstIf* ifp = nodep; ifp; ifp = VN_CAST(ifp->elsesp(), If)) {
                     if (!ifp->condp()->isPure()) impure = true;
-                    if (callsMadeFunction(ifp->condp())) madeFunction = true;
+                    findMadeFunctions(ifp->condp(), madeFunction, aroundCall);
                 }
-                const bool liftConds = impure && !madeFunction;
+                const bool liftConds = impure && (!madeFunction || aroundCall);
                 const AstIf* ifp = nodep;
                 AstNodeExpr* propp = nullptr;
                 bool hasDefaultElse = false;
@@ -1466,11 +1480,12 @@ class AssertVisitor final : public VNVisitor {
                 }
                 bool impure = false;
                 bool madeFunction = false;
+                bool aroundCall = false;
                 for (AstNodeExpr* const exprp : itemExprps) {
                     if (!exprp->isPure()) impure = true;
-                    if (callsMadeFunction(exprp)) madeFunction = true;
+                    findMadeFunctions(exprp, madeFunction, aroundCall);
                 }
-                if (impure && !madeFunction) {
+                if (impure && (!madeFunction || aroundCall)) {
                     for (AstNodeExpr* const exprp : itemExprps) {
                         ++m_statLiftedUniqueConds;
                         liftToTemp(nodep, exprp, m_uniqueTempNames.get(exprp));

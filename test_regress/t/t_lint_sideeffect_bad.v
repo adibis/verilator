@@ -30,10 +30,8 @@ module t;
   initial begin
     automatic Item it = new;
     int r;
-    unique if (it.randomize(x) == 1) r = 1;
+    unique if (it.randomize() == 1) r = 1;
     else if (it.x > 5) r = 2;
-    unique if ((it.randomize(x) with {x > 1;}) != 0) r = 1;
-    else r = 2;
     unique if ((it.randomize() with {x > 1;}) != 0) r = 1;
     else r = 2;
   end

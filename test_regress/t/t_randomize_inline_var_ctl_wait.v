@@ -23,6 +23,23 @@ class Modes;
   endfunction
 endclass
 
+class Ordered extends Modes;
+  static int seq[$];  // 1 for each bump(), 2 for each randomize(), in order
+  static function int bump();
+    seq.push_back(1);
+    return 0;
+  endfunction
+  function void pre_randomize();
+    seq.push_back(2);
+  endfunction
+  function int in_method();
+    unique case (1)
+      randomize(x): return um();
+      default: return -2;
+    endcase
+  endfunction
+endclass
+
 module t;
   bit go;
   initial begin
@@ -73,17 +90,59 @@ module t;
     `checkd(am.y, 15);
   end
 
-  // Not changed: a unique if condition keeps the save and restore around the whole statement,
-  // so the branch it selects still sees the call's modes
+  // The branch of a unique, unique0 or priority if or case sees the modes of the user after a
+  // call in a condition or case item returns, and each condition is evaluated once, in order
+  task automatic unique_in_task(Ordered o, output int got);
+    unique if (o.randomize(x) != 0) got = o.um();
+    else got = -2;
+  endtask
   initial begin
-    automatic Modes um = new;
-    automatic int sel = 3;
-    automatic int ok = 0;
-    um.y = 15;
-    unique if (sel == 7) ok = 2;
-    else if (um.randomize(x) != 0) ok = 1;
-    `checkd(ok, 1);
-    `checkd(um.um(), 3);
-    `checkd(um.y, 15);
+    automatic Ordered o = new;
+    automatic Modes other = new;
+    automatic int got;
+    automatic int exp_seq[] = '{2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2};
+    o.y = 15;
+    unique if (o.randomize(x) != 0) got = o.um();
+    else got = -2;
+    `checkd(got, 3);
+    repeat (4) begin
+      got = -1;
+      unique0 if (Ordered::bump() != 0) got = -2;
+      else if (o.randomize(x) != 0) got = o.um();
+      `checkd(got, 3);
+    end
+    unique case (1)
+      Ordered::bump(): got = -2;
+      o.randomize(x): got = o.um();
+    endcase
+    `checkd(got, 3);
+    got = -1;
+    unique0 case (1)
+      o.randomize(x): got = o.um();
+    endcase
+    `checkd(got, 3);
+    priority case (1)
+      o.randomize(x): got = o.um();
+      default: got = -2;
+    endcase
+    `checkd(got, 3);
+    unique case (1) inside
+      [o.randomize(x) : 1]: got = o.um();
+      default: got = -2;
+    endcase
+    `checkd(got, 3);
+    unique0 if (other.randomize() == 0) got = -2;
+    else if (o.randomize(x) != 0) got = o.um();
+    `checkd(got, 3);
+    unique if ((o.randomize(x) with {x > 1;}) != 0) got = o.um();
+    else got = -2;
+    `checkd(got, 3);
+    `checkd(o.in_method(), 3);
+    unique_in_task(o, got);
+    `checkd(got, 3);
+    `checkd(Ordered::seq.size(), exp_seq.size());
+    foreach (exp_seq[i]) `checkd(Ordered::seq[i], exp_seq[i]);
+    `checkd(o.y, 15);
+    `checkd(o.um(), 3);
   end
 endmodule
