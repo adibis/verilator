@@ -1251,6 +1251,9 @@ class RandomizeVisitor final : public VNVisitor {
     // Statements holding a sampled value function, from the mark pass
     const std::unordered_set<const AstNodeStmt*>& m_sampledStmtps;
     bool m_inCopiedExpr = false;  // Under a statement whose expressions a later pass copies
+    bool m_inCopiedStmts = false;  // Under a statement whose nested statements a later pass copies
+    // Else-if statements of a unique if, whose conditions the uniqueness check copies
+    std::unordered_set<const AstIf*> m_uniqueElseIfps;
     bool m_inContAssign = false;  // Under a continuous assignment
     AstDynArrayDType* m_dynarrayDtp = nullptr;  // Dynamic array type (for rand mode)
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
@@ -2502,10 +2505,12 @@ class RandomizeVisitor final : public VNVisitor {
         VL_RESTORER(m_modp);
         VL_RESTORER(m_randCaseNum);
         VL_RESTORER(m_inCopiedExpr);
+        VL_RESTORER(m_inCopiedStmts);
         VL_RESTORER(m_inContAssign);
         m_modp = nodep;
         m_randCaseNum = 0;
         m_inCopiedExpr = false;
+        m_inCopiedStmts = false;
         m_inContAssign = false;
         m_solverp->startClass(nodep);
 
@@ -2953,9 +2958,24 @@ class RandomizeVisitor final : public VNVisitor {
     void visit(AstNodeStmt* nodep) override {
         VL_RESTORER(m_stmtp);
         VL_RESTORER(m_inCopiedExpr);
+        VL_RESTORER(m_inCopiedStmts);
         VL_RESTORER(m_inContAssign);
         m_stmtp = nodep;
-        if (copiesExprs(nodep)) m_inCopiedExpr = true;
+        const AstIf* const ifp = VN_CAST(nodep, If);
+        // Of the nested statements, as action blocks, only an observed deferred assertion's and
+        // the else-ifs of a unique if, whose conditions the uniqueness check copies, are copied
+        m_inCopiedExpr = m_inCopiedStmts || copiesExprs(nodep) || m_uniqueElseIfps.erase(ifp);
+        if (const AstNodeCoverOrAssert* const assertp = VN_CAST(nodep, NodeCoverOrAssert)) {
+            if (assertp->userType().containsAny(VAssertType::OBSERVED_DEFERRED_IMMEDIATE)) {
+                m_inCopiedStmts = true;
+            }
+        }
+        if (ifp && (ifp->uniquePragma() || ifp->unique0Pragma())) {
+            for (const AstIf* elseIfp = VN_CAST(ifp->elsesp(), If); elseIfp;
+                 elseIfp = VN_CAST(elseIfp->elsesp(), If)) {
+                m_uniqueElseIfps.emplace(elseIfp);
+            }
+        }
         if (VN_IS(nodep, AssignW)) m_inContAssign = true;
         iterateChildren(nodep);
     }
