@@ -201,6 +201,13 @@ module t;
     obj.cg_emb.sample(0);
     `checkr(obj.cg_emb.get_inst_coverage(), (2 * 25.0 + 100.0) / 3);
 
+    // $get_coverage() averages the type coverage of every type with coverage, weighted by its
+    // type_option.weight, so without cg_all_zero, whose items all weigh 0, and cg_never
+    // (IEEE 1800-2023 19.9, 19.11)
+    `checkr($get_coverage(), (cg_item::get_coverage() + cg_item_zero::get_coverage()
+                             + cg_cross::get_coverage() + 9 * cg_group::get_coverage()
+                             + cg_type::get_coverage() + obj.cg_emb.get_coverage()) / 14);
+
     $write("*-* All Finished *-*\n");
     $finish;
   end

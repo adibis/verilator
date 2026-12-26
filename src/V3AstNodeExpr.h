@@ -1865,6 +1865,23 @@ public:
     string emitC() override { V3ERROR_NA_RETURN(""); }
     bool cleanOut() const override { return true; }
 };
+class AstGetCoverage final : public AstNodeExpr {
+    // Verilog $get_coverage(), the overall coverage of the covergroup types (IEEE 1800-2023 19.9)
+public:
+    explicit AstGetCoverage(FileLine* fl)
+        : ASTGEN_SUPER_GetCoverage(fl) {
+        dtypeSetDouble();
+    }
+    ASTGEN_MEMBERS_AstGetCoverage;
+    string emitVerilog() override { return "$get_coverage()"; }
+    string emitC() final override { V3ERROR_NA_RETURN(""); }
+    bool cleanOut() const override { return true; }
+    bool isGateOptimizable() const override { return false; }
+    bool isPredictOptimizable() const override { return false; }
+    bool isSystemFunc() const override { return true; }
+    uint64_t instrCount() const override { return INSTR_COUNT_PLI; }
+    bool sameNode(const AstNode* /*samep*/) const override { return true; }
+};
 class AstGetInitialRandomSeed final : public AstNodeExpr {
     // Verilog $get_initial_random_seed()
 public:

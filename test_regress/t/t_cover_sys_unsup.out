@@ -1,23 +1,20 @@
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:14:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_get'
-   14 |     i = $coverage_get(23, 10, t);
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:13:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_get'
+   13 |     i = $coverage_get(23, 10, t);
       |         ^~~~~~~~~~~~~
                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:17:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_get_max'
-   17 |     i = $coverage_get_max(23, 10, t);
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:16:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_get_max'
+   16 |     i = $coverage_get_max(23, 10, t);
       |         ^~~~~~~~~~~~~~~~~
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:20:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$get_coverage'
-   20 |     r = $get_coverage();
-      |         ^~~~~~~~~~~~~
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:22:5: Unsupported: IEEE 1800-2005 reserved word not implemented: '$set_coverage_db_name'
-   22 |     $set_coverage_db_name("filename");
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:19:5: Unsupported: IEEE 1800-2005 reserved word not implemented: '$set_coverage_db_name'
+   19 |     $set_coverage_db_name("filename");
       |     ^~~~~~~~~~~~~~~~~~~~~
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:24:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_save'
-   24 |     i = $coverage_save(coverage_type, "filename");
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:21:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_save'
+   21 |     i = $coverage_save(coverage_type, "filename");
       |         ^~~~~~~~~~~~~~
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:27:5: Unsupported: IEEE 1800-2005 reserved word not implemented: '$load_coverage_db'
-   27 |     $load_coverage_db("filename");
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:24:5: Unsupported: IEEE 1800-2005 reserved word not implemented: '$load_coverage_db'
+   24 |     $load_coverage_db("filename");
       |     ^~~~~~~~~~~~~~~~~
-%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:29:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_merge'
-   29 |     i = $coverage_merge(coverage_type, "filename");
+%Error-UNSUPPORTED: t/t_cover_sys_unsup.v:26:9: Unsupported: IEEE 1800-2005 reserved word not implemented: '$coverage_merge'
+   26 |     i = $coverage_merge(coverage_type, "filename");
       |         ^~~~~~~~~~~~~~~
 %Error: Exiting due to

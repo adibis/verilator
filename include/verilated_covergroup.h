@@ -769,6 +769,12 @@ class VlCovergroupType final {
     bool m_mayMerge = false;  // type_option.merge_instances is, or may become, true
     IData m_loadedTypeWeight = 1;  // Last type_option.weight loaded by coverage()
     int32_t m_typeWeight = 1;  // type_option.weight in use, never negative
+    const IData* m_typeWeightp = nullptr;  // type_option.weight, once lent for $get_coverage
+    const CData* m_mergeInstancesp = nullptr;  // type_option.merge_instances, once lent
+    VlFileLineDebug m_typeFileline;  // Covergroup declaration, where a negative weight is reported
+
+    // Lends the type options, and reads them for $get_coverage
+    friend class VlCovRegistry;
 
     // PRIVATE METHODS
     // Harvest instp's contribution into m_retired, and m_mergedRetired.  Must run before
@@ -798,7 +804,9 @@ public:
     /// of the instances' bins, with each item weighted by its type_option.weight.
     /// typeWeight is type_option.weight, which decides the result when no instance or item
     /// contributes; like option.weight, it is checked as it is loaded.
-    double coverage(IData typeWeight, bool mergeInstances, VlFileLineDebug fileline);
+    /// If contributesp, set to whether the coverage has a nonzero denominator.
+    double coverage(IData typeWeight, bool mergeInstances, VlFileLineDebug fileline,
+                    bool* contributesp = nullptr);
     /// Coverage of the item 'name' with the instances merged, as a union of their bins, which
     /// is the item's get_coverage() with type_option.merge_instances (IEEE 1800-2023 19.11.3),
     /// in 0..100.  The bins of the instances that have died count if the type may merge them.
@@ -856,6 +864,14 @@ public:
     /// mergeInstances its type_option.merge_instances.
     double typeCoverage(const char* typeName, IData typeWeight, bool mergeInstances,
                         VlFileLineDebug fileline);
+    /// Lend a covergroup type's type_option.weight and merge_instances, which
+    /// overallCoverage() reads in place.
+    void lendTypeOptions(const char* typeName, const IData* weightp, const CData* mergep,
+                         VlFileLineDebug fileline);
+    /// $get_coverage(): the average of the type coverage of every type whose options are lent,
+    /// weighted by its type_option.weight, of those with a nonzero denominator; 100.0 if none
+    /// (IEEE 1800-2023 19.9, 19.11).
+    double overallCoverage();
 
     // ---- introspection (see VlCovergroupType) ----
     // typeName is the obfuscated generated name, so a test using these under

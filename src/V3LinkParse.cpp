@@ -1178,6 +1178,12 @@ class LinkParseVisitor final : public VNVisitor {
         iterateChildren(nodep);
         nodep->timeunit(m_modp->timeunit());
     }
+    void visit(AstGetCoverage* nodep) override {
+        cleanFileline(nodep);
+        // Reads the covergroup runtime, to which each covergroup lends its type options
+        v3Global.useCovergroup(true);
+        v3Global.useGetCoverage(true);
+    }
     void visit(AstTime* nodep) override {
         cleanFileline(nodep);
         iterateChildren(nodep);

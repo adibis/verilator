@@ -7,7 +7,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
 module t;
-  real r;
   int i;
   initial begin
 
@@ -16,8 +15,6 @@ module t;
 
     i = $coverage_get_max(`SV_COV_TOGGLE, `SV_COV_MODULE, t);
     // returns number or `SC_COV_OVERFLOW, `SC_COV_ERROR, `SV_COV_NOCOV
-
-    r = $get_coverage();
 
     $set_coverage_db_name("filename");
 

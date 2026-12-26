@@ -2408,8 +2408,8 @@ VlCovMergedItems VlCovergroupType::mergeLive() const {
     return live;
 }
 
-double VlCovergroupType::coverage(IData typeWeight, bool mergeInstances,
-                                  VlFileLineDebug fileline) {
+double VlCovergroupType::coverage(IData typeWeight, bool mergeInstances, VlFileLineDebug fileline,
+                                  bool* contributesp) {
     if (typeWeight != m_loadedTypeWeight) {  // Only a new value, as in loadWeight()
         m_loadedTypeWeight = typeWeight;
         m_typeWeight = _vl_cov_load_weight("type_option.weight", typeWeight, fileline);
@@ -2418,6 +2418,7 @@ double VlCovergroupType::coverage(IData typeWeight, bool mergeInstances,
         // The union of the bins of every instance, including those that have died, kept in
         // m_mergedRetired, so merged with the live ones' as read, not copied
         const std::pair<double, double> sums = mergeLive().coverageSums(m_mergedRetired);
+        if (contributesp) *contributesp = sums.second != 0.0;
         return _vl_cov_calculate(sums.first, sums.second, m_typeWeight);
     }
     // Instances that have died still count: their contribution is the residue
@@ -2431,6 +2432,7 @@ double VlCovergroupType::coverage(IData typeWeight, bool mergeInstances,
         sumCoverage += instp->weight() * (sums.first / sums.second);
         sumWeight += instp->weight();
     }
+    if (contributesp) *contributesp = sumWeight != 0.0;
     return _vl_cov_calculate(sumCoverage, sumWeight, m_typeWeight);
 }
 
@@ -2485,6 +2487,29 @@ double VlCovRegistry::typeCoverage(const char* typeName, IData typeWeight, bool 
                                    VlFileLineDebug fileline) {
     // Also for a type never instantiated, whose node then remembers type_option.weight
     return findOrCreateType(typeName)->coverage(typeWeight, mergeInstances, fileline);
+}
+
+void VlCovRegistry::lendTypeOptions(const char* typeName, const IData* weightp,
+                                    const CData* mergep, VlFileLineDebug fileline) {
+    VlCovergroupType* const typep = findOrCreateType(typeName);
+    typep->m_typeWeightp = weightp;
+    typep->m_mergeInstancesp = mergep;
+    typep->m_typeFileline = fileline;
+}
+
+double VlCovRegistry::overallCoverage() {
+    double sumCoverage = 0.0;
+    double sumWeight = 0.0;
+    for (const auto& typep : m_types) {
+        if (!typep->m_typeWeightp) continue;  // Never constructed, so without coverage
+        bool contributes = false;
+        const double coverage = typep->coverage(*typep->m_typeWeightp, *typep->m_mergeInstancesp,
+                                                typep->m_typeFileline, &contributes);
+        if (!contributes) continue;
+        sumCoverage += typep->m_typeWeight * coverage;
+        sumWeight += typep->m_typeWeight;
+    }
+    return sumWeight == 0.0 ? 100.0 : sumCoverage / sumWeight;
 }
 
 // A covergroup object can outlive the registry: models must be destroyed before

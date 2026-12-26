@@ -1193,6 +1193,18 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                                     + (m_cgMayMerge ? ", true" : ", false") + ")")},
                      /*usePtr=*/false)
                 ->makeStmt());
+        if (v3Global.useGetCoverage()) {  // Which reads the type options in place
+            AstCMethodHard* const callp = registryCall(fl, VCMethod::COVERGROUP_LEND_TYPE_OPTIONS);
+            for (const char* const memberp : {"weight", "merge_instances"}) {
+                AstCExpr* const addrp = new AstCExpr{fl, "&"};
+                addrp->add(newOptionSel(fl, optionVar(true), memberp, VAccess::READ));
+                callp->addPinsp(addrp);
+            }
+            callp->addPinsp(fileLineDebug(fl));
+            callp->usePtr(true);
+            callp->dtypeSetVoid();
+            m_constructorp->addStmtsp(callp->makeStmt());
+        }
         // The node reads option.weight in place, so procedural assignments take effect
         AstCExpr* const weightAddrp = new AstCExpr{fl, "&"};
         weightAddrp->add(newOptionSel(fl, optionVar(false), "weight", VAccess::READ));
@@ -4192,13 +4204,18 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                           typeCoverageCall(typeFl)});
     }
 
-    // The registry call computing the covergroup's type coverage, per its type options
-    AstCMethodHard* typeCoverageCall(FileLine* fl) {
+    // The registry call 'method' about the covergroup's type, with the type's name passed
+    AstCMethodHard* registryCall(FileLine* fl, VCMethod method) {
         AstCExpr* const registryp = ctext(fl, "vlSymsp->_vm_contextp__->covergroupRegistryp()");
         registryp->dtypeSetVoid();  // Opaque receiver; only ever the 'fromp' of the call below
-        AstCMethodHard* const callp
-            = new AstCMethodHard{fl, registryp, VCMethod::COVERGROUP_TYPE_COVERAGE};
+        AstCMethodHard* const callp = new AstCMethodHard{fl, registryp, method};
         callp->addPinsp(ctext(fl, quoted(covergroupProtectedName())));
+        return callp;
+    }
+
+    // The registry call computing the covergroup's type coverage, per its type options
+    AstCMethodHard* typeCoverageCall(FileLine* fl) {
+        AstCMethodHard* const callp = registryCall(fl, VCMethod::COVERGROUP_TYPE_COVERAGE);
         callp->addPinsp(newOptionSel(fl, optionVar(true), "weight", VAccess::READ));
         callp->addPinsp(newOptionSel(fl, optionVar(true), "merge_instances", VAccess::READ));
         callp->addPinsp(fileLineDebug(m_covergroupp->fileline()));

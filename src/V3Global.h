@@ -118,7 +118,8 @@ class V3Global final {
     bool m_hasAssignDeassign = false;  // Need to apply V3Force pass for assign/deassign statements
     bool m_useParallelBuild = false;  // Use parallel build for model
     bool m_useRandSequence = false;  // Has `randsequence`
-    bool m_useCovergroup = false;  // Has covergroup declarations
+    bool m_useCovergroup = false;  // Has covergroup declarations, or $get_coverage
+    bool m_useGetCoverage = false;  // Has $get_coverage
     bool m_useRandomizeMethods = false;  // Need to define randomize() class methods
     bool m_hasPrintedObjects = false;  // Design has format args printed with to_string()
     bool m_hasProgramInitial = false;  // Has a 'program' initial
@@ -227,6 +228,8 @@ public:
     void useRandSequence(bool flag) { m_useRandSequence = flag; }
     bool useCovergroup() const { return m_useCovergroup; }
     void useCovergroup(bool flag) { m_useCovergroup = flag; }
+    bool useGetCoverage() const { return m_useGetCoverage; }
+    void useGetCoverage(bool flag) { m_useGetCoverage = flag; }
     bool useRandomizeMethods() const { return m_useRandomizeMethods; }
     void useRandomizeMethods(bool flag) { m_useRandomizeMethods = flag; }
     bool hasPrintedObjects() const { return m_hasPrintedObjects; }

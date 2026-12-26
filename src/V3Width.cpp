@@ -710,6 +710,7 @@ class WidthVisitor final : public VNVisitor {
     void visit(AstTime* nodep) override { nodep->dtypeSetTime2State(); }
     void visit(AstTimeD* nodep) override { nodep->dtypeSetDouble(); }
     void visit(AstTimePrecision* nodep) override { nodep->dtypeSetInteger2State(); }
+    void visit(AstGetCoverage* nodep) override { nodep->dtypeSetDouble(); }
     void visit(AstGetInitialRandomSeed* nodep) override { nodep->dtypeSetInt(); }
     void visit(AstCoverageControl* nodep) override {
         // VL_COVERAGE_CONTROL checks the other arguments when called

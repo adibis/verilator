@@ -1576,6 +1576,9 @@ public:
                       / v3Global.rootp()->timeprecision().multiplier()));
         puts(")");
     }
+    void visit(AstGetCoverage* nodep) override {
+        putns(nodep, "vlSymsp->_vm_contextp__->covergroupRegistryp()->overallCoverage()");
+    }
     void visit(AstGetInitialRandomSeed* nodep) override {
         putns(nodep, "vlSymsp->_vm_contextp__->randSeed()");
     }
