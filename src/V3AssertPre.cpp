@@ -102,6 +102,7 @@ private:
     AstIf* m_disableSeqIfp = nullptr;  // Used for handling disable iff in sequences
     AstPExpr* m_pexprp = nullptr;  // Last AstPExpr
     bool m_underCover = false;  // True if the enclosing assertion is a cover
+    AstNodeExpr* m_coverSeqp = nullptr;  // Sequence of a cover sequence passing on each match
     // Other:
     V3UniqueNames m_cycleDlyNames{"__VcycleDly"};  // Cycle delay counter name generator
     V3UniqueNames m_consRepNames{"__VconsRep"};  // Consecutive repetition counter name generator
@@ -1329,8 +1330,16 @@ private:
     //     if (!isOverlapped) @(clk);  // |=> delay
     //     loop { if (sampled(expr)) fail; if (sampled(rhs)) pass; @(clk); }
     //   end
+    // Generated structure for nonconsec [=N] passing on each match:
+    //   begin
+    //     automatic uint32 cnt = 0;
+    //     loop { test(cnt < N); if (sampled(expr)) cnt++; if (cnt < N) @(clk); }
+    //     pass;
+    //     loop { @(clk); test(!sampled(expr)); pass; }
+    //   end
     AstPExpr* createRepPExpr(FileLine* flp, AstNodeExpr* exprp, AstNodeExpr* countp,
-                             AstNodeExpr* rhsp, bool isOverlapped, bool isNonConsec) {
+                             AstNodeExpr* rhsp, bool isOverlapped, bool isNonConsec,
+                             bool passEachMatch = false) {
         AstSenTree* const sentreep = newSenTree(exprp);
 
         const std::string name
@@ -1397,6 +1406,15 @@ private:
             // @(clk) -- advance to next cycle in window
             windowp->addStmtsp(new AstEventControl{flp, sentreep->cloneTree(false), nullptr});
             beginp->addStmtsp(windowp);
+        } else if (passEachMatch) {
+            // b[=N] matches from the N-th b up to the next b (IEEE 1800-2023 16.9.2)
+            beginp->addStmtsp(new AstPExprClause{flp, true});
+            AstLoop* const matchesp = new AstLoop{flp};
+            matchesp->addStmtsp(new AstEventControl{flp, sentreep->cloneTree(false), nullptr});
+            matchesp->addStmtsp(
+                new AstLoopTest{flp, matchesp, new AstLogNot{flp, exprp->cloneTreePure(false)}});
+            matchesp->addStmtsp(new AstPExprClause{flp, true});
+            beginp->addStmtsp(matchesp);
         } else if (isNonConsec) {
             // Standalone nonconsec: ##1 into window, then pass
             beginp->addStmtsp(new AstEventControl{flp, sentreep->cloneTree(false), nullptr});
@@ -1454,7 +1472,8 @@ private:
         AstNodeExpr* countp = nodep->countp()->unlinkFrBack();
         if (!validateRepCount(nodep, countp)) return;
         AstNodeExpr* const exprp = nodep->exprp()->unlinkFrBack();
-        AstPExpr* const pexprp = createRepPExpr(flp, exprp, countp, nullptr, true, true);
+        AstPExpr* const pexprp
+            = createRepPExpr(flp, exprp, countp, nullptr, true, true, nodep == m_coverSeqp);
         nodep->replaceWith(pexprp);
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
@@ -1797,6 +1816,11 @@ private:
         // Unlink and just keep a pointer to it, convert to sentree as needed
         m_senip = nodep->sensesp();
         iterateNull(nodep->disablep());
+        // A cover sequence counts each match (IEEE 1800-2023 16.14.3). Not with a disable iff,
+        // which a repetition process does not see after the attempt starts.
+        VL_RESTORER(m_coverSeqp);
+        m_coverSeqp = coverp && coverp->isCoverSeq() && !seqEvent && !m_disablep ? nodep->propp()
+                                                                                 : nullptr;
         if (!VN_AS(nodep->backp(), NodeCoverOrAssert)->immediate()) {
             const AstNodeDType* const propDtp = nodep->propp()->dtypep();
             nodep->propp(new AstSampled{nodep->fileline(), nodep->propp()->unlinkFrBack(),

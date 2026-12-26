@@ -112,6 +112,23 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // a[=2] matches from the second a up to the next a, each match counted
+  // (IEEE 1800-2023 16.9.2). With a at cycles 0 and 1 only, the attempt at 0 matches at
+  // cycles 1 to 7.
+  int hit_nonconsec_last = 0;
+  cover sequence ((cyc <= 1) [= 2]) hit_nonconsec_last++;
+  always @(negedge clk) begin
+    if (cyc == 8) `checkd(hit_nonconsec_last, 7);
+  end
+
+  // With a at cycles 2, 4 and 7, the attempts at 0 to 2 match at 4 to 6, and those at 3 and 4
+  // match from 7 on.
+  int hit_nonconsec_next = 0;
+  cover sequence ((cyc == 2 || cyc == 4 || cyc == 7) [= 2]) hit_nonconsec_next++;
+  always @(negedge clk) begin
+    if (cyc == 10) `checkd(hit_nonconsec_next, 15);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);
