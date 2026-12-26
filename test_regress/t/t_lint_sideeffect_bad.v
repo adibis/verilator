@@ -21,6 +21,22 @@ module t;
     // The interface is evaluated again to note the synchronous drive
     vifs[postincrement_i()].cb.w <= 1;
   end
+
+  class Item;
+    rand int x;
+  endclass
+
+  // The violation check of a unique if copies a condition that calls randomize()
+  initial begin
+    automatic Item it = new;
+    int r;
+    unique if (it.randomize(x) == 1) r = 1;
+    else if (it.x > 5) r = 2;
+    unique if ((it.randomize(x) with {x > 1;}) != 0) r = 1;
+    else r = 2;
+    unique if ((it.randomize() with {x > 1;}) != 0) r = 1;
+    else r = 2;
+  end
 endmodule
 
 interface bus_if (
