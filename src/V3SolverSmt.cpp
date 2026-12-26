@@ -2926,6 +2926,18 @@ class ConstraintExprVisitor final : public VNVisitor {
             if (editFormat(nodep)) return;
             return;
         }
+        // The inlined expression would read the members of this object, not of the call's
+        const AstMethodCall* const callp = VN_CAST(nodep, MethodCall);
+        if (callp && !VN_IS(callp->fromp(), ThisRef)
+            && retExprp->exists([](const AstNodeVarRef* refp) {
+                   return refp->varp()->isClassMember() && !refp->varp()->lifetime().isStatic();
+               })) {
+            nodep->v3warn(CONSTRAINTIGN, "Unsupported: method reading members of another object"
+                                         " in constraint, treating as state");
+            nodep->user1(false);
+            if (editFormat(nodep)) return;
+            return;
+        }
 
         // Map formal parameters to actual arguments using V3Task infrastructure
         const V3TaskConnects tconnects
