@@ -144,6 +144,14 @@ public:
 // Visitor that turns constraints into template strings for solvers
 
 class ConstraintExprVisitor final : public VNVisitor {
+    // Upper bound on the elements of a rand array of handles searched for an alias, and the
+    // index width that writes each of their indices as one hex digit, as their names have it
+    static constexpr int ALIAS_ELEMENTS_MAX = 16;
+    static constexpr int ALIAS_INDEX_WIDTH = 4;
+    // Classes derived directly from each class, gathered on first use
+    std::unordered_multimap<const AstClass*, const AstClass*> m_derived;
+    bool m_derivedBuilt = false;
+
     // NODE STATE
     // AstVar::user3() -> bool. Handled in constraints
     // AstNodeExpr::user1()    -> bool. Depending on a randomized variable
@@ -1276,6 +1284,160 @@ class ConstraintExprVisitor final : public VNVisitor {
         }
     }
 
+    // A rand value member read through a handle the solve does not randomize, which is a
+    // class member, or a member or element reached from one through class handles and arrays
+    static bool isAliasRead(const AstMemberRef* const refp) {
+        if (refp->fromp()->user1() || !refp->varp()->rand().isRandomizable()
+            || !refp->dtypep()->skipRefp()->isIntegralOrPacked()) {
+            return false;
+        }
+        const AstNodeExpr* nodep = refp->fromp();
+        while (true) {
+            if (const AstMemberRef* const memberp = VN_CAST(nodep, MemberRef)) {
+                if (!VN_IS(memberp->fromp()->dtypep()->skipRefp(), ClassRefDType)) return false;
+                nodep = memberp->fromp();
+            } else if (const AstNodeSel* const selp = VN_CAST(nodep, NodeSel)) {
+                nodep = selp->fromp();
+            } else {
+                const AstNodeVarRef* const vrefp = VN_CAST(nodep, NodeVarRef);
+                return vrefp && vrefp->varp()->isClassMember();
+            }
+        }
+    }
+    // Class of a handle, or of the elements of a container of handles, else nullptr
+    static const AstClass* handleClassp(const AstVar* const varp) {
+        const AstNodeDType* dtypep = varp->dtypep()->skipRefp();
+        while (!VN_IS(dtypep, ClassRefDType) && dtypep->subDTypep()) {
+            dtypep = dtypep->subDTypep()->skipRefp();
+        }
+        const AstClassRefDType* const refp = VN_CAST(dtypep, ClassRefDType);
+        return refp ? refp->classp() : nullptr;
+    }
+    // Number of the objects randomized here that a handle of class classp may refer to, and
+    // their handles when candpsp: the rand handles and the elements of rand fixed-size handle
+    // arrays of the class randomized. -1 when such an object may be another: this object,
+    // one nested in another, in another container, behind a derived class's own rand handle,
+    // or of an interface class.
+    int aliasCandidates(FileLine* const fl, const AstClass* const classp,
+                        std::vector<AstNodeExpr*>* candpsp) {
+        if (AstClass::isClassRelated(m_classp, classp)) return -1;
+        if (!m_derivedBuilt) {
+            v3Global.rootp()->foreach([&](const AstClass* const cp) {
+                if (cp->extendsp()) m_derived.emplace(cp->extendsp()->classp(), cp);
+            });
+            m_derivedBuilt = true;
+        }
+        int count = 0;
+        // Classes whose rand handles hold objects randomized here; with bases, and whether
+        // the objects are this object's own
+        struct Holder final {
+            const AstClass* classp;
+            bool withBases;
+            bool top;
+        };
+        std::vector<Holder> pending{{m_classp, true, true}};
+        std::set<const AstClass*> seen;
+        while (!pending.empty()) {
+            const Holder holder = pending.back();
+            pending.pop_back();
+            if (!seen.insert(holder.classp).second) continue;
+            if (holder.classp->isInterfaceClass()) return -1;
+            const auto range = m_derived.equal_range(holder.classp);
+            for (auto it = range.first; it != range.second; ++it) {
+                pending.push_back({it->second, false, false});
+            }
+            for (const AstClass* cp = holder.classp; cp;
+                 cp = holder.withBases && cp->extendsp() ? cp->extendsp()->classp() : nullptr) {
+                for (AstNode* itemp = cp->membersp(); itemp; itemp = itemp->nextp()) {
+                    AstVar* const varp = VN_CAST(itemp, Var);
+                    const AstClass* const elemClassp
+                        = varp && varp->rand().isRandomizable() ? handleClassp(varp) : nullptr;
+                    if (!elemClassp) continue;
+                    pending.push_back({elemClassp, true, false});
+                    if (!AstClass::isClassRelated(elemClassp, classp)) continue;
+                    if (!holder.top) return -1;
+                    const AstNodeDType* const dtypep = varp->dtypep()->skipRefp();
+                    const AstUnpackArrayDType* const adtypep = VN_CAST(dtypep, UnpackArrayDType);
+                    const int elements = adtypep ? adtypep->elementsConst() : 1;
+                    if (!VN_IS(dtypep, ClassRefDType)
+                        && (!adtypep || !VN_IS(adtypep->subDTypep()->skipRefp(), ClassRefDType)
+                            || elements > ALIAS_ELEMENTS_MAX)) {
+                        return -1;
+                    }
+                    count += elements;
+                    if (!candpsp) continue;
+                    AstNodeExpr* const refp = new AstVarRef{fl, VN_AS(varp->user2p(), NodeModule),
+                                                            varp, VAccess::READ};
+                    if (!adtypep) {
+                        candpsp->push_back(refp);
+                        continue;
+                    }
+                    for (int i = 0; i < elements; ++i) {
+                        candpsp->push_back(new AstArraySel{
+                            fl, refp->cloneTree(false),
+                            new AstConst{fl, AstConst::WidthedValue{}, ALIAS_INDEX_WIDTH,
+                                         static_cast<uint32_t>(i)}});
+                    }
+                    VL_DO_DANGLING(refp->deleteTree(), refp);
+                }
+            }
+        }
+        return count;
+    }
+    // Marks to be solved the rand member reads through a handle the solve does not randomize
+    // that may refer to a randomized object, and the expressions reading them
+    bool markAliasReadsRecurse(AstNode* const nodep) {
+        bool marked = false;
+        for (AstNode* const headp : {nodep->op1p(), nodep->op2p(), nodep->op3p(), nodep->op4p()}) {
+            for (AstNode* childp = headp; childp; childp = childp->nextp()) {
+                marked |= markAliasReadsRecurse(childp);
+            }
+        }
+        const AstMemberRef* const refp = VN_CAST(nodep, MemberRef);
+        if (refp && !refp->user1() && isAliasRead(refp) && !m_inlineInitBlockp) {
+            const AstClass* const classp
+                = VN_AS(refp->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp();
+            marked |= aliasCandidates(refp->fileline(), classp, nullptr) > 0;
+        }
+        if (marked) nodep->user1(true);
+        return marked;
+    }
+    // Setup-time choice of what a rand member read through a handle the solve does not
+    // randomize names: the member of the randomized object the handle refers to, else its
+    // value. Handles are not solved (IEEE 1800-2023 18.5), so their values at the call decide.
+    // nullptr when an object randomized here may be one the choice does not cover.
+    AstNodeExpr* newAliasChoicep(AstMemberRef* const nodep) {
+        if (m_inlineInitBlockp) return nullptr;
+        FileLine* const fl = nodep->fileline();
+        const AstClass* const classp
+            = VN_AS(nodep->fromp()->dtypep()->skipRefp(), ClassRefDType)->classp();
+        if (aliasCandidates(fl, classp, nullptr) < 0) return nullptr;
+        std::vector<AstNodeExpr*> candps;
+        aliasCandidates(fl, classp, &candps);
+        AstNodeExpr* choicep = getConstFormat(nodep->cloneTree(false));
+        for (auto it = candps.rbegin(); it != candps.rend(); ++it) {
+            AstNodeExpr* const handlep = *it;
+            AstMemberRef* const readp
+                = new AstMemberRef{fl, handlep->cloneTree(false), nodep->varp()};
+            readp->dtypep(nodep->dtypep());
+            readp->foreach([](AstNode* const np) { np->user1(true); });
+            AstNodeExpr* const namep = VN_AS(iterateSubtreeReturnEdits(readp), NodeExpr);
+            AstEq* const eqp = new AstEq{fl, nodep->fromp()->cloneTreePure(false), handlep};
+            eqp->dtypeSetBit();
+            choicep = new AstCond{fl, eqp, namep, choicep};
+            choicep->user1(true);
+        }
+        // A null handle names no member; a constraint reading it must be guarded by the handle
+        AstNeq* const existsp = new AstNeq{fl, nodep->fromp()->cloneTreePure(false),
+                                           new AstConst{fl, AstConst::Null{}}};
+        existsp->dtypeSetBit();
+        choicep = new AstCond{
+            fl, existsp, choicep,
+            getConstFormat(new AstConst{fl, AstConst::WidthedValue{}, nodep->width(), 0})};
+        choicep->user1(true);
+        return choicep;
+    }
+
     // VISITORS
     void visit(AstNodeVarRef* nodep) override {
         AstVar* varp = nodep->varp();
@@ -2098,6 +2260,14 @@ class ConstraintExprVisitor final : public VNVisitor {
         return true;
     }
     void visit(AstMemberRef* nodep) override {
+        // A rand member read through a handle the solve does not randomize
+        if (nodep->user1() && isAliasRead(nodep)) {
+            if (AstNodeExpr* const choicep = newAliasChoicep(nodep)) {
+                nodep->replaceWith(choicep);
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                return;
+            }
+        }
         // Check if rootVar is globalConstrained
         if (nodep->varp()->rand().isRandomizable() && nodep->fromp()) {
             FileLine* const fl = nodep->fileline();
@@ -2556,6 +2726,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->exprp(neqp);
             }
         }
+        markAliasReadsRecurse(nodep->exprp());
         iterateChildren(nodep);
         if (m_wantSingle) {
             nodep->replaceWith(nodep->exprp()->unlinkFrBack());
