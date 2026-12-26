@@ -1236,6 +1236,7 @@ class RandomizeVisitor final : public VNVisitor {
     std::unordered_map<AstNodeModule*, AstVar*> m_stdMap;  // Map from module/class to AST Var
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     AstNodeStmt* m_stmtp = nullptr;  // Current statement
+    bool m_staticTemps = false;  // Temporaries must be static
     AstDynArrayDType* m_dynarrayDtp = nullptr;  // Dynamic array type (for rand mode)
     int m_randCaseNum = 0;  // Randcase number within a module for var naming
     std::map<std::string, AstCDType*> m_randcDtypes;  // RandC data type deduplication
@@ -1558,7 +1559,8 @@ class RandomizeVisitor final : public VNVisitor {
                               bool inTask, AstNodeExpr* const startp = nullptr) {
         AstVar* const iterVarp = new AstVar{fl, VVarType::BLOCKTEMP, "i", lhsp->findUInt32DType()};
         iterVarp->funcLocal(inTask);
-        iterVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+        iterVarp->lifetime(m_staticTemps ? VLifetime::STATIC_EXPLICIT
+                                         : VLifetime::AUTOMATIC_EXPLICIT);
         AstCMethodHard* const sizep = new AstCMethodHard{fl, lhsp, VCMethod::DYN_SIZE, nullptr};
         sizep->dtypeSetUInt32();
         AstDynArraySel* const setp = new AstDynArraySel{
@@ -1583,6 +1585,7 @@ class RandomizeVisitor final : public VNVisitor {
         for (AstVar* const varp : VNList<AstVar>{varsp}) {
             if (m_ftaskp) {
                 varp->funcLocal(true);
+                if (m_staticTemps) varp->lifetime(VLifetime::STATIC_EXPLICIT);
             } else {
                 varp->varType(VVarType::MODULETEMP);
                 varp->lifetime(VLifetime::STATIC_EXPLICIT);
@@ -2433,8 +2436,10 @@ class RandomizeVisitor final : public VNVisitor {
     void visit(AstClass* nodep) override {
         VL_RESTORER(m_modp);
         VL_RESTORER(m_randCaseNum);
+        VL_RESTORER(m_staticTemps);
         m_modp = nodep;
         m_randCaseNum = 0;
+        m_staticTemps = false;
         m_solverp->startClass(nodep);
 
         iterateChildren(nodep);
@@ -2847,6 +2852,12 @@ class RandomizeVisitor final : public VNVisitor {
         UINFO(9, "Added `%s` randomization procedure");
         wrapRandomizeCallWithNullGuard(nodep);
         VL_DO_DANGLING(withp->deleteTree(), withp);
+    }
+    // Temporaries of static variable initializers must be static
+    void visit(AstInitialStaticStmt* nodep) override {
+        VL_RESTORER(m_staticTemps);
+        m_staticTemps = true;
+        iterateChildren(nodep);
     }
     void visit(AstConstraint* nodep) override {
         VL_RESTORER(m_constraintp);

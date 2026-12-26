@@ -71,6 +71,15 @@ class Boo extends Bar;
 endclass
 
 module t;
+  function int staticInit();
+    static Bar bar = new;
+    static int res = bar.randomize(one);
+    if (bar.zero != 0) $stop;
+    if (bar.zero.rand_mode() != 1) $stop;
+    if (bar.one.rand_mode() != 1) $stop;
+    return res;
+  endfunction
+
   initial begin
     automatic Boo boo = new;
     automatic Bar bar = boo;
@@ -149,6 +158,8 @@ module t;
       if (qux.baz.four != 30000) ok[2] = 1;
     end
     if (ok != 'b111) $stop;
+
+    if (staticInit() != 1) $stop;
 
     $write("*-* All Finished *-*\n");
     $finish;
