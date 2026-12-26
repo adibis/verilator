@@ -277,4 +277,40 @@
                                        : ... note: In instance 't'
    77 |     b = !s;
       |         ^
+%Error: t/t_math_nonintegral_bad.v:87:20: Operator SEL expects a numeric select position, but it has data type 'class Cls' (IEEE 1800-2023 11.5.1)
+                                        : ... note: In instance 't'
+   87 |     constraint c {v[h] == 1'b1;}
+      |                    ^
+%Error: t/t_math_nonintegral_bad.v:88:23: Operator SEL expects a numeric select position, but it has data type 'bit[2:0]$[0:1]' (IEEE 1800-2023 11.5.1)
+                                        : ... note: In instance 't'
+   88 |     constraint c_ua {v[ua] == 1'b1;}
+      |                       ^
+%Error: t/t_math_nonintegral_bad.v:100:10: Operator SEL expects a numeric select position, but it has data type 'class Cls' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  100 |     b = v[h];
+      |          ^
+%Error: t/t_math_nonintegral_bad.v:101:11: Operator SEL expects a numeric select position, but it has data type 'class Cls' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  101 |     b2 = v[h+:2];
+      |           ^
+%Error: t/t_math_nonintegral_bad.v:102:10: Operator SEL expects a numeric select position, but it has data type 'virtual interface ifc' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  102 |     b = v[vi];
+      |          ^
+%Error: t/t_math_nonintegral_bad.v:103:10: Operator SEL expects a numeric select position, but it has data type 'struct t.us_t' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  103 |     b = v[us];
+      |          ^
+%Error: t/t_math_nonintegral_bad.v:104:10: Operator SEL expects a numeric select position, but it has data type 'int$[$]' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  104 |     b = v[q];
+      |          ^
+%Error: t/t_math_nonintegral_bad.v:105:10: Operator SEL expects a numeric select position, but it has data type 'bit[2:0]$[0:1]' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  105 |     b = v[ua];
+      |          ^
+%Error: t/t_math_nonintegral_bad.v:106:11: Operator SEL expects a numeric select position, but it has data type 'bit[2:0]$[0:1]' (IEEE 1800-2023 11.5.1)
+                                         : ... note: In instance 't'
+  106 |     b2 = v[ua+:2];
+      |           ^
 %Error: Exiting due to

@@ -1452,6 +1452,13 @@ class WidthVisitor final : public VNVisitor {
             userIterateAndNext(nodep->lsbp(), WidthVP{SELF, PRELIM}.p());
             checkCvtUS(nodep->fromp(), false);
             iterateCheckSizedSelf(nodep, "Select LHS", nodep->fromp(), SELF, BOTH);
+            const AstNodeDType* const posDtp = nodep->lsbp()->dtypep();
+            if (!posDtp->basicp() || VN_IS(posDtp->skipRefp(), UnpackArrayDType)) {
+                nodep->v3error(ucfirst(nodep->prettyOperatorName())
+                               << " expects a numeric select position, but it has data type "
+                               << posDtp->prettyDTypeNameQ() << " (IEEE 1800-2023 11.5.1)");
+                return;
+            }
             int width = nodep->widthConst();
             if (width <= 0) {
                 nodep->v3error("Width of bit extract must be positive (IEEE 1800-2023 11.5.1)");
