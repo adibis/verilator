@@ -6,4 +6,10 @@
    17 |   initial void'(Foo::get().randomize(x));
       |                                      ^
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_2.v:25:15: Unsupported: Inline random variable control with 'randomize()' called on complex expressions
+   25 |     void'(s.h.randomize(x));
+      |               ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_randomize_inline_var_ctl_unsup_2.v:26:17: Unsupported: Inline random variable control with 'randomize()' called on complex expressions
+   26 |     void'(vif.h.randomize(x));
+      |                 ^~~~~~~~~
 %Error: Exiting due to

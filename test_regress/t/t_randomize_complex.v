@@ -33,6 +33,9 @@ endclass
 ;
 
 module t;
+  typedef struct {SubClass h;} holder_t;
+  holder_if hif ();
+
   initial begin
     automatic WeNeedToGoDeeper cl_inst = new;
     automatic MyClass cl_inst2 = new;
@@ -50,7 +53,25 @@ module t;
         $stop;
       end
     end
+    begin
+      // A member of an unpacked struct or of a virtual interface as the receiver
+      holder_t s;
+      virtual holder_if vif;
+      s.h = new;
+      vif = hif;
+      vif.h = new;
+      repeat (10) begin
+        if (s.h.randomize() with {field inside {4, 5};} == 0) $stop;
+        if (s.h.field < 4 || s.h.field > 5) $stop;
+        if (vif.h.randomize() with {field inside {6, 7};} == 0) $stop;
+        if (vif.h.field < 6 || vif.h.field > 7) $stop;
+      end
+    end
     $write("*-* All Finished *-*\n");
     $finish;
   end
 endmodule
+
+interface holder_if;
+  SubClass h;
+endinterface

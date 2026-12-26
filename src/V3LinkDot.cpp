@@ -4246,10 +4246,12 @@ class LinkDotResolveVisitor final : public VNVisitor {
         m_ds.init(m_curSymp);
         iterateNull(nodep);
     }
-    const AstNodeDType* getExprDTypep(const AstNodeExpr* selp) {
+    // With classOnly, a member of a struct or interface gives no type, as randomize() with
+    // arguments is supported only on a receiver reached through class handles
+    const AstNodeDType* getExprDTypep(const AstNodeExpr* selp, bool classOnly) {
         while (const AstNodePreSel* const sp = VN_CAST(selp, NodePreSel)) selp = sp->fromp();
         if (const AstMemberRef* const memberRefp = VN_CAST(selp, MemberRef)) {
-            if (const AstNodeDType* dtypep = getExprDTypep(memberRefp->fromp())) {
+            if (const AstNodeDType* dtypep = getExprDTypep(memberRefp->fromp(), classOnly)) {
                 if (m_statep->forPrimary() && isParamedClassRefDType(dtypep)) {
                     // Members are not known until V3Param specializes the class
                     m_ds.m_unresolvedClass = true;
@@ -4265,6 +4267,22 @@ class LinkDotResolveVisitor final : public VNVisitor {
                     if (found) return dtypep->elemDTypep();
                     selp->v3error("Class " << classRefp->prettyNameQ()
                                            << " does not contain field " << selp->prettyNameQ());
+                } else if (const AstNodeUOrStructDType* const structp
+                           = VN_CAST(dtypep, NodeUOrStructDType)) {
+                    if (classOnly) return nullptr;
+                    for (const AstMemberDType* const itemp :
+                         VNList<AstMemberDType>{structp->membersp()}) {
+                        if (itemp->name() == selp->name()) return itemp->subDTypep()->elemDTypep();
+                    }
+                } else if (const AstIfaceRefDType* const ifaceRefp
+                           = VN_CAST(dtypep, IfaceRefDType)) {
+                    if (classOnly) return nullptr;
+                    const VSymEnt* const foundp = m_statep->getNodeSym(ifaceRefp->ifaceViaCellp())
+                                                      ->findIdFlat(selp->name());
+                    if (const AstVar* const varp
+                        = foundp ? VN_CAST(foundp->nodep(), Var) : nullptr) {
+                        return varp->childDTypep()->elemDTypep();
+                    }
                 } else {
                     selp->v3fatalSrc("Member selection on expression of type "
                                      << dtypep->prettyDTypeNameQ()
@@ -5890,7 +5908,7 @@ class LinkDotResolveVisitor final : public VNVisitor {
                     if (const AstNodeVarRef* const varRefp = VN_CAST(nodep->fromp(), NodeVarRef)) {
                         fromDtp = varRefp->varp()->subDTypep();
                     } else {
-                        fromDtp = getExprDTypep(nodep->fromp());
+                        fromDtp = getExprDTypep(nodep->fromp(), nodep->argsp() != nullptr);
                     }
                     if (!fromDtp && !m_ds.m_unresolvedClass) {
                         if (nodep->withp()) {
