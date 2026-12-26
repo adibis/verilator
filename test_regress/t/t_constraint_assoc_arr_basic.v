@@ -247,6 +247,88 @@ class AssocDigitNameTest;
   endfunction
 endclass
 
+// A random key selects an element the array holds, solved with the other random variables
+// (IEEE 1800-2023 18.5.13, 18.6.1); randomize() adds no keys (18.4)
+class RandKeyTest;
+  rand bit [7:0] a[int];
+  rand int k;
+  constraint c {a[k] == 8'd77;}
+  function new();
+    a = '{3: 0, 7: 0, 11: 0};
+  endfunction
+endclass
+
+// Random keys of several widths, each selecting the element holding the wanted value
+class RandKeyWidthTest;
+  rand bit [7:0] a7[bit [6:0]];
+  rand bit [6:0] k7;
+  rand bit [7:0] a16[shortint];
+  rand shortint k16;
+  rand bit [7:0] a31[bit [30:0]];
+  rand bit [30:0] k31;
+  rand bit [7:0] a63[bit [62:0]];
+  rand bit [62:0] k63;
+  rand bit [7:0] a95[bit [94:0]];
+  rand bit [94:0] k95;
+  rand bit [7:0] s[string];
+  bit [7:0] want;
+  string name;  // String key of the element the int key's element equals
+  constraint c {
+    a7[7'd3] == 8'd10;
+    a7[7'd100] == 8'd20;
+    a7[k7] == want;
+    a16[-16'sd2] == 8'd10;
+    a16[16'sd300] == 8'd20;
+    a16[k16] == want;
+    a31[31'd5] == 8'd10;
+    a31[31'h4000_0001] == 8'd20;
+    s["lo"] == 8'd10;
+    s["hi"] == 8'd20;
+    a31[k31] == s[name];
+    a63[63'h4000_0000_0000_0001] == 8'd10;
+    a63[63'd9] == 8'd20;
+    a63[k63] == want;
+    a95[95'h4000_0000_0000_0000_0001] == 8'd10;
+    a95[4] == 8'd20;
+    a95[k95] == want;
+  }
+  function new();
+    a7 = '{7'd3: 0, 7'd100: 0};
+    a16 = '{-16'sd2: 0, 16'sd300: 0};
+    a31 = '{31'd5: 0, 31'h4000_0001: 0};
+    a63 = '{63'h4000_0000_0000_0001: 0, 63'd9: 0};
+    a95 = '{95'h4000_0000_0000_0000_0001: 0, 4: 0};
+    s = '{"lo": 0, "hi": 0};
+  endfunction
+endclass
+
+// An element read by a random key in an if guard
+class RandKeyGuardTest;
+  rand bit [7:0] g[int];
+  rand int k;
+  rand bit flag;
+  constraint c {
+    g[2] == 8'd10;
+    g[4] == 8'd20;
+    if (g[k] == 8'd20) {flag == 1;} else {flag == 0;}
+    flag == 1;
+  }
+  function new();
+    g = '{2: 0, 4: 0};
+  endfunction
+endclass
+
+// A key the array does not hold reads the array's default (IEEE 1800-2023 7.8.6)
+class RandKeyAbsentTest;
+  rand bit [7:0] d[int];
+  rand int k;
+  rand bit [7:0] x;
+  constraint c {d[k] == x;}
+  function new();
+    d = '{1: 0, 2: 0};
+  endfunction
+endclass
+
 module t_constraint_assoc_arr_basic;
 
   constrained_associative_array_basic my_array;
@@ -322,6 +404,69 @@ module t_constraint_assoc_arr_basic;
       success = digit_obj.randomize();
       `checkd(success, 1);
       digit_obj.self_check();
+    end
+
+    begin
+      RandKeyTest key_obj;
+      key_obj = new();
+      repeat (4) begin
+        success = key_obj.randomize();
+        `checkd(success, 1);
+        `checkd(key_obj.a.num(), 3);
+        `checkd(key_obj.a.exists(key_obj.k), 1);
+        `checkd(key_obj.a[key_obj.k], 77);
+      end
+    end
+
+    begin
+      RandKeyWidthTest width_obj;
+      int total;
+      width_obj = new();
+      for (int i = 0; i < 4; ++i) begin
+        width_obj.want = i[0] ? 8'd20 : 8'd10;
+        width_obj.name = i[0] ? "hi" : "lo";
+        success = width_obj.randomize();
+        `checkd(success, 1);
+        `checkd(width_obj.k7, i[0] ? 7'd100 : 7'd3);
+        `checkd(width_obj.k16, i[0] ? 16'sd300 : -16'sd2);
+        `checkd(width_obj.k31, i[0] ? 31'h4000_0001 : 31'd5);
+        `checkd(width_obj.k63, i[0] ? 63'd9 : 63'h4000_0000_0000_0001);
+        `checkd(width_obj.k95 == (i[0] ? 95'd4 : 95'h4000_0000_0000_0000_0001), 1);
+        total = width_obj.a7.num() + width_obj.a16.num() + width_obj.a31.num();
+        total += width_obj.a63.num() + width_obj.a95.num() + width_obj.s.num();
+        `checkd(total, 12);
+      end
+    end
+
+    begin
+      RandKeyGuardTest guard_obj;
+      guard_obj = new();
+      repeat (4) begin
+        success = guard_obj.randomize();
+        `checkd(success, 1);
+        `checkd(guard_obj.k, 4);
+        `checkd(guard_obj.flag, 1);
+      end
+    end
+
+    begin
+      RandKeyAbsentTest absent_obj;
+      absent_obj = new();
+      repeat (8) begin
+        success = absent_obj.randomize();
+        `checkd(success, 1);
+        `checkd(absent_obj.x, absent_obj.d.exists(absent_obj.k) ? absent_obj.d[absent_obj.k] : 0);
+        `checkd(absent_obj.d.num(), 2);
+      end
+      // An inactive key is a state variable
+      absent_obj.k.rand_mode(0);
+      absent_obj.k = 9;
+      repeat (4) begin
+        success = absent_obj.randomize();
+        `checkd(success, 1);
+        `checkd(absent_obj.x, 0);
+        `checkd(absent_obj.d.num(), 2);
+      end
     end
 
     // my_1d_array.debug_display();

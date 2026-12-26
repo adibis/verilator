@@ -1924,6 +1924,16 @@ class ConstraintExprVisitor final : public VNVisitor {
         const bool elemMemberRef = VN_IS(nodep->backp(), MemberRef);
         AstAssocArrayDType* const assocDtp
             = VN_AS(nodep->fromp()->dtypep()->skipRefp(), AssocArrayDType);
+        // A key depending on random variables into a random array of integral elements is solved
+        const bool keyIsRand = keyIsIntegral && nodep->fromp()->user1()
+                               && assocDtp->subDTypep()->skipRefp()->isIntegralOrPacked()
+                               && bitp->exists([](const AstNodeVarRef* const vrefp) {
+                                      return vrefp->varp()->rand().isRandomizable()
+                                             || vrefp->varp()->isStdRandomizeArg();
+                                  });
+        // Unlowered array and key, to read the keys and the default at each solve
+        AstNodeExpr* const arrayp = keyIsRand ? nodep->fromp()->cloneTreePure(false) : nullptr;
+        AstNodeExpr* const keyp = keyIsRand ? bitp->cloneTreePure(false) : nullptr;
         if (VN_IS(assocDtp->subDTypep()->skipRefp(), ClassRefDType)
             && (keyIsString || keyIsPackedString || keyIsIntegral) && !elemMemberRef) {
             VNRelinker relinker;
@@ -1960,7 +1970,18 @@ class ConstraintExprVisitor final : public VNVisitor {
             handle.relink(idxp);
             newp = editSMT(nodep, nodep->fromp(), idxp);
         } else {
-            if (keyIsIntegral) {
+            if (keyIsRand) {
+                // The key in the width of the solver's array index, that of its C++ type
+                VNRelinker handle;
+                AstNodeExpr* idxp = nodep->bitp()->unlinkFrBack(&handle);
+                const int keyWidth = keyDtp->widthTotalBytes() * VL_BYTESIZE;
+                if (idxp->width() < keyWidth) {
+                    idxp = new AstExtend{fl, idxp, keyWidth};
+                    idxp->user1(true);
+                }
+                handle.relink(idxp);
+                newp = editSMT(nodep, nodep->fromp(), idxp);
+            } else if (keyIsIntegral) {
                 const std::string fmt = (m_structSel ? "" : "#x") + keyHexFormat(keyDtp);
                 if (m_nestedAccessp) addStringNamePart(nodep->bitp(), fmt);
                 VNRelinker handle;
@@ -1976,9 +1997,38 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
         }
         if (newp && m_structSel && newp->name() == "(select %s %s)") { newp->name("%s.%s"); }
-        if (!newp || !hoistRandModeOverSelectAndMember(newp, origp)) {
-            VL_DO_DANGLING(origp->deleteTree(), origp);
-        }
+        AstCond* const hoistp = newp ? hoistRandModeOverSelectAndMember(newp, origp) : nullptr;
+        if (!hoistp) VL_DO_DANGLING(origp->deleteTree(), origp);
+        // With the array's rand_mode off, its element keeps the current value read
+        if (keyIsRand) makeAssocKeyRead(hoistp ? hoistp->thenp() : newp, arrayp, keyp);
+    }
+    // Replace the select of an element by a solver key with its read: the element when the
+    // array holds the key, else the array's default (IEEE 1800-2023 7.8.6), as randomize()
+    // adds no keys (18.4)
+    void makeAssocKeyRead(AstNodeExpr* const selectp, AstNodeExpr* const arrayp,
+                          AstNodeExpr* const keyp) {
+        FileLine* const fl = selectp->fileline();
+        const AstAssocArrayDType* const dtypep
+            = VN_AS(arrayp->dtypep()->skipRefp(), AssocArrayDType);
+        // Whether the key is one of the array's keys at the solve
+        AstVar* const heldKeyp
+            = new AstVar{fl, VVarType::BLOCKTEMP, "__VheldKey", dtypep->keyDTypep()};
+        AstNodeExpr* const eqp = new AstEq{fl, keyp, new AstVarRef{fl, heldKeyp, VAccess::READ}};
+        eqp->user1(true);
+        AstVar* const textVarp = newTextVarp(selectp);
+        AstForeach* const foreachp = new AstForeach{
+            fl, new AstForeachHeader{fl, arrayp->cloneTreePure(false), heldKeyp},
+            newTermAppendp(fl, textVarp, VN_AS(iterateSubtreeReturnEdits(eqp), NodeExpr))};
+        AstNodeExpr* const heldp = newTextBuildp(fl, textVarp, "", foreachp,
+                                                 newTextApplyp(fl, textVarp, "bvor", "#b0"));
+        AstCExpr* const defaultp = new AstCExpr{fl, AstCExpr::Pure{}};
+        defaultp->add(arrayp);
+        defaultp->add(".atDefault()");
+        defaultp->dtypeFrom(dtypep->subDTypep());
+        VNRelinker handle;
+        heldp->addNext(selectp->unlinkFrBack(&handle));
+        heldp->addNext(getConstFormat(defaultp));
+        handle.relink(new AstSFormatF{fl, "(ite (= #b1 %s) %s %s)", false, heldp});
     }
     void renameArrayExpr(AstSFormatF* const newp) const {
         if (m_structSel) {
@@ -2060,11 +2110,11 @@ class ConstraintExprVisitor final : public VNVisitor {
         AstClass* const classp = VN_CAST(varp->user2p(), Class);
         return classp && (classp->user2p() == varp || findStaticRandModeVarMember(classp) == varp);
     }
-    // Lift a rand_mode Cond above the (select ...) chain of a frozen array element.
-    bool hoistRandModeOverSelectAndMember(AstSFormatF* newp, AstNodeExpr* origp) {
-        if (m_deferRandModeHoist) return false;
+    // Lift a rand_mode Cond above the (select ...) chain of a frozen array element, returning it
+    AstCond* hoistRandModeOverSelectAndMember(AstSFormatF* newp, AstNodeExpr* origp) {
+        if (m_deferRandModeHoist) return nullptr;
         // Only for selects yielding a non-array element (full chains)
-        if (VN_IS(origp->dtypep()->skipRefp(), UnpackArrayDType)) return false;
+        if (VN_IS(origp->dtypep()->skipRefp(), UnpackArrayDType)) return nullptr;
         // Walk nested "(select %s %s)" frames down to a mode-gating AstCond
         std::vector<AstSFormatF*> frames;
         AstCond* modeCondp = nullptr;
@@ -2080,7 +2130,7 @@ class ConstraintExprVisitor final : public VNVisitor {
             }
             curp = VN_CAST(firstp, SFormatF);
         }
-        if (!modeCondp) return false;
+        if (!modeCondp) return nullptr;
         FileLine* const fl = newp->fileline();
         AstNodeExpr* const modep = modeCondp->condp()->unlinkFrBack();
         AstNodeExpr* activep = modeCondp->thenp()->unlinkFrBack();
@@ -2095,7 +2145,7 @@ class ConstraintExprVisitor final : public VNVisitor {
         hoistp->user1(true);  // Mark as formatted
         newp->replaceWith(hoistp);
         VL_DO_DANGLING(pushDeletep(newp), newp);
-        return true;
+        return hoistp;
     }
     void visit(AstMemberRef* nodep) override {
         // Check if rootVar is globalConstrained
