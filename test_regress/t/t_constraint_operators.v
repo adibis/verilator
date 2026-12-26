@@ -153,7 +153,8 @@ module t;
     p = new;
     v = p.randomize();
     if (v != 1) $stop;
-    if ((p.x % 5) / 2 == (p.b % 99) / 7) $stop;
+    // Signed as in the constraint, as the unsigned b would make it unsigned (IEEE 1800-2023 11.8.1)
+    if (int'((p.x % 5) / 2) == (p.b % 99) / 7) $stop;
     if (p.x * 9 == p.b * 3) $stop;
     if (p.y != 2) $stop;
     if (p.z != -2) $stop;
