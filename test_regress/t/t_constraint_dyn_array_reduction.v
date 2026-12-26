@@ -10,8 +10,8 @@
 `define checkh(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got='h%x exp='h%x\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
-// Test dynamic array reduction methods (xor, sum, and, or, product)
-// without 'with' clause in constraints.
+// Test dynamic and associative array reduction methods (xor, sum, and, or, product)
+// in constraints.
 // Each method is tested in a separate class to avoid conflicting constraints.
 
 module t;
@@ -66,17 +66,39 @@ module t;
     constraint c_prod {result == data.product();}
   endclass
 
+  class AssocSumTest;
+    rand bit [7:0] data[int];
+    rand bit [7:0] result;
+    function new();
+      data[1] = 0;
+      data[5] = 0;
+    endfunction
+    constraint c_sum {result == data.sum();}
+  endclass
+
+  class CountTest;
+    rand bit [7:0] data[];
+    rand bit [7:0] result;
+    function new();
+      data = new[4];
+    endfunction
+    constraint c_size {data.size() == 4;}
+    constraint c_sum {data.sum() == 8'd10;}
+    constraint c_count {result == data.sum() with (8'(1));}
+  endclass
+
   initial begin
     static XorTest t_xor = new();
     static SumTest t_sum = new();
     static AndTest t_and = new();
     static OrTest t_or = new();
     static ProductTest t_prod = new();
+    static AssocSumTest t_asum = new();
+    static CountTest t_count = new();
     int randomize_result;
 
     repeat (10) begin
       bit [7:0] exp;
-      int i;
 
       // Test xor
       randomize_result = t_xor.randomize();
@@ -112,6 +134,19 @@ module t;
       exp = 8'd1;
       foreach (t_prod.data[i]) exp *= t_prod.data[i];
       `checkh(t_prod.result, exp)
+
+      // Test sum of an associative array
+      randomize_result = t_asum.randomize();
+      `checkd(randomize_result, 1);
+      `checkh(t_asum.result, 8'(t_asum.data[1] + t_asum.data[5]))
+
+      // Test sum with an expression of no element
+      randomize_result = t_count.randomize();
+      `checkd(randomize_result, 1);
+      `checkh(t_count.result, 8'd4)
+      exp = 0;
+      foreach (t_count.data[i]) exp += t_count.data[i];
+      `checkh(exp, 8'd10)
     end
     $write("*-* All Finished *-*\n");
     $finish;

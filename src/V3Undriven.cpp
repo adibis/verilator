@@ -841,6 +841,19 @@ class UndrivenVisitor final : public VNVisitorConst {
         // Discover variables used in bit definitions, etc
         iterateChildrenConst(nodep);
     }
+    void visit(AstForeachHeader* nodep) override {
+        // Only a foreach lowered after lint gets here; its loop writes and reads these variables
+        for (AstNode* const elementp : nodep->elementspList()) {
+            AstVar* const varp = VN_CAST(elementp, Var);
+            if (!varp) continue;
+            for (int usr = 1; usr < (m_alwaysCombp ? 3 : 2); ++usr) {
+                UndrivenVarEntry* const entryp = getEntryp(varp, usr);
+                entryp->drivenWhole(varp);
+                entryp->usedWhole(varp);
+            }
+        }
+        iterateChildrenConst(nodep);
+    }
     void visit(AstArraySel* nodep) override { visitArraySel(nodep); }
     void visit(AstSliceSel* nodep) override { visitArraySel(nodep); }
     void visitArraySel(AstNode* const nodep) {

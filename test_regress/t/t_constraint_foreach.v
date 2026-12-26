@@ -37,6 +37,7 @@ begin \
     if (result != prev_result) ok = 1; \
     prev_result = result; \
   end \
+  if (ok != 1) $stop; \
   if (count < min_count) $stop; \
 end
 // verilog_format: on
@@ -191,7 +192,7 @@ class GQ;  // G with a queue
   rand bit b;
 
   function new();
-    cfg_t e;
+    cfg_t e = '{default: 0};
     repeat (6) cfg.push_back(e);
   endfunction
 
@@ -231,6 +232,29 @@ class K;  // foreach over a packed struct, which iterates its bits
   }
 endclass
 
+class L;  // foreach over fixed, associative and 2-D arrays, nested, and inside an array
+  rand bit [3:0] fx[4];
+  rand bit [3:0] am[int];
+  rand bit [3:0] g2[2][3];
+  rand bit [3:0] na[3];
+  rand bit [3:0] nb[2];
+  rand bit [3:0] x;
+  bit [3:0] vals[] = '{3, 5, 9};
+
+  function new();
+    am[2] = 0;
+    am[7] = 0;
+  endfunction
+
+  constraint l {
+    foreach (fx[i]) fx[i] == 4'(i);
+    foreach (am[k]) am[k] == 4'(k);
+    foreach (g2[i, j]) g2[i][j] == 4'(i * 3 + j);
+    foreach (na[i]) foreach (nb[j]) na[i] != nb[j];
+    x inside {vals};
+  }
+endclass
+
 module t;
   initial begin
     automatic C c = new;
@@ -244,6 +268,7 @@ module t;
     automatic GQ gq = new;
     automatic HQ hq = new;
     automatic K k = new;
+    automatic L l = new;
 
     `check_rand(c, c.x, 4 < c.x && c.x < 7);
     `check_rand(d, d.posit, (d.posit ? 4 : -3) < d.x && d.x < (d.posit ? 7 : 0));
@@ -255,6 +280,7 @@ module t;
     end
     foreach (g.cfg[i]) begin
       `check_rand_min_count(g, g.cfg[i].a, 0, 14);
+      if (g.b && (g.cfg[i].c != 1 || g.cfg[i].a != 0)) $stop;
     end
     foreach (h.a[i]) begin
       `check_rand(h, h.a[i], (h.a[i] != h.b));
@@ -269,11 +295,20 @@ module t;
     end
     foreach (gq.cfg[i]) begin
       `check_rand_min_count(gq, gq.cfg[i].a, 0, 14);
+      if (gq.b && (gq.cfg[i].c != 1 || gq.cfg[i].a != 0)) $stop;
     end
     foreach (hq.a[i]) begin
       `check_rand(hq, hq.a[i], (hq.a[i] != hq.b));
     end
     `check_rand(k, k.s, k.s[3] == 1);
+    repeat (4) begin
+      if (l.randomize() != 1) $stop;
+      foreach (l.fx[i]) if (l.fx[i] != 4'(i)) $stop;
+      if (l.am[2] != 2 || l.am[7] != 7) $stop;
+      foreach (l.g2[i, j]) if (l.g2[i][j] != 4'(i * 3 + j)) $stop;
+      foreach (l.na[i]) foreach (l.nb[j]) if (l.na[i] == l.nb[j]) $stop;
+      if (!(l.x inside {3, 5, 9})) $stop;
+    end
     $write("*-* All Finished *-*\n");
     $finish;
   end
