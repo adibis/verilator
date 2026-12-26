@@ -1121,6 +1121,29 @@ class LinkParseVisitor final : public VNVisitor {
         }
     }
     void visit(AstDot* nodep) override {
+        // Randomize the object the operator selects: c ? a.randomize() : b.randomize()
+        // (IEEE 1800-2023 11.4.11, 18.11)
+        if (AstCond* const condp = VN_CAST(nodep->lhsp(), Cond)) {
+            AstNodeExpr* const rhsp = VN_AS(nodep->rhsp(), NodeExpr);
+            const AstWithParse* const withp = VN_CAST(rhsp, WithParse);
+            const AstNodeFTaskRef* const callp
+                = VN_CAST(withp ? withp->funcrefp() : rhsp, NodeFTaskRef);
+            if (callp && callp->name() == "randomize"
+                && (VN_IS(condp->thenp(), ParseRef) || VN_IS(condp->thenp(), Cond))
+                && (VN_IS(condp->elsep(), ParseRef) || VN_IS(condp->elsep(), Cond))) {
+                FileLine* const fl = nodep->fileline();
+                AstNodeExpr* const elsep = new AstDot{fl, false, condp->elsep()->unlinkFrBack(),
+                                                      rhsp->cloneTree(false)};
+                AstNodeExpr* const thenp
+                    = new AstDot{fl, false, condp->thenp()->unlinkFrBack(), rhsp->unlinkFrBack()};
+                AstCond* const newp
+                    = new AstCond{condp->fileline(), condp->condp()->unlinkFrBack(), thenp, elsep};
+                nodep->replaceWith(newp);
+                VL_DO_DANGLING(pushDeletep(nodep), nodep);
+                iterate(newp);
+                return;
+            }
+        }
         cleanFileline(nodep);
         iterateChildren(nodep);
         if (VN_IS(nodep->lhsp(), ParseRef) && nodep->lhsp()->name() == "super"

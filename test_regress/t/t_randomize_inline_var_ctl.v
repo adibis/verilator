@@ -58,6 +58,10 @@ class Baz;
   endfunction
 endclass
 
+class Arr;
+  rand int arr[3];
+endclass
+
 class Qux;
   Baz baz;
 
@@ -71,6 +75,44 @@ class Boo extends Bar;
 endclass
 
 module t;
+  // A conditional operator as the receiver randomizes the object it selects
+  // (IEEE 1800-2023 11.4.11, 18.11)
+  initial begin
+    automatic Bar a = new;
+    automatic Bar b = new;
+    automatic bit sel = 1'b1;
+    automatic logic ok = 1'b0;
+    b.zero = 300;
+    b.one = 400;
+    for (int i = 0; i < 20; i++) begin
+      a.zero = 100;
+      a.one = 200;
+      if ((sel ? a : b).randomize(one) != 1) $stop;
+      if (a.zero != 100) $stop;
+      if (a.one != 200) ok = 1'b1;
+      if (b.zero != 300 || b.one != 400) $stop;
+    end
+    if (!ok) $stop;
+    if (a.zero.rand_mode() != 1 || a.one.rand_mode() != 1) $stop;
+    sel = 1'b0;
+    if ((sel ? a : b).randomize() with {one == 5;} != 1) $stop;
+    if (b.one != 5 || a.zero != 100) $stop;
+    if ((sel ? a : (sel ? a : b)).randomize(zero) with {zero == 6;} != 1) $stop;
+    if (b.zero != 6 || b.one != 5) $stop;
+  end
+
+  // Each arm's call has its own with block, here declaring a loop index
+  initial begin
+    automatic Arr a = new;
+    automatic Arr b = new;
+    automatic bit sel = 1'b0;
+    if ((sel ? a : b).randomize() with {foreach (arr[i]) arr[i] == i + 10;} != 1) $stop;
+    if (b.arr[0] != 10 || b.arr[2] != 12) $stop;
+    sel = 1'b1;
+    if ((sel ? a : b).randomize() with {foreach (arr[i]) arr[i] == i + 20;} != 1) $stop;
+    if (a.arr[1] != 21 || b.arr[1] != 11) $stop;
+  end
+
   initial begin
     automatic Boo boo = new;
     automatic Bar bar = boo;
