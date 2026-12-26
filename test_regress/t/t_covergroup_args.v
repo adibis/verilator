@@ -368,6 +368,18 @@ module t;
     }
   endgroup
 
+  // Sample formals may be ref or const ref, as only output is excluded (IEEE 1800-2023 19.8.1)
+  covergroup cg_sample_refs with function sample (ref bit value, const ref bit [3:0] item);
+    cp_sample_ref: coverpoint value {
+      bins zero = {0};
+      bins one = {1};
+    }
+    cp_sample_const_ref: coverpoint item {
+      bins zero = {0};
+      bins one = {1};
+    }
+  endgroup
+
   covergroup cg_sample_param_class with function sample(
       input ParameterizedCoverageState #(5) first_state,
       input ParameterizedCoverageState #(5) second_state);
@@ -441,6 +453,7 @@ module t;
   cg_interfaces_unqualified cov_interfaces_unqualified;
   cg_null_interface cov_null_interface = new(null);
   cg_sample_inputs cov_sample_inputs = new;
+  cg_sample_refs cov_sample_refs = new;
   cg_sample_param_class cov_sample_param_class = new;
   cg_sample_interfaces cov_sample_interfaces = new;
   PlainClass plain_inst = new;  // Non-covergroup class instance - must not affect covergroup coverage
@@ -629,6 +642,9 @@ module t;
     cov_sample_inputs.sample(ref_value, ref_compare_state);
     ref_value = 1;
     cov_sample_inputs.sample(ref_value, ref_compare_state);
+    cov_sample_refs.sample(ref_value, ref_array[0]);
+    ref_value = 0;
+    cov_sample_refs.sample(ref_value, ref_array[1]);
     cov_sample_param_class.sample(param_ref_state, param_const_ref_state);
     param_ref_state.value = 0;
     param_const_ref_state.value = 0;

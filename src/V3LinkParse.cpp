@@ -1506,8 +1506,9 @@ class LinkParseVisitor final : public VNVisitor {
         // Convert sample args to member variables
         for (AstNode* const argp : nodep->sampleArgspList()) {
             AstVar* const origVarp = VN_AS(argp, Var);
-            if (!origVarp->isInput()) {
-                origVarp->v3error("Covergroup sample formal argument must have input direction "
+            if (origVarp->direction() == VDirection::OUTPUT
+                || origVarp->direction() == VDirection::INOUT) {
+                origVarp->v3error("Covergroup sample formal arguments cannot be output or inout "
                                   "(IEEE 1800-2023 19.8.1).");
                 origVarp->direction(VDirection::INPUT);
             }
@@ -1515,6 +1516,8 @@ class LinkParseVisitor final : public VNVisitor {
             memberp->varType(VVarType::MEMBER);
             memberp->funcLocal(false);
             memberp->direction(VDirection::NONE);
+            // sample() reads its coverpoints in the call, so a value copy matches ref semantics
+            memberp->declDirection(VDirection::INPUT);
             cgClassp->addMembersp(memberp);
         }
 

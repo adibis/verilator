@@ -150,3 +150,7 @@ t.cg_sample_param_class.cp_first.one: 1
 t.cg_sample_param_class.cp_first.zero: 1
 t.cg_sample_param_class.cp_second.one: 1
 t.cg_sample_param_class.cp_second.zero: 1
+t.cg_sample_refs.cp_sample_const_ref.one: 1
+t.cg_sample_refs.cp_sample_const_ref.zero: 1
+t.cg_sample_refs.cp_sample_ref.one: 1
+t.cg_sample_refs.cp_sample_ref.zero: 1

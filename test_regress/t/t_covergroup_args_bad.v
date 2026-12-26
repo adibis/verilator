@@ -23,14 +23,6 @@ module t;
     cp: coverpoint arg;
   endgroup
 
-  covergroup cg_sample_ref with function sample (ref bit arg);
-    cp: coverpoint arg;
-  endgroup
-
-  covergroup cg_sample_const_ref with function sample (const ref bit arg);
-    cp: coverpoint arg;
-  endgroup
-
   covergroup cg_duplicate(bit arg) with function sample (bit arg);
     cp: coverpoint arg;
   endgroup
@@ -39,7 +31,5 @@ module t;
   cg_inout inout_cg = new(value);
   cg_sample_output sample_output_cg = new;
   cg_sample_inout sample_inout_cg = new;
-  cg_sample_ref sample_ref_cg = new;
-  cg_sample_const_ref sample_const_ref_cg = new;
   cg_duplicate duplicate_cg = new(value);
 endmodule
