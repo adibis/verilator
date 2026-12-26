@@ -47,6 +47,29 @@ module t;
       .*
   );
 
+  // A sequence operator of booleans matches on one tick, as the equal boolean, so the attempts
+  // at 60 and 70 match at 63 and 74, after a tick where the guard of throughout is false
+  // (IEEE 1800-2023 16.9.9), and the attempts at 80 match at 81.
+  int fail_one_tick = 0;
+  assert property (@(posedge clk) cyc == 60 |-> ##[1:3] ((cyc != 62) throughout (cyc == 63)))
+  else fail_one_tick++;
+  assert property (@(posedge clk) cyc == 70 |-> ##[1:$] ((cyc != 72) throughout (cyc == 74)))
+  else fail_one_tick++;
+  assert property (@(posedge clk) cyc == 80 |-> ##[1:2] (((cyc == 81) ##1 1'b1) or(cyc == 81)))
+  else fail_one_tick++;
+  assert property (@(posedge clk) cyc == 80 |-> ##[1:2] ((cyc == 81) or((cyc == 81) ##1 1'b1)))
+  else fail_one_tick++;
+  assert property (@(posedge clk) cyc == 80 |-> ##[1:2] ((cyc == 81) and(cyc == 81)))
+  else fail_one_tick++;
+  final `checkd(fail_one_tick, 0);
+
+  // Each match of an antecedent starts the consequent (IEEE 1800-2023 16.12.7): the antecedent
+  // from 90 matches at 91 and 92, and the consequent fails at 92.
+  int fail_one_tick_antecedent = 0;
+  assert property (@(posedge clk) cyc == 90 ##[1:2] ((cyc >= 91) or(cyc >= 91)) |-> cyc == 91)
+  else fail_one_tick_antecedent++;
+  final `checkd(fail_one_tick_antecedent, 1);
+
   always @(negedge clk) begin
     // The last start is sampled at 666, expires at 967, and drains at 968.
     if (cyc == 968) begin

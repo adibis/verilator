@@ -53,6 +53,27 @@ module t (
   cp_named :
   cover property (pr) n_named++;
 
+  // '(w throughout w) within w' matches as w does, on one tick
+  // (IEEE 1800-2023 16.9.9, 16.9.10). With w at cycles 3, 4 and 6, only the attempt at 3
+  // matches, at 4 and at 6, and a cover property counts it once (IEEE 1800-2023 16.14.3).
+  wire w = cyc == 3 || cyc == 4 || cyc == 6;
+  int n_one_tick = 0;
+  cover property (w [* 2] ##[0:2] ((w throughout w) within w)) n_one_tick++;
+  final `checkd(n_one_tick, 1);
+
+  // 'or' and ##0 of booleans also match on one tick: the attempt at 10 matches at 11 and 12.
+  wire x = cyc == 10;
+  wire v = cyc == 11 || cyc == 12;
+  int n_one_tick_or = 0;
+  cover property (x ##[1:2] ((v or v) ##0 v)) n_one_tick_or++;
+  final `checkd(n_one_tick_or, 1);
+
+  // In an operand of 'and' the attempt at 20 matches once, at 20 (IEEE 1800-2023 16.9.5).
+  wire y = cyc == 20;
+  int n_one_tick_and = 0;
+  cover property (y and(y ##[0:1] (y throughout y))) n_one_tick_and++;
+  final `checkd(n_one_tick_and, 1);
+
   always @(posedge clk) begin
     cyc <= cyc + 1;
     crc <= {crc[62:0], crc[63] ^ crc[2] ^ crc[1] ^ crc[0]};

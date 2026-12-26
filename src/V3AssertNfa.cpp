@@ -590,16 +590,47 @@ class SvaNfaBuilder final {
         return ringVtxp;
     }
 
+    // The boolean equal to a sequence of ##0, 'or', throughout and within of booleans, which
+    // matches on one tick, or nullptr: over one tick ##0, throughout and within need both
+    // operands and 'or' either (IEEE 1800-2023 16.7, 16.9.7, 16.9.9, 16.9.10)
+    static AstNodeExpr* newSingleTickBool(AstNodeExpr* nodep) {
+        if (!nodep->isMultiCycleSva()) return nodep->cloneTreePure(false);
+        AstNodeExpr* lhsp;
+        AstNodeExpr* rhsp;
+        if (const AstSExpr* const sexprp = VN_CAST(nodep, SExpr)) {
+            const AstDelay* const delayp = VN_CAST(sexprp->delayp(), Delay);
+            if (!sexprp->preExprp() || !delayp || !delayp->isCycleDelay() || delayp->isRangeDelay()
+                || getConstUInt(delayp->lhsp())) {
+                return nullptr;
+            }
+            lhsp = sexprp->preExprp();
+            rhsp = sexprp->exprp();
+        } else if (VN_IS(nodep, SOr) || VN_IS(nodep, SThroughout) || VN_IS(nodep, SWithin)) {
+            lhsp = VN_AS(nodep, NodeBiop)->lhsp();
+            rhsp = VN_AS(nodep, NodeBiop)->rhsp();
+        } else {
+            return nullptr;
+        }
+        AstNodeExpr* const lhsBoolp = newSingleTickBool(lhsp);
+        if (!lhsBoolp) return nullptr;
+        AstNodeExpr* const rhsBoolp = newSingleTickBool(rhsp);
+        if (!rhsBoolp) {
+            VL_DO_DANGLING(lhsBoolp->deleteTree(), lhsBoolp);
+            return nullptr;
+        }
+        if (VN_IS(nodep, SOr)) return new AstLogOr{nodep->fileline(), lhsBoolp, rhsBoolp};
+        return new AstLogAnd{nodep->fileline(), lhsBoolp, rhsBoolp};
+    }
+
     // Build NFA for an SExpr. finalCond = RHS (not yet added as a vertex).
     // isTopLevelStep: marks outermost required boolean check as rejectOnFail.
-    // Apply a range delay `##[M:N]` to currentp. Returns true on success. On
-    // failure, emits a diagnostic and returns false.
-    bool applyRangeDelay(AstSExpr* sexprp, SvaStateVertex*& currentp,
+    // Apply a range delay `##[M:N]` with right operand rhsExprp to currentp. Returns true on
+    // success. On failure, emits a diagnostic and returns false.
+    bool applyRangeDelay(AstSExpr* sexprp, AstNodeExpr* rhsExprp, SvaStateVertex*& currentp,
                          std::vector<SvaStateVertex*>& midSources,
                          RangeDelayRejectInfo* rangeRejectInfop = nullptr) {
         FileLine* const flp = sexprp->fileline();
         AstDelay* const delayp = VN_AS(sexprp->delayp(), Delay);
-        AstNodeExpr* const rhsExprp = sexprp->exprp();
         const unsigned minDelay = getConstUInt(delayp->lhsp());
         if (delayp->isUnbounded()) {
             // `##[M:$]`: wait M cycles, then retain every matured attempt in a
@@ -693,7 +724,7 @@ class SvaNfaBuilder final {
         AstDelay* const delayp = VN_CAST(sexprp->delayp(), Delay);
         if (!delayp || !delayp->isCycleDelay()) return BuildResult::fail();
 
-        AstNodeExpr* const exprp = sexprp->exprp();
+        AstNodeExpr* exprp = sexprp->exprp();
 
         // Handle LHS (preExpr)
         SvaStateVertex* currentp = entryVtxp;
@@ -723,8 +754,14 @@ class SvaNfaBuilder final {
         RangeDelayRejectInfo rangeRejectInfo;
         const bool addRangeReject = isTopLevelStep && !m_inUnboundedScope;
         if (delayp->isRangeDelay()) {
-            if (!applyRangeDelay(sexprp, currentp, rangeMidSources,
+            // Where the first match ends the attempt, an operand matching on one tick is lowered
+            // as its boolean
+            if (isTopLevelStep && !m_isCoverSeq && exprp->isMultiCycleSva()) {
+                if (AstNodeExpr* const boolp = newSingleTickBool(exprp)) exprp = boolp;
+            }
+            if (!applyRangeDelay(sexprp, exprp, currentp, rangeMidSources,
                                  addRangeReject ? &rangeRejectInfo : nullptr)) {
+                freeUnlinkedCondp(exprp);
                 return BuildResult::failWithError();
             }
         } else {
