@@ -3889,7 +3889,7 @@ class SolverSmtLowering final : public V3SolverLowering {
 
     // Add write_var calls for each array element after resizing it with array-size constraint
     void addArrayElemRefresh(FileLine* const fl, AstVar* const arrVarp, AstFunc* const randomizep,
-                             AstVar* const genp) {
+                             AstVar* const genp, const bool withMode = true) {
         AstNodeModule* const genModp = VN_AS(genp->user2p(), NodeModule);
         // Array elements of class data type are passed to the solver as separate
         // variables, so passing the original array variable is redundant, because it
@@ -3921,7 +3921,7 @@ class SolverSmtLowering final : public V3SolverLowering {
         methodp->addPinsp(varnamep);
         methodp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, unpackedDims});
         const RandomizeMode rmode = {.asUQuad = arrVarp->user1()};
-        if (rmode.usesMode) {
+        if (rmode.usesMode && withMode) {
             methodp->addPinsp(new AstConst{fl, AstConst::Unsized64{}, rmode.index});
         }
 
@@ -4511,7 +4511,10 @@ public:
                     randomizeFuncp->addStmtsp(sizeMethodp->makeStmt());
                 }
 
-                addArrayElemRefresh(fl, arrVarp, randomizeFuncp, localGenp);
+                // A static array registers without its rand_mode index: the class generator
+                // copy lacks its static mark, so the index would read this object's modes
+                addArrayElemRefresh(fl, arrVarp, randomizeFuncp, localGenp,
+                                    !arrVarp->lifetime().isStatic());
             }
 
             expandUniqueElementList(capturedClonep->declsp());

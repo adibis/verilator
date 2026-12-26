@@ -61,6 +61,17 @@ class SizedOther;
   }
 endclass
 
+class StaticDistinct;
+  static rand bit [4:0] s[];
+  rand bit [2:0] w;
+  constraint c_size {s.size() == 3;}
+  function int solve_distinct();
+    s.rand_mode(1);
+    w.rand_mode(0);
+    return randomize() with {unique {s};};
+  endfunction
+endclass
+
 module t;
   initial begin
     automatic Packet pkt = new;
@@ -159,6 +170,17 @@ module t;
       ok = obj.randomize() with {q.size() == 4;};
       `checkh(ok, 0)
       `checkh(obj.q.size(), 3)
+    end
+
+    // A static array with rand_mode on is solved while an object variable is off
+    begin
+      automatic StaticDistinct obj = new;
+      ok = obj.solve_distinct();
+      `checkh(ok, 1)
+      `checkh(StaticDistinct::s.size(), 3)
+      `checkh(StaticDistinct::s[0] != StaticDistinct::s[1], 1)
+      `checkh(StaticDistinct::s[0] != StaticDistinct::s[2], 1)
+      `checkh(StaticDistinct::s[1] != StaticDistinct::s[2], 1)
     end
 
     $write("*-* All Finished *-*\n");
