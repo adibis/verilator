@@ -40,4 +40,11 @@ module t (
   cover sequence ((a [*1:2]) ##[1:258] b);
   cover sequence ((a [*1:2]) ##[1:3] b);
 
+  // Sequence operands of 'or' of one length, followed by a later step, entered by merged
+  // threads, or as an operand.
+  cover sequence ((a ##1 b) or(b ##1 c));
+  cover sequence (((a ##1 b) or(a ##2 b)) ##1 c);
+  cover sequence ((a [* 1: 2]) ##1 ((b ##1 c) or(b ##2 c)));
+  cover sequence (((a ##1 b) or(a ##2 b)) and c);
+
 endmodule

@@ -975,9 +975,18 @@ class SvaNfaBuilder final {
             [](const AstNodeExpr* np) { return np->isMultiCycleSva() || VN_IS(np, Implication); });
     }
 
+    // True if two threads can reach vtxp on one tick, as a vertex before it joins paths
+    static bool threadsMayJoin(const SvaStateVertex* vtxp) {
+        if (vtxp->inEdges().size() > 1) return true;
+        for (const V3GraphEdge& edger : vtxp->inEdges()) {
+            if (threadsMayJoin(static_cast<const SvaTransEdge&>(edger).fromVtxp())) return true;
+        }
+        return false;
+    }
+
     // Build merge vertex for SOr / LogOr: both branches feed into one vertex.
     BuildResult buildOrMerge(AstNodeExpr* lhsp, AstNodeExpr* rhsp, SvaStateVertex* entryVtxp,
-                             FileLine* flp, bool wantBoolLeaf) {
+                             FileLine* flp, bool wantBoolLeaf, bool isTopLevelStep) {
         // A disjunction operand of a body disjunction is a body leaf too, e.g. x || y || z
         VL_RESTORER(m_wantBoolLeaf);
         m_wantBoolLeaf = wantBoolLeaf;
@@ -988,18 +997,24 @@ class SvaNfaBuilder final {
             freeUnlinkedCondp(rhs.finalCondp);
             return BuildResult::fail(lhs.errorEmitted || rhs.errorEmitted);
         }  // LCOV_EXCL_STOP
-        // IEEE 1800-2023 16.14.3: a cover sequence counts every end-of-match. A
-        // sequence operand of 'or' can end more than once, but only its final
-        // end reaches the merge vertex below, so reject sequence operands rather
-        // than under-count. Plain boolean disjunction has one end per cycle and
-        // is handled by the OR-fold.
+        // IEEE 1800-2023 16.14.3: a cover sequence counts every end-of-match. Plain boolean
+        // disjunction has one end per cycle and is handled by the OR-fold. Sequence operands of
+        // two fixed lengths cannot both end an attempt on one tick, so the merge vertex below
+        // counts their union where the 'or' ends the sequence and one thread of each attempt
+        // enters it. Other sequence operands are rejected rather than miscounted, as only their
+        // final end reaches the merge vertex.
         const bool booleanOnly = lhs.termVertexp == entryVtxp && lhs.finalCondp
                                  && rhs.termVertexp == entryVtxp && rhs.finalCondp;
         if (m_isCoverSeq && !booleanOnly) {
-            warnEndpointUnsupported(flp, "a sequence operand of 'or'");
-            freeUnlinkedCondp(lhs.finalCondp);
-            freeUnlinkedCondp(rhs.finalCondp);
-            return BuildResult::failWithError();
+            const int lhsLen = fixedLength(lhsp);
+            const int rhsLen = fixedLength(rhsp);
+            if (m_isSeqEvent || lhsLen < 0 || rhsLen < 0 || lhsLen == rhsLen || !isTopLevelStep
+                || m_inSequencePrefix || threadsMayJoin(entryVtxp)) {
+                warnEndpointUnsupported(flp, "a sequence operand of 'or'");
+                freeUnlinkedCondp(lhs.finalCondp);
+                freeUnlinkedCondp(rhs.finalCondp);
+                return BuildResult::failWithError();
+            }
         }
         if (booleanOnly && wantBoolLeaf) {
             if (isPlainBoolean(lhs.finalCondp) && isPlainBoolean(rhs.finalCondp)) {
@@ -1651,12 +1666,12 @@ public:
             return buildThroughout(throughoutp, entryVtxp, isTopLevelStep, wantBoolLeaf);
         }
         if (AstSOr* const orp = VN_CAST(nodep, SOr)) {
-            return buildOrMerge(orp->lhsp(), orp->rhsp(), entryVtxp, orp->fileline(),
-                                wantBoolLeaf);
+            return buildOrMerge(orp->lhsp(), orp->rhsp(), entryVtxp, orp->fileline(), wantBoolLeaf,
+                                isTopLevelStep);
         }
         if (AstLogOr* const orp = VN_CAST(nodep, LogOr)) {
-            return buildOrMerge(orp->lhsp(), orp->rhsp(), entryVtxp, orp->fileline(),
-                                wantBoolLeaf);
+            return buildOrMerge(orp->lhsp(), orp->rhsp(), entryVtxp, orp->fileline(), wantBoolLeaf,
+                                isTopLevelStep);
         }
         if (AstSAnd* const andp = VN_CAST(nodep, SAnd)) {
             return buildAndCombiner(andp->lhsp(), andp->rhsp(), entryVtxp, andp->fileline(),

@@ -33,4 +33,16 @@
 %Warning-COVERIGN: t/t_cover_sequence_unsup.v:41:30: Ignoring unsupported: cover sequence with this ranged cycle delay
    41 |   cover sequence ((a [*1:2]) ##[1:3] b);
       |                              ^~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:45:29: Ignoring unsupported: cover sequence with a sequence operand of 'or'
+   45 |   cover sequence ((a ##1 b) or(b ##1 c));
+      |                             ^~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:46:30: Ignoring unsupported: cover sequence with a sequence operand of 'or'
+   46 |   cover sequence (((a ##1 b) or(a ##2 b)) ##1 c);
+      |                              ^~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:47:47: Ignoring unsupported: cover sequence with a sequence operand of 'or'
+   47 |   cover sequence ((a [* 1: 2]) ##1 ((b ##1 c) or(b ##2 c)));
+      |                                               ^~
+%Warning-COVERIGN: t/t_cover_sequence_unsup.v:48:30: Ignoring unsupported: cover sequence with a sequence operand of 'or'
+   48 |   cover sequence (((a ##1 b) or(a ##2 b)) and c);
+      |                              ^~
 %Error: Exiting due to

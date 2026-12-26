@@ -112,6 +112,27 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // 'or' matches on the union of its operands' matches (IEEE 1800-2023 16.9.7). With oa at 50
+  // and 52 and ob at 51 to 53, the attempt at 50 matches at 51 and 52 and the one at 52 at 53,
+  // each also at its start for 'oa or (oa ##1 ob)'. Entered at 52 after the attempt at 51, the
+  // 'or' matches at 53, and a guard false at 52 leaves the match at 51.
+  wire oa = cyc == 50 || cyc == 52;
+  wire ob = cyc >= 51 && cyc <= 53;
+  int hit_or_seq = 0;
+  int hit_or_bool_seq = 0;
+  int hit_or_after = 0;
+  int hit_or_throughout = 0;
+  cover sequence ((oa ##1 ob) or(oa ##2 ob)) hit_or_seq++;
+  cover sequence (oa or(oa ##1 ob)) hit_or_bool_seq++;
+  cover sequence ((cyc == 51) ##1 ((oa ##1 ob) or(oa ##2 ob))) hit_or_after++;
+  cover sequence ((cyc != 52) throughout ((oa ##1 ob) or(oa ##2 ob))) hit_or_throughout++;
+  final begin
+    `checkd(hit_or_seq, 3);
+    `checkd(hit_or_bool_seq, 4);
+    `checkd(hit_or_after, 1);
+    `checkd(hit_or_throughout, 1);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);
