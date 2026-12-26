@@ -1547,6 +1547,21 @@ class LinkParseVisitor final : public VNVisitor {
                 m_coverpoints.emplace(coverpointName(pointp), pointp);
             }
         }
+        // A cross item naming no coverpoint is a variable, which the cross covers as if by
+        // 'coverpoint V;' (IEEE 1800-2023 19.6)
+        for (AstNode* const declp : newFuncp->declspList()) {
+            const AstCoverCross* const crossp = VN_CAST(declp, CoverCross);
+            if (!crossp) continue;
+            for (const AstNode* const itemp : crossp->itemspList()) {
+                const AstCoverpointRef* const refp = VN_AS(itemp, CoverpointRef);
+                if (refp->exprp() || m_coverpoints.count(refp->name())) continue;
+                FileLine* const fl = refp->fileline();
+                AstCoverpoint* const pointp
+                    = new AstCoverpoint{fl, refp->name(), new AstParseRef{fl, refp->name()}};
+                declp->addHereThisAsNext(pointp);
+                m_coverpoints.emplace(refp->name(), pointp);
+            }
+        }
         nodep->replaceWith(cgClassp);
         VL_DO_DANGLING(nodep->deleteTree(), nodep);
         iterate(cgClassp);
@@ -1739,7 +1754,7 @@ class LinkParseVisitor final : public VNVisitor {
         if (nodep->selectp()) {
             // The candidate value of each cross item, of its coverpoint's type (IEEE 1800-2023
             // 19.6.1.3).  The standard names them, so they hide others in the filter without a
-            // warning.  A cross of an item that is not a coverpoint is unsupported (V3Covergroup).
+            // warning.  A cross of a hierarchical item is unsupported (V3Covergroup).
             FileLine* const fl = nodep->fileline();
             FileLine* const flNoWarn = new FileLine{fl};
             flNoWarn->modifyWarnOff(V3ErrorCode::UNUSEDSIGNAL, true);

@@ -67,6 +67,17 @@ module t (
     \cross.ref : cross cp_a, cp_b{bins entire = \cross.ref ;}
   endgroup
 
+  // A cross item naming no coverpoint is a variable, which the cross covers as if by
+  // 'coverpoint V;' (IEEE 1800-2023 19.6); two crosses of it share that coverpoint
+  covergroup cg_vars with function sample (bit [1:0] a, bit b, bit c);
+    cp_a: coverpoint a {
+      bins low = {[0 : 1]};
+      bins high = {[2 : 3]};
+    }
+    abc: cross cp_a, b, c;
+    bc: cross b, c;
+  endgroup
+
   covergroup cg_overlap with function sample (bit [1:0] a, bit b);
     cp_a: coverpoint a {
       bins low = {[0 : 1]};
@@ -164,6 +175,7 @@ module t (
   cg_order order_cov = new;
   cg_auto auto_cov = new;
   cg_static_cross static_cov = new;
+  cg_vars vars_cov = new;
   cg_overlap overlap_cov = new;
   cg_wide wide_cov = new;
   cg_empty empty_cov = new;
@@ -176,6 +188,7 @@ module t (
       order_cov.sample(2'(cyc / 2), 1'(cyc), cyc < 6 && 1'(cyc));
       auto_cov.sample(2'(cyc / 2), 1'(cyc), cyc < 6 && 1'(cyc));
       static_cov.sample(1'(cyc / 2), 1'(cyc), cyc < 4);
+      vars_cov.sample(2'(cyc / 2), 1'(cyc), 1'(cyc / 4));
       overlap_cov.sample(2'(cyc / 2), 1'(cyc));
       empty_cov.sample(2'(cyc / 2), 1'(cyc));
       trans_cov.sample(1'(cyc), 1'(cyc / 2));
@@ -200,6 +213,8 @@ module t (
       `checkr(order_cov.get_inst_coverage(), 100.0);
       `checkr(auto_cov.get_inst_coverage(), 100.0);
       `checkr(static_cov.get_inst_coverage(), 100.0);
+      // Of the 8 tuples of abc, 4 are hit
+      `checkr(vars_cov.get_inst_coverage(), (100.0 + 100.0 + 100.0 + 50.0 + 100.0) / 5);
       `checkr(overlap_cov.get_inst_coverage(), 100.0);
       `checkr(wide_cov.get_inst_coverage(), 100.0);
       `checkr(empty_cov.get_inst_coverage(), 100.0);

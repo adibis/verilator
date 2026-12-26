@@ -100,21 +100,17 @@ module t (
     `checkp(no_bins.unweighted.get_inst_coverage(), "100.00");
   end
 
-`ifdef VERILATOR
-  // A cross of a variable, so of an implicit coverpoint, which Verilator ignores, has no bins
-  covergroup cg_ignored with function sample (bit v, bit w);
+  // A cross of a variable covers it as if by 'coverpoint V;' (IEEE 1800-2023 19.6)
+  covergroup cg_implicit with function sample (bit v, bit w);
     cp: coverpoint v;
-    // verilator lint_off COVERIGN
     x: cross cp, w;
-    // verilator lint_on COVERIGN
   endgroup
-  cg_ignored ignored = new;
+  cg_implicit implicit = new;
   initial begin
-    ignored.sample(0, 0);
-    `checkp(ignored.cp.get_inst_coverage(), "50.00");
-    `checkp(ignored.x.get_inst_coverage(), "0.00");
+    implicit.sample(0, 0);
+    `checkp(implicit.cp.get_inst_coverage(), "50.00");
+    `checkp(implicit.x.get_inst_coverage(), "25.00");
   end
-`endif
 
   // A covergroup embedded in a class (IEEE 1800-2023 19.4), from outside and inside it
   class Cls;

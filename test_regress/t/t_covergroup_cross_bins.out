@@ -69,6 +69,24 @@ t.cg_transition.cp_b.auto_1: 4
 t.cg_transition.cx.combined [cross]: 6
 t.cg_transition.cx.forbidden [illegal,cross]: 0
 t.cg_transition.cx.ignored [ignore,cross]: 4
+t.cg_vars.abc.<high,auto_0,auto_0> [cross]: 0
+t.cg_vars.abc.<high,auto_0,auto_1> [cross]: 2
+t.cg_vars.abc.<high,auto_1,auto_0> [cross]: 0
+t.cg_vars.abc.<high,auto_1,auto_1> [cross]: 2
+t.cg_vars.abc.<low,auto_0,auto_0> [cross]: 2
+t.cg_vars.abc.<low,auto_0,auto_1> [cross]: 0
+t.cg_vars.abc.<low,auto_1,auto_0> [cross]: 2
+t.cg_vars.abc.<low,auto_1,auto_1> [cross]: 0
+t.cg_vars.b.auto_0: 4
+t.cg_vars.b.auto_1: 4
+t.cg_vars.bc.<auto_0,auto_0> [cross]: 2
+t.cg_vars.bc.<auto_0,auto_1> [cross]: 2
+t.cg_vars.bc.<auto_1,auto_0> [cross]: 2
+t.cg_vars.bc.<auto_1,auto_1> [cross]: 2
+t.cg_vars.c.auto_0: 4
+t.cg_vars.c.auto_1: 4
+t.cg_vars.cp_a.high: 4
+t.cg_vars.cp_a.low: 4
 t.cg_wide.cp_a.values[0]: 2
 t.cg_wide.cp_a.values[10]: 2
 t.cg_wide.cp_a.values[11]: 2

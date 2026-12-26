@@ -342,8 +342,6 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     V3UniqueNames m_seqposNames{"__Vseqpos"};
     VDouble0 m_statTransitionTables;  // Statistic tracking
     std::vector<AstNodeExpr*> m_detachedValues;  // Array-bin values m_cpBins refers to
-    std::set<AstCoverCross*>
-        m_droppedCrosses;  // Crosses with a bare-variable item: drop (COVERIGN)
     std::map<uint32_t, AstCoverpointDType*> m_cpDTypes;  // Hit-list bound -> interned dtype
     using CrossShape = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint64_t, bool>;
     std::map<CrossShape, AstCoverCrossDType*> m_cxDTypes;
@@ -522,7 +520,6 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         m_runtimePoints.clear();
         m_runtimeCrosses.clear();
         m_excludedVars.clear();
-        m_droppedCrosses.clear();
         m_cgInstVarp = nullptr;
         m_cgTypeWeight = 1;
         m_cgMergeInstances = false;
@@ -530,19 +527,15 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 
         lowerCovergroupOptions();
 
-        // Scan every cross item to record the coverpoints it references (the cross dimensions)
-        // and to flag any cross naming a bare variable -- a would-be implicit coverpoint, which
-        // Verilator does not synthesize.  An unresolvable item drops only that one cross (with a
-        // COVERIGN in generateCrossCode), leaving the rest of the covergroup intact.
+        // Scan every cross item to record the coverpoints it references (the cross dimensions);
+        // V3LinkParse gave a coverpoint to each item that names a variable
         for (AstCoverCross* crossp : m_coverCrosses) {
             for (AstNode* const itemp : crossp->itemspList()) {
                 const AstCoverpointRef* const refp = VN_AS(itemp, CoverpointRef);
                 if (refp->exprp()) continue;  // hierarchical ref: dropped in generateCrossCode
-                if (m_coverpointMap.find(refp->name()) == m_coverpointMap.end()) {
-                    m_droppedCrosses.insert(crossp);  // bare variable: drop this cross only
-                } else {
-                    m_crossedCpNames.insert(refp->name());
-                }
+                UASSERT_OBJ(m_coverpointMap.count(refp->name()), refp,
+                            "Cross item names no coverpoint");
+                m_crossedCpNames.insert(refp->name());
             }
         }
 
@@ -563,7 +556,6 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             pending.push_back(cpp);
         }
         for (AstCoverCross* const crossp : m_coverCrosses) {
-            if (m_droppedCrosses.count(crossp)) continue;
             for (AstNode* const itemp : crossp->itemspList()) {
                 const AstCoverpointRef* const refp = VN_AS(itemp, CoverpointRef);
                 if (refp->exprp()) continue;
@@ -3994,10 +3986,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 
         // Non-standard hierarchical/dotted cross item (e.g. 'cross a.b'): an implicit coverpoint
         // over the referenced expression (carried in refp->exprp()).  The grammar already warned
-        // NONSTD; implicit coverpoints are not yet implemented, so generate no sampling code for
-        // this cross.  When support is added the implicit coverpoint should be synthesized
-        // upstream (V3LinkParse) as a real AstCoverpoint so it flows through the normal coverpoint
-        // path - by here coverpoint lowering has already run.
+        // NONSTD; unlike that of a variable, V3LinkParse does not synthesize this coverpoint, so
+        // generate no sampling code for this cross.
         for (AstNode* const itemp : crossp->itemspList()) {
             const AstCoverpointRef* const refp = VN_AS(itemp, CoverpointRef);
             if (refp->exprp()) {
@@ -4007,25 +3997,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             }
         }
 
-        // A cross naming a bare variable (implicit coverpoint, which Verilator does not
-        // synthesize) is dropped entirely with a COVERIGN warning -- it produces no coverage
-        // either way -- but only this cross is dropped; its sibling crosses are still generated
-        // and the real coverpoints it referenced remain as independent coverpoints.
-        if (m_droppedCrosses.count(crossp)) {
-            for (AstNode* const itemp : crossp->itemspList()) {
-                const AstCoverpointRef* const refp = VN_AS(itemp, CoverpointRef);
-                if (m_coverpointMap.find(refp->name()) == m_coverpointMap.end()) {
-                    refp->v3warn(COVERIGN, "Unsupported: cross of "
-                                               << refp->prettyNameQ()
-                                               << " which is not a coverpoint (implicit "
-                                                  "coverpoint)");
-                    break;
-                }
-            }
-            return nullptr;
-        }
-
-        // Every cross that isn't dropped routes through a VlCoverCross member.
+        // Every other cross routes through a VlCoverCross member.
         return generateCross(crossp);
     }
 
