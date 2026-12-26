@@ -1,0 +1,8 @@
+%Error-UNSUPPORTED: t/t_constraint_dist_index_unsup.v:16:30: Unsupported: Multiple expressions inside indices of complex expression in constraint
+   16 |   constraint c {self().items["k"].x dist {[10 : 20] := 1};}
+      |                              ^~~
+                    t/t_constraint_dist_index_unsup.v:16:30: ... Location of second expression
+   16 |   constraint c {self().items["k"].x dist {[10 : 20] := 1};}
+      |                              ^~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error: Exiting due to

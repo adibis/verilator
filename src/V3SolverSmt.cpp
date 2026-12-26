@@ -187,6 +187,7 @@ class ConstraintExprVisitor final : public VNVisitor {
     std::set<std::string>* m_constraintVarsp = nullptr;
 
     class NestedAccessPath final {
+        VNDeleter& m_deleter;  // Deleter of the visitor lowering the constraint
         AstMemberRef* m_topNestedArrayMemberRefp
             = nullptr;  // Top node of nested array/member access
         AstSFormatF* m_nestedNameFormatTopp = nullptr;  // Top node of variable's name format
@@ -258,12 +259,16 @@ class ConstraintExprVisitor final : public VNVisitor {
             VL_DO_DANGLING(m_topNestedArrayMemberRefp->deleteTree(), m_topNestedArrayMemberRefp);
         }
 
-        NestedAccessPath(AstMemberRef* topMemberRefp, AstNode** pointerToFirstExprp)
-            : m_topNestedArrayMemberRefp{topMemberRefp}
+        NestedAccessPath(VNDeleter& deleter, AstMemberRef* topMemberRefp,
+                         AstNode** pointerToFirstExprp)
+            : m_deleter{deleter}
+            , m_topNestedArrayMemberRefp{topMemberRefp}
             , m_firstExpressionInsideIndexPointerp{pointerToFirstExprp} {}
         ~NestedAccessPath() {
             if (m_nestedNameFormatp) {
-                VL_DO_CLEAR(m_nestedNameFormatTopp->deleteTree(),
+                // A name part may be the first expression inside an index, which the rest of
+                // the constraint still reports, so the parts are deleted with the visitor
+                VL_DO_CLEAR(m_deleter.pushDeletep(m_nestedNameFormatTopp),
                             m_nestedNameFormatTopp = nullptr);
                 m_nestedNameFormatp = nullptr;
             }
@@ -2122,7 +2127,7 @@ class ConstraintExprVisitor final : public VNVisitor {
                     const bool isSimple
                         = nodep->fromp() == rootNodep && VN_IS(arraySelp->fromp(), VarRef);
                     if (!isSimple && !m_nestedAccessp) {
-                        m_nestedAccessp = new NestedAccessPath(nodep->cloneTree(false),
+                        m_nestedAccessp = new NestedAccessPath(deleter(), nodep->cloneTree(false),
                                                                &m_firstExpressionInsideIndexp);
                         AstSFormatF* const formatp
                             = new AstSFormatF{fl, nodep->name(), false, nullptr};
