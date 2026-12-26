@@ -1055,24 +1055,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1092,18 +1092,18 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_sig__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_options__option;
     endcovergroup
@@ -1115,24 +1115,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1152,10 +1152,10 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_cyc__option;
     endcovergroup
@@ -1174,24 +1174,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1211,10 +1211,10 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_t__option;
     endcovergroup
@@ -1235,24 +1235,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1272,26 +1272,26 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_open_both__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_defaults__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_illegal_defaults__option;
     endcovergroup
@@ -1319,24 +1319,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample(input bit [3:0]  value);
         value = value;
@@ -1357,10 +1357,10 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp__option;
     endcovergroup
@@ -1414,24 +1414,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1451,35 +1451,35 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_x__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_y__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
+        int at_least = 'sh1;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
     } __Vcg_cx__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
+        int at_least = 'sh1;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
     } __Vcg_cx_select__option;
     endcovergroup
     covergroup cg_live_cross;
@@ -1496,24 +1496,24 @@ module t;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1533,27 +1533,27 @@ module t;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_x__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_y__option;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
+        int at_least = 'sh1;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
     } __Vcg_cx__option;
     endcovergroup
     cg_basic cg_basic_inst;
@@ -1660,24 +1660,24 @@ class Cls;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1697,10 +1697,10 @@ class Cls;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_m__option;
     endcovergroup
@@ -1715,24 +1715,24 @@ class Cls;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -1752,10 +1752,10 @@ class Cls;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } __Vcg_cp_ref__option;
     endcovergroup
@@ -2014,24 +2014,24 @@ module escapes;
     struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } option;
     static struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } type_option;
     function void sample();
     endfunction
@@ -2051,27 +2051,27 @@ module escapes;
     endfunction
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } \__Vcg_cp.c__option ;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } \__Vcg_cp.d__option ;
     struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
+        int at_least = 'sh1;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
     } \__Vcg_cx.x__option ;
     endcovergroup
     \cg.g  \cg.i ;
@@ -2259,50 +2259,50 @@ package std;
     typedef struct {
         string name;
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
         bit detect_overlap;
         bit per_instance;
         bit get_inst_coverage;
     } vl_covergroup_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
-        int auto_bin_max;
+        int at_least = 'sh1;
+        int auto_bin_max = 'sh40;
         bit detect_overlap;
     } vl_coverpoint_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        int at_least;
+        int at_least = 'sh1;
         int cross_num_print_missing;
-        bit cross_retain_auto_bins;
+        bit cross_retain_auto_bins = 1'h1;
     } vl_cross_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
         bit strobe;
         bit merge_instances;
         bit distribute_first;
-        real real_interval;
+        real real_interval = 1.0;
     } vl_covergroup_type_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
-        real real_interval;
+        real real_interval = 1.0;
     } vl_coverpoint_type_options_t;
     typedef struct {
         int weight = 'sh1;
-        int goal;
+        int goal = 'sh64;
         string comment;
     } vl_cross_type_options_t;
 endpackage

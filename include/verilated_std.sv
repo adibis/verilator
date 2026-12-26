@@ -248,15 +248,16 @@ package std;
   // IEEE 1800-2023 19.10 coverage option and type_options
   // IEEE does not define these as std:: structures but Verilator uses
   // them as such currently, so named with a unique prefix
+  // Defaults of IEEE 1800-2023 19.7 Table 19-1 and 19.7.1 Table 19-3
   typedef struct {
     string name;
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
-    int at_least;
-    int auto_bin_max;
+    int at_least = 1;
+    int auto_bin_max = 64;
     int cross_num_print_missing;
-    bit cross_retain_auto_bins;
+    bit cross_retain_auto_bins = 1;
     bit detect_overlap;
     bit per_instance;
     bit get_inst_coverage;
@@ -264,42 +265,42 @@ package std;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
-    int at_least;
-    int auto_bin_max;
+    int at_least = 1;
+    int auto_bin_max = 64;
     bit detect_overlap;
   } vl_coverpoint_options_t;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
-    int at_least;
+    int at_least = 1;
     int cross_num_print_missing;
-    bit cross_retain_auto_bins;
+    bit cross_retain_auto_bins = 1;
   } vl_cross_options_t;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
     bit strobe;
     bit merge_instances;
     bit distribute_first;
-    real real_interval;
+    real real_interval = 1.0;
   } vl_covergroup_type_options_t;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
-    real real_interval;
+    real real_interval = 1.0;
   } vl_coverpoint_type_options_t;
 
   typedef struct {
     int weight = 1;
-    int goal;
+    int goal = 100;
     string comment;
   } vl_cross_type_options_t;
 
