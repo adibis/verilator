@@ -51,6 +51,15 @@ class DistNarrow;
   constraint c2 {x > 4'd5;}
 endclass
 
+class DistOne;
+  rand int x;
+  constraint c1 {
+    x dist {
+      5 := 1
+    };
+  }
+endclass
+
 module t;
   initial begin
     C c;
@@ -61,6 +70,14 @@ module t;
       DistNarrow dn;
       dn = new;
       `check_rand(dn, dn.x, 6 <= dn.x && dn.x <= 9);
+    end
+    begin
+      DistOne d1;
+      d1 = new;
+      repeat (4) begin
+        if (!bit'(d1.randomize())) $stop;
+        if (d1.x != 5) $stop;
+      end
     end
     $write("*-* All Finished *-*\n");
     $finish;

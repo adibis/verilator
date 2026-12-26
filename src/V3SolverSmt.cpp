@@ -3827,8 +3827,11 @@ class SolverSmtLowering final : public V3SolverLowering {
 
             // bucketVar = (rand64() % totalWeight) + 1
             const std::string bucketName = "__Vdist_bucket" + cvtToStr(distId);
+            // A single bucket is chosen without reading the draw
+            FileLine* const bucketFlp = new FileLine{fl};
+            bucketFlp->modifyWarnOff(V3ErrorCode::UNUSEDSIGNAL, true);
             AstVar* const bucketVarp
-                = new AstVar{fl, VVarType::BLOCKTEMP, bucketName, taskp->findUInt64DType()};
+                = new AstVar{bucketFlp, VVarType::BLOCKTEMP, bucketName, taskp->findUInt64DType()};
             bucketVarp->noSubst(true);
             bucketVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
             bucketVarp->funcLocal(true);
