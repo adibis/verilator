@@ -60,5 +60,9 @@ t.cg_state_bin_iff.cp.wild_ignored [ignore]: 2
 t.cg_state_bin_iff.cp.wild_illegal [illegal]: 0
 t.cg_trans2_iff.cp.t2: 1
 t.cg_trans3_iff.cp.t3: 1
+t.cg_trans_bin_iff.cp.ignored [ignore]: 1
+t.cg_trans_bin_iff.cp.illegal [illegal]: 0
+t.cg_trans_bin_iff.cp.rise: 1
+t.cg_trans_bin_iff.cp.seq: 2
 t.cg_trans_gap_iff.cp_t2.t2: 1
 t.cg_trans_gap_iff.cp_t3.t3: 1

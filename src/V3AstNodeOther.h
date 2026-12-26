@@ -1153,13 +1153,15 @@ public:
     }
     // Constructor for transition bins
     AstCoverBin(FileLine* fl, const string& name, AstCoverTransSet* transp,
-                VCoverBinsType type = VCoverBinsType::BINS_TRANSITION, bool isArrayBin = false)
+                VCoverBinsType type = VCoverBinsType::BINS_TRANSITION, bool isArrayBin = false,
+                AstNodeExpr* iffp = nullptr)
         : ASTGEN_SUPER_CoverBin(fl)
         , m_name{name}
         , m_binsType{type}
         , m_isArray{isArrayBin} {
         UASSERT(transp, "AstCoverBin transition constructor requires non-null transp");
         addTransp(transp);
+        this->iffp(iffp);
     }
     ASTGEN_MEMBERS_AstCoverBin;
     void dump(std::ostream& str) const override;

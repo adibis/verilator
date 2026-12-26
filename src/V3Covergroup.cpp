@@ -2268,9 +2268,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
 
     // Emit a transition bin's sample() code.  Its sequences each note in a flag whether this
     // sample completes them, so the bin counts the sample once however many do (IEEE 1800-2023
-    // 19.5.2):
+    // 19.5.2).  A false iff guard keeps the bin from counting, not its sequences from advancing:
     //   hit = 0; <sequences>
-    //   if (hit) { m_cp.incrementBin/recordHit(idx); [illegal: $error; $stop] }
+    //   if (iff && hit) { m_cp.incrementBin/recordHit(idx); [illegal: $error; $stop] }
     void generateTransitionBin(AstCoverpoint* coverpointp, AstCoverBin* binp, AstNodeExpr* exprp,
                                const ConvBinTarget& tgt) {
         if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked()) {
@@ -2298,7 +2298,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 fl, "Illegal transition bin " + binp->prettyNameQ() + " hit in coverpoint "
                         + coverpointp->prettyNameQ()));
         }
-        addSampleStmt(new AstIf{fl, new AstVarRef{fl, hitVarp, VAccess::READ}, actionp, nullptr});
+        addSampleStmt(new AstIf{
+            fl, binCondition(binp, tgt.cpVarp, new AstVarRef{fl, hitVarp, VAccess::READ}), actionp,
+            nullptr});
     }
 
     // Route a coverpoint through a VlCoverpoint member: emit the member, its sample()

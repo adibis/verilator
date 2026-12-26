@@ -287,6 +287,18 @@ module t;
     }
   endgroup
 
+  // iff on a transition bin: it counts a completed sequence, and if illegal errors on it, only
+  // while its guard is true; a false guard does not stop a sequence from advancing
+  // (IEEE 1800-2023 19.5)
+  covergroup cg_trans_bin_iff with function sample (bit [2:0] value, bit enable);
+    cp: coverpoint value {
+      bins rise = (0 => 1) iff (enable);
+      bins seq = (1 => 2 => 3) iff (enable);
+      ignore_bins ignored = (3 => 4) iff (enable);
+      illegal_bins illegal = (4 => 5) iff (enable);
+    }
+  endgroup
+
   cg_iff cg1 = new;
   cg_default_iff cg2 = new;
   cg_array_iff cg3 = new;
@@ -307,6 +319,7 @@ module t;
   cg_state_bin_iff state_bins = new;
   cg_bin_cross cxb = new;
   cg_default_bin_iff default_bin_iff = new;
+  cg_trans_bin_iff trans_bin_iff = new;
 
   initial begin
     cxc.sample(1, 1, 0, 1);
@@ -363,6 +376,16 @@ module t;
       if (i != 4) default_bin_iff.sample(3'(i), 1);  // 4 is cp_illegal's default value
     end
     `checkr(default_bin_iff.get_inst_coverage(), 100.0);
+
+    // trans_bin_iff: samples 0, 1, 2, 3, 4, 5 with the guard true only at 3, then 0, 1, 2, 3, 4
+    // with it true
+    begin
+      automatic bit [2:0] values[6] = '{0, 1, 2, 3, 4, 5};
+      foreach (values[i]) trans_bin_iff.sample(values[i], values[i] == 3);
+    end
+    `checkr(trans_bin_iff.get_inst_coverage(), 50.0);  // seq
+    for (int i = 0; i < 5; ++i) trans_bin_iff.sample(3'(i), 1);
+    `checkr(trans_bin_iff.get_inst_coverage(), 100.0);
 
     // Sample disabled_lo and disabled_hi with enable=0 -- must not be recorded
     enable = 0;
