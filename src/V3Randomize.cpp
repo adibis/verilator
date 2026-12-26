@@ -2968,6 +2968,12 @@ class RandomizeVisitor final : public VNVisitor {
             UINFOTREE(9, randomizeFuncp, "", "std::rnd-func");
             return;
         }
+        // The variables the call's arguments name, which it solves (IEEE 1800-2023 18.11)
+        std::unordered_set<const AstVar*> argVarps;
+        for (AstArg* const argp : nodep->argspList()) {
+            if (!VN_IS(argp->exprp(), Const)) argVarps.insert(getVarFromRef(argp->exprp()));
+        }
+        const bool hasArgs = nodep->argsp();
         const uint32_t holdReq = handleRandomizeArgs(nodep);
 
         AstWith* const withp = nodep->withp();
@@ -3040,9 +3046,9 @@ class RandomizeVisitor final : public VNVisitor {
             = new AstFuncRef{nodep->fileline(), basicRandomizeFuncp};
 
         // Constraint setup and solver calls, which also set the return value
-        m_solverp->lowerInlineRandomize(nodep, classp, randomizeFuncp,
-                                        withp->exprp()->unlinkFrBackWithNext(),
-                                        captured.getThisp(), basicRandomizeFuncCallp);
+        m_solverp->lowerInlineRandomize(
+            nodep, classp, randomizeFuncp, withp->exprp()->unlinkFrBackWithNext(),
+            captured.getThisp(), basicRandomizeFuncCallp, hasArgs ? &argVarps : nullptr);
 
         // Call nested post_randomize on rand class-type members (IEEE 18.4.1)
         AstNodeStmt* postp = nullptr;

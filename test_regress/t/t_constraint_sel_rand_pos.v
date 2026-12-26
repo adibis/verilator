@@ -120,6 +120,15 @@ class ArgsSet;
   endfunction
 endclass
 
+// Positions in a family with both rand_mode arrays that a with clause's call solves: one the call
+// names, and every one when the call has no arguments (IEEE 1800-2023 18.11)
+class ArgsNamed;
+  static rand bit [7:0] sv;
+  bit [7:0] v = 8'b0110_1100;
+  rand bit b;
+  rand bit [2:0] k;
+endclass
+
 module t;
   initial begin
     automatic Forms f = new;
@@ -130,6 +139,7 @@ module t;
     automatic ArgsDist ad = new;
     automatic ArgsWith aw = new;
     automatic ArgsSet ar = new;
+    automatic ArgsNamed an = new;
     automatic bit [7:0] sv;
     automatic bit [2:0] sb;
     automatic int ok;
@@ -182,6 +192,31 @@ module t;
     ok = ar.randomize(b);
     `checkd(ok, 1);
     `checkd(ar.b, 1'b1);
+    ArgsNamed::sv.rand_mode(1);
+    for (int i = 0; i < 8; ++i) begin
+      an.k = 3'(i);
+      an.b = 1'b1;
+      ok = an.randomize(k) with {b == v[k];};
+      `checkd(ok, 1);
+      `checkd(an.v[an.k], 1'b1);
+      `checkd(an.b, 1'b1);
+      an.k = 3'(i);
+      ok = an.randomize(an.k) with {b == v[k];};
+      `checkd(ok, 1);
+      `checkd(an.v[an.k], 1'b1);
+      an.k = 3'(i);
+      ok = an.randomize() with {
+        b == v[k];
+        b == 1'b1;
+      };
+      `checkd(ok, 1);
+      `checkd(an.v[an.k], 1'b1);
+      an.k = 3'(i);
+      ok = an.randomize(b) with {b == v[k];};
+      `checkd(ok, 1);
+      `checkd(an.k, 3'(i));
+      `checkd(an.b, an.v[i]);
+    end
     ok = std::randomize(
         sv, sb
     ) with {

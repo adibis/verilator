@@ -30,6 +30,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class V3UniqueNames;
@@ -147,10 +148,12 @@ public:
     // randomize() with {...} called by nodep: lower the captured constraints
     // into randomizeFuncp, and assign its return value from the solver result
     // and basicRandomizeCallp (__VBasicRand()). thisVarp is the captured
-    // 'this' of the caller.
+    // 'this' of the caller. argVarpsp holds the variables the call's arguments
+    // name, or is nullptr for a call without arguments.
     virtual void lowerInlineRandomize(AstNodeFTaskRef* nodep, AstClass* classp,
                                       AstFunc* randomizeFuncp, AstNode* capturedTreep,
-                                      const AstVar* thisVarp, AstNodeExpr* basicRandomizeCallp)
+                                      const AstVar* thisVarp, AstNodeExpr* basicRandomizeCallp,
+                                      const std::unordered_set<const AstVar*>* argVarpsp)
         = 0;
     // std::randomize() with {...} called by nodep: lower the captured
     // constraints into randomizeFuncp, and return the solver result. stdrandp

@@ -169,6 +169,8 @@ class ConstraintExprVisitor final : public VNVisitor {
     AstNodeExpr* m_conditionp = nullptr;  // Condition under which current expression is defined
                                           // (nullptr == always defined)
     AstNodeFTask* m_prepareConstrainedArraysp = nullptr;  // Grow arrays for indexed struct access
+    // The variables a randomize() with call's arguments name, nullptr if it has none
+    const std::unordered_set<const AstVar*>* const m_argVarpsp = nullptr;
     uint32_t* m_uniqueConstraintIdp = nullptr;  // Current ID of unique call
     V3UniqueNames& m_uniqueNames;  // Unique names of temporaries, and of blocks holding them
     std::vector<AstVar*> m_rangeConstrainedEnums;  // Enums that are already range-constrained
@@ -1848,7 +1850,10 @@ class ConstraintExprVisitor final : public VNVisitor {
         AstNodeExpr* solverLsbp = nodep->solverLsbp();
         if (solverLsbp) {
             solverLsbp->unlinkFrBack();
-            if (!nodep->lsbp()->user1() || !readsSolveVarsOnly(solverLsbp)) {
+            // A position only a with clause's call solves keeps being read at the call when it
+            // selects from a random variable the call does not name, which it may solve
+            if (!nodep->lsbp()->user1() || !readsSolveVarsOnly(solverLsbp)
+                || (readsReadAtCall(solverLsbp) && !namesRandVars(nodep->fromp()))) {
                 VL_DO_CLEAR(pushDeletep(solverLsbp), solverLsbp = nullptr);
             }
         }
@@ -1882,10 +1887,26 @@ class ConstraintExprVisitor final : public VNVisitor {
             const AstNodeVarRef* const refp = VN_CAST(np, NodeVarRef);
             if (!refp) return true;
             const RandomizeMode randMode = {.asUQuad = refp->varp()->user1()};
-            if (randMode.readAtCall) return false;
+            // But a with clause's call solves it if the call has no arguments or names it
+            if (randMode.readAtCall
+                && !(m_inlineInitBlockp && (!m_argVarpsp || m_argVarpsp->count(refp->varp())))) {
+                return false;
+            }
             if (!refp->varp()->lifetime().isStatic()) return true;
             const AstClass* const declClassp = VN_CAST(refp->varp()->user2p(), Class);
             return !m_classp || !declClassp || AstClass::isClassExtendedFrom(m_classp, declClassp);
+        });
+    }
+    // Whether exprp reads a variable a call with arguments may leave random without naming it
+    static bool readsReadAtCall(const AstNodeExpr* exprp) {
+        return exprp->exists([](const AstNodeVarRef* refp) {
+            return RandomizeMode{.asUQuad = refp->varp()->user1()}.readAtCall;
+        });
+    }
+    // Whether the with clause's call has no arguments or names each random variable exprp reads
+    bool namesRandVars(const AstNodeExpr* exprp) const {
+        return !m_argVarpsp || exprp->forall([&](const AstNodeVarRef* refp) {
+            return !refp->varp()->rand().isRandomizable() || m_argVarpsp->count(refp->varp());
         });
     }
     // 'width' bits of 'fromp' from the signed offset 'lsbp' on, zero outside 'fromp': a right
@@ -3140,7 +3161,8 @@ public:
                                    uint32_t* uniqueConstraintIdp, V3UniqueNames& uniqueNames,
                                    AstNodeFTask* memberrefInitTaskp = nullptr,
                                    VInsertionSet<AstVar*>* sizeConstrainedArraysp = nullptr,
-                                   AstNodeFTask* prepareConstrainedArraysp = nullptr)
+                                   AstNodeFTask* prepareConstrainedArraysp = nullptr,
+                                   const std::unordered_set<const AstVar*>* argVarpsp = nullptr)
         : m_classp{classp}
         , m_inlineInitBlockp{inlineInitp}
         , m_memberrefInitTaskp{memberrefInitTaskp}
@@ -3150,6 +3172,7 @@ public:
         , m_writtenVars{writtenVars}
         , m_sizeConstrainedArraysp{sizeConstrainedArraysp}
         , m_prepareConstrainedArraysp{prepareConstrainedArraysp}
+        , m_argVarpsp{argVarpsp}
         , m_uniqueConstraintIdp{uniqueConstraintIdp}
         , m_uniqueNames{uniqueNames} {
         // Pre-pass before SMT lowering: extract conditional disable-soft
@@ -4362,7 +4385,8 @@ public:
     }
     void lowerInlineRandomize(AstNodeFTaskRef* nodep, AstClass* classp, AstFunc* randomizeFuncp,
                               AstNode* capturedTreep, const AstVar* thisVarp,
-                              AstNodeExpr* basicRandomizeFuncCallp) override {
+                              AstNodeExpr* basicRandomizeFuncCallp,
+                              const std::unordered_set<const AstVar*>* argVarpsp) override {
         AstVar* const classGenp = SmtUtil::getRandomGenerator(classp);
         AstVar* const localGenp
             = new AstVar{nodep->fileline(), VVarType::BLOCKTEMP, "randomizer",
@@ -4498,7 +4522,8 @@ public:
         ConstraintExprVisitor{
             classp,        m_memberMap,  holderp->declsp(), setupBlockp,
             localGenp,     randModeVarp, m_writtenVars,     &m_uniqueConstraintId,
-            m_uniqueNames, nullptr,      &allSizeArrays};
+            m_uniqueNames, nullptr,      &allSizeArrays,    nullptr,
+            argVarpsp};
         SmtUtil::replaceWithLowered(holderp);
 
         // A with-block touching a size-constrained array (class-level, or made so by
