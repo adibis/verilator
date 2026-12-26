@@ -491,8 +491,10 @@ class AssertVisitor final : public VNVisitor {
     AstNodeCoverOrAssert* m_assertp = nullptr;  // Current assertion
     AstFinal* m_finalp = nullptr;  // Current final block
     VDouble0 m_statLiftedCaseExprs;  // Count of purified case expressions
+    VDouble0 m_statLiftedUniqueConds;  // Count of purified unique conditions and case items
     AstNodeFTask* m_ftaskp = nullptr;  // Current function/task
     V3UniqueNames m_caseTempNames{"__VCase"};  // Unique names for case temporaries
+    V3UniqueNames m_uniqueTempNames{"__VUnique"};  // Unique names for unique condition temps
     V3UniqueNames m_handleNames{"__VpastHandle"};  // Unique names for $past handle temporaries
     V3UniqueNames m_matchCountNames{"__VnfaRemainingMatchCount"};  // Match replay counter names
     V3UniqueNames m_obsNames{"__VassertObs"};  // Observed deferred assertion temp names
@@ -1219,6 +1221,37 @@ class AssertVisitor final : public VNVisitor {
         VL_DO_DANGLING(pushDeletep(nodep), nodep);
     }
 
+    // Evaluate exprp once, into a new temporary assigned just before stmtp, and read the
+    // temporary in its place. Done before V3Scope, which then gives the temporary its scope.
+    void liftToTemp(AstNodeStmt* stmtp, AstNodeExpr* exprp, const std::string& name) {
+        FileLine* const fl = exprp->fileline();
+        AstVar* const varp = new AstVar{fl, VVarType::BLOCKTEMP, name, exprp->dtypep()};
+        VNRelinker relinker;
+        exprp->unlinkFrBack(&relinker);
+        relinker.relink(new AstVarRef{fl, varp, VAccess::READ});
+        stmtp->addHereThisAsNext(
+            new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE}, exprp});
+        if (m_ftaskp) {
+            varp->funcLocal(true);
+            varp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+            m_ftaskp->prependDeclsp(varp);
+        } else {
+            varp->lifetime(VLifetime::STATIC_EXPLICIT);
+            m_modp->prependStmtsp(varp);
+        }
+        VIsCached::clearCacheTree();
+    }
+
+    // True if exprp calls a function Verilator made rather than one the source declares, such as
+    // randomize(), also with a with clause, or std::randomize(). The arguments of a randomize()
+    // call, lowered before this pass, save and restore rand_mode around the whole statement,
+    // which lifting a condition does not handle, so such conditions are left as they are.
+    static bool callsMadeFunction(const AstNode* exprp) {
+        return exprp->exists([](const AstNodeFTaskRef* refp) {
+            return refp->taskp() && !refp->taskp()->verilogFunction();
+        });
+    }
+
     bool isEmptyStmt(AstNode* nodep) {
         if (!nodep) return true;
         if (AstBegin* const beginp = VN_CAST(nodep, Begin)) {
@@ -1235,6 +1268,16 @@ class AssertVisitor final : public VNVisitor {
     void visit(AstIf* nodep) override {
         if (!nodep->user1SetOnce()) {
             if (nodep->uniquePragma() || nodep->unique0Pragma()) {
+                // The check below reads each condition again, so if one has a side effect,
+                // evaluate each once, in order, for both the check and the statement; all are
+                // evaluated anyway (IEEE 1800-2023 12.4.2)
+                bool impure = false;
+                bool madeFunction = false;
+                for (const AstIf* ifp = nodep; ifp; ifp = VN_CAST(ifp->elsesp(), If)) {
+                    if (!ifp->condp()->isPure()) impure = true;
+                    if (callsMadeFunction(ifp->condp())) madeFunction = true;
+                }
+                const bool liftConds = impure && !madeFunction;
                 const AstIf* ifp = nodep;
                 AstNodeExpr* propp = nullptr;
                 bool hasDefaultElse = false;
@@ -1243,6 +1286,10 @@ class AssertVisitor final : public VNVisitor {
                     // nextIf statement.  Otherwise it will be null.
                     const AstIf* const nextifp = dynamic_cast<AstIf*>(ifp->elsesp());
                     iterateAndNextNull(ifp->condp());
+                    if (liftConds) {
+                        ++m_statLiftedUniqueConds;
+                        liftToTemp(nodep, ifp->condp(), m_uniqueTempNames.get(ifp->condp()));
+                    }
 
                     // Recurse into the true case.
                     iterateAndNextNull(ifp->thensp());
@@ -1368,22 +1415,7 @@ class AssertVisitor final : public VNVisitor {
         // We also need to do it before V3Begin, co that pragmas like `unique0` also work correctly
         if (!nodep->exprp()->isPure()) {
             ++m_statLiftedCaseExprs;
-            FileLine* const fl = nodep->exprp()->fileline();
-            AstVar* const varp = new AstVar{fl, VVarType::BLOCKTEMP, m_caseTempNames.get(nodep),
-                                            nodep->exprp()->dtypep()};
-            AstNodeExpr* const origp = nodep->exprp()->unlinkFrBack();
-            nodep->addHereThisAsNext(
-                new AstAssign{fl, new AstVarRef{fl, varp, VAccess::WRITE}, origp});
-            nodep->exprp(new AstVarRef{fl, varp, VAccess::READ});
-            if (m_ftaskp) {
-                varp->funcLocal(true);
-                varp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
-                m_ftaskp->prependDeclsp(varp);
-            } else {
-                varp->lifetime(VLifetime::STATIC_EXPLICIT);
-                m_modp->prependStmtsp(varp);
-            }
-            VIsCached::clearCacheTree();
+            liftToTemp(nodep, nodep->exprp(), m_caseTempNames.get(nodep));
         }
         iterateChildren(nodep);
         if (!nodep->user1SetOnce()) {
@@ -1418,6 +1450,32 @@ class AssertVisitor final : public VNVisitor {
                 }
             }
             if (nodep->parallelPragma() || nodep->uniquePragma() || nodep->unique0Pragma()) {
+                // The check below reads each case item expression again, so if one has a side
+                // effect, evaluate each once, in order, for both the check and the case; all are
+                // evaluated anyway (IEEE 1800-2023 12.5.3)
+                std::vector<AstNodeExpr*> itemExprps;
+                for (AstCaseItem* const itemp : nodep->itemspList()) {
+                    for (AstNodeExpr* const icondp : itemp->condspList()) {
+                        if (AstInsideRange* const rcondp = VN_CAST(icondp, InsideRange)) {
+                            itemExprps.push_back(rcondp->lhsp());
+                            itemExprps.push_back(rcondp->rhsp());
+                        } else {
+                            itemExprps.push_back(icondp);
+                        }
+                    }
+                }
+                bool impure = false;
+                bool madeFunction = false;
+                for (AstNodeExpr* const exprp : itemExprps) {
+                    if (!exprp->isPure()) impure = true;
+                    if (callsMadeFunction(exprp)) madeFunction = true;
+                }
+                if (impure && !madeFunction) {
+                    for (AstNodeExpr* const exprp : itemExprps) {
+                        ++m_statLiftedUniqueConds;
+                        liftToTemp(nodep, exprp, m_uniqueTempNames.get(exprp));
+                    }
+                }
                 // Need to check that one, and only one of the case items match at any moment
                 // If there's a default, we allow none to match, else exactly one must match
                 ++m_statAsFull;
@@ -1973,6 +2031,7 @@ public:
         V3Stats::addStat("Assertions, assertOn checks combined", m_statAssertOnCombined);
         V3Stats::addStat("Assertions, assertOn checks hoisted", m_statAssertOnHoisted);
         V3Stats::addStat("Assertions, lifted impure case expressions", m_statLiftedCaseExprs);
+        V3Stats::addStat("Assertions, lifted unique conditions", m_statLiftedUniqueConds);
         // Rewrites can change purity, e.g. by compiling out assertion statements with --no-assert
         VIsCached::clearCacheTree();
     }
