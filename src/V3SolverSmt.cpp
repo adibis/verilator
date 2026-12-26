@@ -3417,6 +3417,29 @@ class SolverSmtLowering final : public V3SolverLowering {
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
     };
 
+    // The low 64 bits of a constant range bound, whose value may need more bits
+    static uint64_t lowQuad(const AstConst* constp) {
+        if (constp->width() <= VL_QUADSIZE) return constp->toUQuad();
+        V3Number lowNum{constp->fileline(), VL_QUADSIZE, 0};
+        lowNum.opSel(constp->num(), VL_QUADSIZE - 1, 0);
+        return lowNum.toUQuad();
+    }
+
+    // Whether a range of constant bounds has a bound that needs more than 64 bits and 2^64 or
+    // more values, a size that the 64-bit weights and draws cannot hold
+    static bool constRangeTooLarge(const AstNodeExpr* rangep) {
+        const AstInsideRange* const irp = VN_CAST(rangep, InsideRange);
+        const AstConst* const lop = irp ? VN_CAST(irp->lhsp(), Const) : nullptr;
+        const AstConst* const hip = irp ? VN_CAST(irp->rhsp(), Const) : nullptr;
+        if (!lop || !hip) return false;
+        if (lop->num().mostSetBitP1() <= VL_QUADSIZE && hip->num().mostSetBitP1() <= VL_QUADSIZE) {
+            return false;
+        }
+        V3Number diff{hip->fileline(), hip->width(), 0};
+        diff.opSub(hip->num(), lop->num());
+        return diff.mostSetBitP1() > VL_QUADSIZE || diff.toUQuad() == ~0ULL;
+    }
+
     // Non-zero-weight buckets with each weight extended to 64 bits.
     std::vector<DistBucket> collectDistBuckets(AstDist* const distp) {
         FileLine* const fl = distp->fileline();
@@ -3424,6 +3447,11 @@ class SolverSmtLowering final : public V3SolverLowering {
         for (AstDistItem* const ditemp : distp->itemspList()) {
             if (const AstConst* const constp = VN_CAST(ditemp->weightp(), Const)) {
                 if (constp->toUQuad() == 0) continue;
+            }
+            if (constRangeTooLarge(ditemp->rangep())) {
+                ditemp->rangep()->v3warn(E_UNSUPPORTED,
+                                         "Unsupported: 'dist' range of 2**64 or more values");
+                continue;
             }
             AstNodeExpr* weightExprp
                 = new AstExtend{fl, ditemp->weightp()->cloneTreePure(false), 64};
@@ -3434,7 +3462,7 @@ class SolverSmtLowering final : public V3SolverLowering {
                     const AstConst* const hip = VN_CAST(irp->rhsp(), Const);
                     AstNodeExpr* rangeSizep;
                     if (lop && hip) {
-                        const uint64_t rangeSize = hip->toUQuad() - lop->toUQuad() + 1;
+                        const uint64_t rangeSize = lowQuad(hip) - lowQuad(lop) + 1;
                         rangeSizep = new AstConst{fl, AstConst::Unsized64{}, rangeSize};
                     } else {
                         rangeSizep = new AstAdd{
@@ -3665,7 +3693,9 @@ class SolverSmtLowering final : public V3SolverLowering {
         const AstConst* const hipCp = VN_CAST(irp->rhsp(), Const);
         AstNodeExpr* rangeSzp;
         if (lopCp && hipCp) {
-            const uint64_t rsz = hipCp->toUQuad() - lopCp->toUQuad() + 1;
+            UASSERT_OBJ(!constRangeTooLarge(irp), irp,
+                        "Range of 2**64 or more values not rejected");
+            const uint64_t rsz = lowQuad(hipCp) - lowQuad(lopCp) + 1;
             rangeSzp = new AstConst{fl, AstConst::Unsized64{}, rsz};
         } else {
             const bool isSigned = irp->lhsp()->isSigned();

@@ -76,6 +76,18 @@ class DistMixedBounds;
   }
 endclass
 
+// Bounds of 2**64 or more
+//   x dist {[2**64 : 2**64+3] := 1, 0 := 4}  ->  2**64..2**64+3: 50%,  0: 50%
+class DistWideBounds;
+  rand bit [64:0] x;
+  constraint c {
+    x dist {
+      [65'h1_0000_0000_0000_0000 : 65'h1_0000_0000_0000_0003] := 1,
+      65'd0 := 4
+    };
+  }
+endclass
+
 // '$' upper bound on a part-select is the highest value of the 20-bit slice
 //   x[63:44] dist {0 :/ 1, [1:$] :/ 1}  ->  0: 50%,  1..2**20-1: 50%
 class DistUnboundedSlice;
@@ -248,6 +260,25 @@ module t;
         cnt[obj.x]++;
       end
       for (int v = 1; v <= 7; v++) `check_tol(cnt[v], N / 7)
+    end
+
+    // --- Bounds of 2**64 or more ---
+    // Each value of the range is drawn, and the range gets half the samples
+    begin
+      automatic DistWideBounds obj = new();
+      automatic int cnt_zero = 0;
+      int seen[int];
+      repeat (N) begin
+        randomize_result = obj.randomize();
+        `checkd(randomize_result, 1);
+        if (obj.x == 0) cnt_zero++;
+        else begin
+          `checkd(obj.x[64:2], 63'h4000_0000_0000_0000);
+          seen[int'(obj.x[1:0])] = 1;
+        end
+      end
+      `check_tol(cnt_zero, N / 2)
+      `checkd(seen.size(), 4)
     end
 
     // --- '$' upper bound on a part-select ---
