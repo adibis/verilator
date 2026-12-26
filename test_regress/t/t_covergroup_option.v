@@ -43,10 +43,22 @@ module t;
     }
   endgroup
 
+  // With per_instance, the database holds each instance's bins too, under its option.name
+  // (IEEE 1800-2023 19.7)
+  covergroup cg_inst;
+    option.per_instance = 1;
+    cp: coverpoint data {
+      bins lo = {[0 : 7]};
+      bins hi = {[8 : 15]};
+    }
+  endgroup
+
   cg cov1;
   cg2 cov2;
   cg3 cov3;
   cg3 cov3b;
+  cg_inst covi1;
+  cg_inst covi2;
 
   initial begin
     cov1 = new;
@@ -76,6 +88,14 @@ module t;
     cov3.sample();
     data = 10;
     cov3.sample();
+
+    covi1 = new;
+    covi2 = new;
+    data = 3;
+    covi1.sample();
+    data = 12;
+    covi2.sample();
+    covi2.sample();
 
     $write("*-* All Finished *-*\n");
     $finish;

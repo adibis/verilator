@@ -1026,6 +1026,7 @@ module t;
     logic [1:0]  cg_sig2;
     covergroup cg_basic;
     function new();
+        option.per_instance = 1'h1;
         option.weight = 32'sh2;
         type_option.weight = 32'sh3;
         cp_sig: coverpoint cg_sig {

@@ -2562,6 +2562,11 @@ class WidthVisitor final : public VNVisitor {
             iterateCheckString(nodep, "name", nodep->valuep(), BOTH);
             return;
         }
+        // V3Covergroup stores per_instance into the covergroup's option, read at registration
+        if (nodep->optType() == VCoverOptionType::PER_INSTANCE) {
+            iterateCheckBool(nodep, "per_instance", nodep->valuep(), BOTH);
+            return;
+        }
 
         // Extract covergroup option values and store in AstClass before deleting.
         if (nodep->optType() == VCoverOptionType::AUTO_BIN_MAX) {

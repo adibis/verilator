@@ -1314,7 +1314,8 @@ static const char* _vl_cov_score_key(const char* keyp, uint32_t value) VL_PURE {
 }
 
 void VlCoverpoint::registerBins(VerilatedCovContext* covcontextp, const char* page,
-                                uint32_t itemWeight, uint32_t groupWeight, bool mergeInstances) {
+                                uint32_t itemWeight, uint32_t groupWeight, bool mergeInstances,
+                                bool perInstance, const std::string& instHier) {
     const std::string threshStr = std::to_string(m_atLeast);
     const std::string weightStr = std::to_string(itemWeight);
     const std::string groupWeightStr = std::to_string(groupWeight);
@@ -1343,6 +1344,16 @@ void VlCoverpoint::registerBins(VerilatedCovContext* covcontextp, const char* pa
                               binType[0] ? "bin_type" : "", binType, threshKeyp, threshStr.c_str(),
                               weightKeyp, weightStr.c_str(), groupWeightKeyp,
                               groupWeightStr.c_str());
+        if (!perInstance) continue;
+        // The bin of this instance alone (IEEE 1800-2023 19.7)
+        const std::string instFull = instHier + "." + binp;
+        covcontextp->_inserti(&m_counts[i], this, &VlCoverpointIf::databaseItemWeight);
+        covcontextp->_insertf(__FILE__, __LINE__);
+        covcontextp->_insertp("hier", instFull.c_str(), "page", page, "filename", nm.file(),
+                              "lineno", lineStr.c_str(), "column", colStr.c_str(), "bin",
+                              binp.c_str(), binType[0] ? "bin_type" : "", binType, threshKeyp,
+                              threshStr.c_str(), weightKeyp, weightStr.c_str(), groupWeightKeyp,
+                              groupWeightStr.c_str(), "per_instance", "1");
     }
 }
 #endif  // VM_COVERAGE
@@ -1641,7 +1652,8 @@ void VlCoverCross::mergeInto(VlCovMergedItems& items) const {
 
 #if VM_COVERAGE
 void VlCoverCross::registerBins(VerilatedCovContext* covcontextp, const char* page,
-                                uint32_t itemWeight, uint32_t groupWeight, bool mergeInstances) {
+                                uint32_t itemWeight, uint32_t groupWeight, bool mergeInstances,
+                                bool perInstance, const std::string& instHier) {
     const std::string lineStr = std::to_string(m_line);
     const std::string colStr = std::to_string(m_col);
     const std::string threshStr = std::to_string(m_atLeast);
@@ -1673,6 +1685,16 @@ void VlCoverCross::registerBins(VerilatedCovContext* covcontextp, const char* pa
                                   bin.c_str(), "cross", "1", binType[0] ? "bin_type" : "", binType,
                                   threshKeyp, threshStr.c_str(), weightKeyp, weightStr.c_str(),
                                   groupWeightKeyp, groupWeightStr.c_str());
+            if (!perInstance) continue;
+            // The bin of this instance alone (IEEE 1800-2023 19.7)
+            const std::string instFull = instHier + "." + bin;
+            covcontextp->_inserti(&userBin.count, this, &VlCoverpointIf::databaseItemWeight);
+            covcontextp->_insertf(__FILE__, __LINE__);
+            covcontextp->_insertp(
+                "hier", instFull.c_str(), "page", page, "filename", userBin.filep, "lineno",
+                binLineStr.c_str(), "column", binColStr.c_str(), "bin", bin.c_str(), "cross", "1",
+                binType[0] ? "bin_type" : "", binType, threshKeyp, threshStr.c_str(), weightKeyp,
+                weightStr.c_str(), groupWeightKeyp, groupWeightStr.c_str(), "per_instance", "1");
             continue;
         }
         const uint32_t flat = autoIndex(i - explicitCount);
@@ -1693,6 +1715,16 @@ void VlCoverCross::registerBins(VerilatedCovContext* covcontextp, const char* pa
                               "cross", "1", "cross_bins", crossBins.c_str(), threshKeyp,
                               threshStr.c_str(), weightKeyp, weightStr.c_str(), groupWeightKeyp,
                               groupWeightStr.c_str());
+        if (!perInstance) continue;
+        // The bin of this instance alone (IEEE 1800-2023 19.7)
+        const std::string instFull = instHier + "." + bin;
+        covcontextp->_inserti(&m_flatCountsp[flat], this, &VlCoverpointIf::databaseItemWeight);
+        covcontextp->_insertf(__FILE__, __LINE__);
+        covcontextp->_insertp("hier", instFull.c_str(), "page", page, "filename", m_file, "lineno",
+                              lineStr.c_str(), "column", colStr.c_str(), "bin", bin.c_str(),
+                              "cross", "1", "cross_bins", crossBins.c_str(), threshKeyp,
+                              threshStr.c_str(), weightKeyp, weightStr.c_str(), groupWeightKeyp,
+                              groupWeightStr.c_str(), "per_instance", "1");
     }
 }
 #endif  // VM_COVERAGE

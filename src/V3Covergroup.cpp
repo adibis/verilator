@@ -422,6 +422,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             } else if (optp->optType() == VCoverOptionType::NAME) {
                 member = "name";
                 m_cgNamed = true;
+            } else if (optp->optType() == VCoverOptionType::PER_INSTANCE) {
+                member = "per_instance";
             } else {
                 UASSERT_OBJ(optp->optType() == VCoverOptionType::WEIGHT, optp,
                             "Unexpected covergroup option reaching V3Covergroup");
@@ -1164,6 +1166,19 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // The key of the covergroup's type in the coverage registry, which get_coverage() queries
     std::string covergroupProtectedName() const {
         return VIdProtect::protectWordsIf(m_covergroupName, v3Global.opt.protectIds());
+    }
+    // The coverage database name of item 'name' of this instance alone: the covergroup's, its
+    // option.name, and the item's (IEEE 1800-2023 19.7)
+    AstNodeExpr* newInstanceHier(FileLine* fl, const std::string& name) {
+        AstNodeExpr* const prefixp
+            = new AstConst{fl, AstConst::String{}, covergroupProtectedName() + "."};
+        AstNodeExpr* const itemp
+            = new AstConst{fl, AstConst::String{},
+                           "." + VIdProtect::protectWordsIf(name, v3Global.opt.protectIds())};
+        return new AstConcatN{
+            fl,
+            new AstConcatN{fl, prefixp, newOptionSel(fl, optionVar(false), "name", VAccess::READ)},
+            itemp};
     }
 
     // The name of the covergroup's type, which keys the coverage registry and database: as
@@ -2566,7 +2581,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                           cnum(fl, m_cgTypeWeight),
                           m_cgMergeInstances
                               ? static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitTrue{}})
-                              : static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitFalse{}})})
+                              : static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitFalse{}}),
+                          newOptionSel(fl, optionVar(false), "per_instance", VAccess::READ),
+                          newInstanceHier(fl, coverpointp->name())})
                     ->makeStmt());
         }
     }
@@ -3974,7 +3991,9 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                      cnum(fl, itemDatabaseWeight(crossp->optionsp())), cnum(fl, m_cgTypeWeight),
                      m_cgMergeInstances
                          ? static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitTrue{}})
-                         : static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitFalse{}})})
+                         : static_cast<AstNodeExpr*>(new AstConst{fl, AstConst::BitFalse{}}),
+                     newOptionSel(fl, optionVar(false), "per_instance", VAccess::READ),
+                     newInstanceHier(fl, crossp->name())})
                     ->makeStmt());
         }
 

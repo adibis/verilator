@@ -181,9 +181,11 @@ public:
     /// Register the bins in the coverage database, with what verilator_coverage needs to
     /// compute coverage (IEEE 1800-2023 19.11): option.at_least, and the weights of the
     /// coverpoint, itemWeight, and of its covergroup, groupWeight.  The weights are those of
-    /// every instance, as the database merges the instances.
+    /// every instance, as the database merges the instances.  With perInstance, each bin is
+    /// also registered for this instance alone, under instHier (IEEE 1800-2023 19.7).
     void registerBins(VerilatedCovContext* covcontextp, const char* page, uint32_t itemWeight,
-                      uint32_t groupWeight, bool mergeInstances);
+                      uint32_t groupWeight, bool mergeInstances, bool perInstance,
+                      const std::string& instHier);
 
     /// Configure construction-time value metadata for exclusions and cross selections.
     void valueType(uint32_t bits, bool isSigned);
@@ -468,7 +470,8 @@ public:
     virtual void finalizeBins();
     /// Register the bins in the coverage database; see VlCoverpoint::registerBins().
     void registerBins(VerilatedCovContext* covcontextp, const char* page, uint32_t itemWeight,
-                      uint32_t groupWeight, bool mergeInstances);
+                      uint32_t groupWeight, bool mergeInstances, bool perInstance,
+                      const std::string& instHier);
 
     // ---- hot path (from generated sample(), after all coverpoints sampled) ----
     /// Sample automatic and explicit bins, optionally applying per-bin iff guards.
