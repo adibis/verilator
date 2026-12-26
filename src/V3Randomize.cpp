@@ -198,6 +198,30 @@ static bool anyOpRandDependent(const AstNode* nodep) {
            || (nodep->op4p() && nodep->op4p()->user1());
 }
 
+// True for a select, power, division or modulus the solver lowers as the simulator computes it:
+// a select of constant bits within its operand, a power of 2 or to a nonnegative constant, and a
+// division by a nonzero constant
+static bool isPlainConstOperator(const AstNode* nodep) {
+    if (const AstSel* const selp = VN_CAST(nodep, Sel)) {
+        const AstConst* const lsbp = VN_CAST(selp->lsbp(), Const);
+        return lsbp && lsbp->toSInt() >= 0
+               && lsbp->toSInt() + selp->widthConst() <= selp->fromp()->width();
+    }
+    if (VN_IS(nodep, Pow) || VN_IS(nodep, PowSS) || VN_IS(nodep, PowSU) || VN_IS(nodep, PowUS)) {
+        const AstNodeBiop* const powp = VN_AS(nodep, NodeBiop);
+        const AstConst* const basep = VN_CAST(powp->lhsp(), Const);
+        const AstConst* const exponentp = VN_CAST(powp->rhsp(), Const);
+        const bool signedExponent = VN_IS(nodep, PowSS) || VN_IS(nodep, PowUS);
+        return (basep && basep->toUInt() == 2)
+               || (exponentp && !(signedExponent && exponentp->num().isNegative()));
+    }
+    if (VN_IS(nodep, Div) || VN_IS(nodep, DivS) || VN_IS(nodep, ModDiv) || VN_IS(nodep, ModDivS)) {
+        const AstConst* const divisorp = VN_CAST(VN_AS(nodep, NodeBiop)->rhsp(), Const);
+        return divisorp && !divisorp->num().isEqZero();
+    }
+    return false;
+}
+
 // True for an operator that the solver lowers the same way for random and state operands
 static bool isPlainOperator(const AstNode* nodep) {
     return VN_IS(nodep, Eq) || VN_IS(nodep, EqWild) || VN_IS(nodep, Neq) || VN_IS(nodep, Lt)
@@ -208,7 +232,7 @@ static bool isPlainOperator(const AstNode* nodep) {
            || VN_IS(nodep, LogEq) || VN_IS(nodep, Add) || VN_IS(nodep, Sub) || VN_IS(nodep, Mul)
            || VN_IS(nodep, MulS) || VN_IS(nodep, Negate) || VN_IS(nodep, ShiftL)
            || VN_IS(nodep, ShiftR) || VN_IS(nodep, ShiftRS) || VN_IS(nodep, Cond)
-           || VN_IS(nodep, Extend) || VN_IS(nodep, ExtendS);
+           || VN_IS(nodep, Extend) || VN_IS(nodep, ExtendS) || isPlainConstOperator(nodep);
 }
 
 // For a static member of a class that is neither a base nor a derived class of classp,

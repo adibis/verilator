@@ -300,6 +300,60 @@ class test_state_index;
   endfunction
 endclass
 
+class test_state_ops;
+  rand int x;
+  rand bit [7:0] u;
+  rand bit [7:0] m;
+  rand int unsigned e;
+  rand int p;
+  int na[2];
+
+  constraint c {
+    x inside {[-40 : 40]};
+    na.sum() with (x / 4) == 6;
+    na.sum() with (x % 4) == 2;
+    na.sum() with (u / 3) == 8;
+    na.sum() with (u % 5) == 4;
+    na.sum() with (int'(m[3:0])) == 10;
+    m[7:4] == 4'h3;
+    e inside {[0 : 6]};
+    na.sum() with (2 ** e) == 32;
+    p inside {[-9 : 9]};
+    na.sum() with (p ** 2) == 50;
+  }
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x, 13);
+    `checkd(u, 12);
+    `checkd(m, 8'h35);
+    `checkd(e, 4);
+    `checkd(p * p, 25);
+  endfunction
+endclass
+
+class test_state_path;
+  rand int x;
+  int na[2];
+
+  constraint c {
+    x inside {[0 : 20]};
+    (na.sum() with (x)) % 7 == 3;
+    4'(na.sum() with (x)) == 4'ha;
+  }
+
+  function void verify();
+    int i;
+
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x, 5);
+  endfunction
+endclass
+
 typedef int int_arr_t[3];
 
 class test_state_typedef;
@@ -407,6 +461,14 @@ module t;
     end
     begin
       automatic test_state_range inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_ops inst = new();
+      repeat (20) inst.verify();
+    end
+    begin
+      automatic test_state_path inst = new();
       repeat (20) inst.verify();
     end
     $display("state array tests PASSED");
