@@ -9,6 +9,7 @@
 // verilog_format: off
 `define stop $stop
 `define checkr(gotv,expv) do if ((gotv) != (expv)) begin $write("%%Error: %s:%0d:  got=%f exp=%f\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+`define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
 module t;
@@ -98,6 +99,23 @@ module t;
     option.at_least = 0;
     cp_addr: coverpoint addr {bins addr0 = {0}; bins addr1 = {1};}
     cp_cmd: coverpoint cmd {bins read = {0}; bins write = {1};}
+    addr_cmd: cross cp_addr, cp_cmd;
+  endgroup
+
+  // An option.at_least that is not constant is evaluated when the covergroup is constructed
+  // (IEEE 1800-2023 19.7), here from a constructor argument; as a constant, the covergroup's is
+  // the default of its coverpoints and crosses, and a coverpoint's own overrides it
+  covergroup cg_at_least_arg(int n);
+    option.at_least = n;
+    cp_addr: coverpoint addr {
+      bins addr0 = {0};
+      bins addr1 = {1};
+    }
+    cp_cmd: coverpoint cmd {
+      option.at_least = n + 1;
+      bins read = {0};
+      bins write = {1};
+    }
     addr_cmd: cross cp_addr, cp_cmd;
   endgroup
 
@@ -268,6 +286,7 @@ module t;
   cg5 cg5_inst = new;
   cg_at_least cg_at_least_inst = new;
   cg_at_least_0 cg_at_least_0_inst = new;
+  cg_at_least_arg cg_at_least_arg_inst = new(2);
   cg_goal cg_goal_inst = new;
   cg_unsup_cross_opt cg_unsup_cross_opt_inst = new;
   cg_unnamed_cross cg_unnamed_cross_inst = new;
@@ -429,6 +448,20 @@ module t;
     cg_at_least_inst.sample();  // addr0 x read
     `checkr(cg_at_least_inst.get_inst_coverage(), (50.0 + 50.0 + 25.0) / 3);
     `checkr(cg_at_least_0_inst.get_inst_coverage(), 100.0);
+
+    // Sample cg_at_least_arg (option.at_least = 2, and 3 for cp_cmd)
+    `checkd(cg_at_least_arg_inst.option.at_least, 2);
+    `checkd(cg_at_least_arg_inst.cp_addr.option.at_least, 2);
+    `checkd(cg_at_least_arg_inst.cp_cmd.option.at_least, 3);
+    `checkd(cg_at_least_arg_inst.addr_cmd.option.at_least, 2);
+    addr = 0;
+    cmd = 0;
+    cg_at_least_arg_inst.sample();  // addr0 x read
+    cg_at_least_arg_inst.sample();  // addr0 x read
+    // addr0 and addr0 x read hit twice, read short of 3
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+    cg_at_least_arg_inst.sample();  // addr0 x read
+    `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 50.0 + 25.0) / 3);
 
     // Sample cg_goal (option.goal in cross body; does not affect hit counting)
     // cg_goal: 2 of 4 cross bins hit

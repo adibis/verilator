@@ -91,6 +91,14 @@ t.cg_at_least_0.cp_addr.addr0: 0
 t.cg_at_least_0.cp_addr.addr1: 0
 t.cg_at_least_0.cp_cmd.read: 0
 t.cg_at_least_0.cp_cmd.write: 0
+t.cg_at_least_arg.addr_cmd.<addr0,read> [cross]: 3
+t.cg_at_least_arg.addr_cmd.<addr0,write> [cross]: 0
+t.cg_at_least_arg.addr_cmd.<addr1,read> [cross]: 0
+t.cg_at_least_arg.addr_cmd.<addr1,write> [cross]: 0
+t.cg_at_least_arg.cp_addr.addr0: 3
+t.cg_at_least_arg.cp_addr.addr1: 0
+t.cg_at_least_arg.cp_cmd.read: 3
+t.cg_at_least_arg.cp_cmd.write: 0
 t.cg_be.cp_addr.hi: 2
 t.cg_be.cp_addr.lo: 2
 t.cg_be.cp_cmd.read: 2

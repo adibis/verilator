@@ -10,6 +10,7 @@
         // verilog_format: off
         `define stop $stop
         `define checkr(gotv,expv) do if ((gotv) != (expv)) begin $write("%%Error: %s:%0d:  got=%f exp=%f\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
+        `define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
         // verilog_format: on
         
         module t;
@@ -411,6 +412,35 @@
         //  cross: [addr1, write]
           endgroup
         
+          // An option.at_least that is not constant is evaluated when the covergroup is constructed
+          // (IEEE 1800-2023 19.7), here from a constructor argument; as a constant, the covergroup's is
+          // the default of its coverpoints and crosses, and a coverpoint's own overrides it
+          covergroup cg_at_least_arg(int n);
+            option.at_least = n;
+            cp_addr: coverpoint addr {
+%000003       bins addr0 = {0};
++000003  point: type=covergroup comment= hier=t.cg_at_least_arg.cp_addr.addr0
+%000000       bins addr1 = {1};
+-000000  point: type=covergroup comment= hier=t.cg_at_least_arg.cp_addr.addr1
+            }
+            cp_cmd: coverpoint cmd {
+              option.at_least = n + 1;
+%000003       bins read = {0};
++000003  point: type=covergroup comment= hier=t.cg_at_least_arg.cp_cmd.read
+%000000       bins write = {1};
+-000000  point: type=covergroup comment= hier=t.cg_at_least_arg.cp_cmd.write
+            }
+%000003     addr_cmd: cross cp_addr, cp_cmd;
++000003  point: type=covergroup comment= hier=t.cg_at_least_arg.addr_cmd.<addr0,read>
+        //  cross: [addr0, read]
+-000000  point: type=covergroup comment= hier=t.cg_at_least_arg.addr_cmd.<addr0,write>
+        //  cross: [addr0, write]
+-000000  point: type=covergroup comment= hier=t.cg_at_least_arg.addr_cmd.<addr1,read>
+        //  cross: [addr1, read]
+-000000  point: type=covergroup comment= hier=t.cg_at_least_arg.addr_cmd.<addr1,write>
+        //  cross: [addr1, write]
+          endgroup
+        
           // Cross with option.goal set in the cross body
           covergroup cg_goal;
 %000001     cp_addr: coverpoint addr {bins addr0 = {0}; bins addr1 = {1};}
@@ -766,6 +796,8 @@
 -000001  point: type=line comment=block hier=top.t
 %000001   cg_at_least_0 cg_at_least_0_inst = new;
 -000001  point: type=line comment=block hier=top.t
+%000001   cg_at_least_arg cg_at_least_arg_inst = new(2);
+-000001  point: type=line comment=block hier=top.t
 %000001   cg_goal cg_goal_inst = new;
 -000001  point: type=line comment=block hier=top.t
 %000001   cg_unsup_cross_opt cg_unsup_cross_opt_inst = new;
@@ -1105,6 +1137,43 @@
 -000000  point: type=line comment=block hier=top.t
 -000001  point: type=line comment=else hier=top.t
 %000001     `checkr(cg_at_least_0_inst.get_inst_coverage(), 100.0);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+        
+            // Sample cg_at_least_arg (option.at_least = 2, and 3 for cp_cmd)
+%000001     `checkd(cg_at_least_arg_inst.option.at_least, 2);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     `checkd(cg_at_least_arg_inst.cp_addr.option.at_least, 2);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     `checkd(cg_at_least_arg_inst.cp_cmd.option.at_least, 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     `checkd(cg_at_least_arg_inst.addr_cmd.option.at_least, 2);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     addr = 0;
+-000001  point: type=line comment=block hier=top.t
+%000001     cmd = 0;
+-000001  point: type=line comment=block hier=top.t
+%000001     cg_at_least_arg_inst.sample();  // addr0 x read
+-000001  point: type=line comment=block hier=top.t
+%000001     cg_at_least_arg_inst.sample();  // addr0 x read
+-000001  point: type=line comment=block hier=top.t
+            // addr0 and addr0 x read hit twice, read short of 3
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 0.0 + 25.0) / 3);
+-000001  point: type=line comment=block hier=top.t
+-000000  point: type=line comment=block hier=top.t
+-000001  point: type=line comment=else hier=top.t
+%000001     cg_at_least_arg_inst.sample();  // addr0 x read
+-000001  point: type=line comment=block hier=top.t
+%000001     `checkr(cg_at_least_arg_inst.get_inst_coverage(), (50.0 + 50.0 + 25.0) / 3);
 -000001  point: type=line comment=block hier=top.t
 -000000  point: type=line comment=block hier=top.t
 -000001  point: type=line comment=else hier=top.t

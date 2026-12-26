@@ -53,7 +53,7 @@ module t;
   // Error: non-constant coverpoint option value
   covergroup cg4;
     cp1: coverpoint cp_expr {
-      option.at_least = size_var;  // non-constant coverpoint option value
+      option.auto_bin_max = size_var;  // non-constant coverpoint option value
     }
   endgroup
 

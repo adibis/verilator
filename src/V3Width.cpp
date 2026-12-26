@@ -2540,6 +2540,12 @@ class WidthVisitor final : public VNVisitor {
         userIterateAndNext(nodep->valuep(), WidthVP{SELF, BOTH}.p());
         V3Const::constifyEdit(nodep->valuep());
     }
+    // Width option.at_least, which V3Covergroup stores into the int member
+    template <typename T_Option>
+    void widthCoverAtLeast(T_Option* nodep) {
+        iterateCheckSigned32(nodep, "at_least", nodep->valuep(), BOTH);
+        V3Const::constifyEdit(nodep->valuep());
+    }
     void visit(AstCgOptionAssign* nodep) override {
         // Recursive function widthing can reach a covergroup constructor without first visiting
         // its class, so find the owning covergroup structurally instead of using visit context.
@@ -2552,9 +2558,9 @@ class WidthVisitor final : public VNVisitor {
             widthCoverWeight(nodep);
             return;
         }
-        // V3Covergroup takes a constant option.at_least as the default for coverpoints/crosses
+        // V3Covergroup stores option.at_least, the default of the coverpoints and crosses
         if (nodep->optType() == VCoverOptionType::AT_LEAST) {
-            widthCoverInt(nodep);
+            widthCoverAtLeast(nodep);
             return;
         }
 
@@ -2607,8 +2613,11 @@ class WidthVisitor final : public VNVisitor {
             widthCoverWeight(nodep);
             return;
         }
-        if (nodep->optType() == VCoverOptionType::AT_LEAST
-            || nodep->optType() == VCoverOptionType::AUTO_BIN_MAX) {
+        if (nodep->optType() == VCoverOptionType::AT_LEAST) {
+            widthCoverAtLeast(nodep);
+            return;
+        }
+        if (nodep->optType() == VCoverOptionType::AUTO_BIN_MAX) {
             widthCoverInt(nodep);
             return;
         }

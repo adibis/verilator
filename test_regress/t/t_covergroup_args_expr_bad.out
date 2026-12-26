@@ -1,3 +1,9 @@
+%Warning-WIDTHEXPAND: t/t_covergroup_args_expr_bad.v:21:7: Operator COVEROPTION expects 32 bits on the at_least, but at_least's VARREF 'value' generates 1 bits.
+                                                         : ... note: In instance 't'
+   21 |       option.at_least = value;
+      |       ^~~~~~
+                      ... For warning description see https://verilator.org/warn/WIDTHEXPAND?v=latest
+                      ... Use "/* verilator lint_off WIDTHEXPAND */" and lint_on around source to disable this message.
 %Error: t/t_covergroup_args_expr_bad.v:19:26: Function 'function_ref' called in a covergroup expression has an output, inout, or non-const ref argument (IEEE 1800-2023 19.5).
                                             : ... note: In instance 't'
    19 |       bins ref_bin = {0, function_ref(value)};
@@ -19,12 +25,6 @@
                                             : ... note: In instance 't'
    21 |       option.at_least = value;
       |                         ^~~~~
-%Warning-COVERIGN: t/t_covergroup_args_expr_bad.v:21:25: Ignoring unsupported: non-constant 'option.at_least'; using default value
-                                                       : ... note: In instance 't'
-   21 |       option.at_least = value;
-      |                         ^~~~~
-                   ... For warning description see https://verilator.org/warn/COVERIGN?v=latest
-                   ... Use "/* verilator lint_off COVERIGN */" and lint_on around source to disable this message.
 %Error: t/t_covergroup_args_expr_bad.v:19:26: Non-constant expression in bin range; values must be constants (IEEE 1800-2023 19.5)
                                             : ... note: In instance 't'
    19 |       bins ref_bin = {0, function_ref(value)};

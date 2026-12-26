@@ -282,6 +282,8 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     // type_option members through which SystemVerilog may set type_option.merge_instances,
     // see CovergroupAssignValidVisitor::mergeableTypeOptions()
     const std::set<const AstVar*>& m_mergeableTypeOptions;
+    // The covergroup sets option.at_least: 1 if to a constant, 2 if not, else 0
+    int m_cgAtLeastSet = 0;
     int m_cgAtLeast = 1;  // Covergroup option.at_least
 
     struct EmbeddedEventTrigger final {
@@ -391,23 +393,17 @@ class FunctionalCoverageVisitor final : public VNVisitor {
     }
 
     // Store the covergroup-level options (IEEE 1800-2023 19.7) where SystemVerilog and the
-    // runtime read them.  The instance options, option.weight and option.get_inst_coverage,
-    // are evaluated by the constructor, as are the other instance options; the type options,
+    // runtime read them.  The instance options, option.weight, option.at_least and
+    // option.get_inst_coverage, are evaluated by the constructor; the type options,
     // type_option.weight and type_option.merge_instances, are constant, and initialize the
     // static member.  Without its own type_option.merge_instances, a covergroup has the
-    // default of --coverage-merge-instances.  A constant option.at_least is the default of
-    // the coverpoints and crosses.
+    // default of --coverage-merge-instances.  The option.at_least is the default of the
+    // coverpoints and crosses (see itemAtLeast).
     void lowerCovergroupOptions() {
         bool mergeSet = false;  // The covergroup sets type_option.merge_instances
         m_cgAtLeast = 1;
+        m_cgAtLeastSet = 0;
         for (AstCgOptionAssign* const optp : m_cgOptions) {
-            if (optp->optType() == VCoverOptionType::AT_LEAST) {
-                if (const AstConst* const constp = constOption(optp->valuep(), optp->optType())) {
-                    m_cgAtLeast = constAtLeast(constp);
-                }
-                VL_DO_DANGLING(pushDeletep(optp->unlinkFrBack()), optp);
-                continue;
-            }
             FileLine* const fl = optp->fileline();
             // V3Width left the type options constant, and type_option.weight non-negative
             const AstConst* const constp = VN_CAST(optp->valuep(), Const);
@@ -416,6 +412,10 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 member = "merge_instances";
                 m_cgMergeInstances = !constp->num().isEqZero();
                 mergeSet = true;
+            } else if (optp->optType() == VCoverOptionType::AT_LEAST) {
+                member = "at_least";
+                if (constp) m_cgAtLeast = constAtLeast(constp);
+                m_cgAtLeastSet = constp ? 1 : 2;
             } else if (optp->optType() == VCoverOptionType::GET_INST_COVERAGE) {
                 member = "get_inst_coverage";
             } else {
@@ -895,11 +895,14 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                   || optp->optType() == VCoverOptionType::AUTO_BIN_MAX)) {
                 continue;
             }
-            const AstConst* const constp = constOption(optp->valuep(), optp->optType());
-            if (!constp) continue;
             if (optp->optType() == VCoverOptionType::AT_LEAST) {
-                atLeastOut = constAtLeast(constp);
-            } else {
+                // The constructor evaluates one not constant (see itemAtLeast)
+                if (const AstConst* const constp = VN_CAST(optp->valuep(), Const)) {
+                    atLeastOut = constAtLeast(constp);
+                }
+                continue;
+            }
+            if (const AstConst* const constp = constOption(optp->valuep(), optp->optType())) {
                 autoBinMaxOut = constp->toSInt();
             }
         }
@@ -911,6 +914,31 @@ class FunctionalCoverageVisitor final : public VNVisitor {
                 autoBinMaxOut = 64;  // Default per IEEE 1800-2023 Table 19-1
             }
         }
+    }
+
+    // The option.at_least of an item, against which its runtime counts hits: its own, else the
+    // covergroup's, which is its default (IEEE 1800-2023 19.7 Table 19-2).  The constructor
+    // evaluates either into the item's option.at_least; atLeastValue is that of a constant.
+    AstNodeExpr* itemAtLeast(FileLine* fl, AstNodeFuncCovItem* itemp, AstNode* optionsp,
+                             int atLeastValue) {
+        AstNodeExpr* valuep = nullptr;
+        bool constant = m_cgAtLeastSet != 2;
+        for (AstNode* const nodep : VNList<AstNode>{optionsp}) {
+            const AstCoverOption* const optp = VN_AS(nodep, CoverOption);
+            if (optp->optType() == VCoverOptionType::AT_LEAST) {
+                if (valuep) VL_DO_DANGLING(pushDeletep(valuep), valuep);
+                valuep = optp->valuep()->cloneTree(false);
+                constant = VN_IS(valuep, Const);
+            }
+        }
+        if (!valuep && m_cgAtLeastSet) {
+            valuep = newOptionSel(fl, optionVar(false), "at_least", VAccess::READ);
+        }
+        if (!valuep) return cnum(fl, static_cast<uint32_t>(atLeastValue));
+        m_constructorp->addStmtsp(new AstAssign{
+            fl, newOptionSel(fl, itemp->optionVarp(), "at_least", VAccess::WRITE), valuep});
+        if (constant) return cnum(fl, static_cast<uint32_t>(atLeastValue));
+        return newOptionSel(fl, itemp->optionVarp(), "at_least", VAccess::READ);
     }
 
     // IEEE 1800-2023 19.5.2: an enum coverpoint has one automatic bin per enumeration value
@@ -2516,10 +2544,11 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const bool prot = v3Global.opt.protectIds();
         const std::string hier
             = VIdProtect::protectWordsIf(m_covergroupName + "." + coverpointp->name(), prot);
+        AstNodeExpr* const atLeastp
+            = itemAtLeast(fl, coverpointp, coverpointp->optionsp(), atLeastValue);
         m_constructorp->addStmtsp(
             itemCall(fl, cpVarp, VCMethod::COVERGROUP_INIT,
-                     {ctext(fl, quoted(hier)), cnum(fl, static_cast<uint32_t>(atLeastValue)),
-                      cnum(fl, static_cast<uint32_t>(idx))})
+                     {ctext(fl, quoted(hier)), atLeastp, cnum(fl, static_cast<uint32_t>(idx))})
                 ->makeStmt());
         for (AstNodeStmt* const nsp : namerStmts) m_constructorp->addStmtsp(nsp);
         if (dynamic) {
@@ -3941,11 +3970,12 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         const bool prot = v3Global.opt.protectIds();
         const std::string hier
             = VIdProtect::protectWordsIf(m_covergroupName + "." + crossp->name(), prot);
+        AstNodeExpr* const atLeastp = itemAtLeast(fl, crossp, crossp->optionsp(), atLeastValue);
         m_constructorp->addStmtsp(makeCrossCpsCall(
             fl, cpVars,
             itemCall(fl, cxVarp, VCMethod::COVERGROUP_INIT,
-                     {ctext(fl, quoted(hier)), cnum(fl, static_cast<uint32_t>(atLeastValue)),
-                      cnum(fl, static_cast<uint32_t>(dims)), ctext(fl, "__Vcx_cps"),
+                     {ctext(fl, quoted(hier)), atLeastp, cnum(fl, static_cast<uint32_t>(dims)),
+                      ctext(fl, "__Vcx_cps"),
                       ctext(fl, quoted(VIdProtect::protectIf(fl->filename(), prot))),
                       cnum(fl, static_cast<uint32_t>(fl->lineno())),
                       cnum(fl, static_cast<uint32_t>(fl->firstColumn()))})));
