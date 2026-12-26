@@ -602,7 +602,7 @@ public:
 };
 class AstDistItem final : public AstNode {
     // Constraint distribution item
-    // @astgen op1 := rangep : AstNodeExpr
+    // @astgen op1 := rangep : Optional[AstNodeExpr] // nullptr for the 'default' item
     // @astgen op2 := weightp : AstNodeExpr
     bool m_isWhole = false;  // True for weight ':/', false for ':='
 public:
@@ -616,6 +616,7 @@ public:
     void dumpJson(std::ostream& str) const override;
     void isWhole(bool flag) { m_isWhole = flag; }
     bool isWhole() const { return m_isWhole; }
+    bool isDefault() const { return !rangep(); }
 };
 class AstPatternItem final : public AstNode {
     // Item of an AstPattern: 'value', 'key: value', 'default: value' or 'count{values}'

@@ -14,11 +14,6 @@ endinterface
 module t (
     input clk
 );
-  class C;
-    rand int x;
-    constraint c {x dist {default :/ 1};}
-  endclass
-
   clocking cb @(posedge clk);
     property p;
       1;

@@ -74,6 +74,32 @@ class DistVarWeightRange;
   }
 endclass
 
+class DistDefault;
+  rand bit [7:0] x;
+  constraint c {x dist {8'd1 := 1, [8'd2 : 8'd5] :/ 2, default :/ 1};}
+endclass
+
+class DistDefaultZero;
+  rand bit [7:0] x;
+  constraint c {x dist {8'd5 := 1, [8'd10 : 8'd12] := 1, default :/ 0};}
+endclass
+
+class DistDefaultVarWeight;
+  rand bit [7:0] x;
+  int wd = 3;
+  constraint c {x dist {8'd7 := 0, [8'd0 : 8'd5] :/ 1, default :/ wd};}
+endclass
+
+class DistDefaultOnly;
+  rand bit [7:0] x;
+  constraint c {x dist {default :/ 1}; x > 8'd200;}
+endclass
+
+class DistDefaultSigned;
+  rand bit signed [7:0] x;
+  constraint c {x dist {[-8'sd2 : 8'sd2] :/ 1, default :/ 1};}
+endclass
+
 class DistVarWeightWithExclusion;
   rand bit [7:0] x;
   constraint c {
@@ -173,6 +199,72 @@ module t;
       end
     end
     `check_range(count_range_high, total * 60 / 100, total * 90 / 100);
+
+    // Default item: every value no other item holds, weighted as one range
+    begin
+      automatic DistDefault dd = new;
+      automatic int seen[int];
+      repeat (total) begin
+        randomize_result = dd.randomize();
+        `checkd(randomize_result, 1);
+        if (dd.x > 8'd5) seen[int'(dd.x)]++;
+      end
+      `check_range(seen.sum(), total * 15 / 100, total * 35 / 100);
+      `check_range(seen.size(), 100, 250);
+    end
+
+    // Zero-weight default item: only the values of the other items, in any item order
+    begin
+      automatic DistDefaultZero ddz = new;
+      bit [7:0] v;
+      repeat (20) begin
+        randomize_result = ddz.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ddz.x == 8'd5 || (ddz.x >= 8'd10 && ddz.x <= 8'd12), 1'b1);
+        randomize_result = std::randomize(v) with {v dist {default :/ 0, 8'd9 := 1};};
+        `checkd(randomize_result, 1);
+        `checkd(v, 9);
+      end
+    end
+
+    // Runtime default weight; a value listed with zero weight stays excluded
+    begin
+      automatic DistDefaultVarWeight ddv = new;
+      count_high = 0;
+      repeat (total) begin
+        randomize_result = ddv.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ddv.x != 8'd7, 1'b1);
+        if (ddv.x > 8'd5) count_high++;
+      end
+      `check_range(count_high, total * 60 / 100, total * 90 / 100);
+    end
+
+    // Default item alone holds every value
+    begin
+      automatic DistDefaultOnly ddo = new;
+      bit [7:0] v;
+      repeat (20) begin
+        randomize_result = ddo.randomize();
+        `checkd(randomize_result, 1);
+        `checkd(ddo.x > 8'd200, 1'b1);
+        randomize_result = std::randomize(v) with {v dist {default :/ 1}; v > 8'd200;};
+        `checkd(randomize_result, 1);
+        `checkd(v > 8'd200, 1'b1);
+      end
+    end
+
+    // Signed expression: the default item holds the values below and above [-2:2]
+    begin
+      automatic DistDefaultSigned dds = new;
+      count_high = 0;
+      repeat (total) begin
+        randomize_result = dds.randomize();
+        `checkd(randomize_result, 1);
+        if (dds.x < -8'sd2) count_high++;
+      end
+      `check_range(count_high, total * 10 / 100, total * 40 / 100);
+    end
 
     vwwe = new;
     repeat (total) begin

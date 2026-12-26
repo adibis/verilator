@@ -8,43 +8,40 @@
 %Error-UNSUPPORTED: t/t_parse_unsup.v:11:22: Unsupported: Modport empty expression
    11 |   modport m(input .x());
       |                      ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:19:35: Unsupported: 'default :/' constraint
-   19 |     constraint c {x dist {default :/ 1};}
-      |                                   ^~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:23:14: Unsupported: assertion items in clocking blocks
-   23 |     property p;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:18:14: Unsupported: assertion items in clocking blocks
+   18 |     property p;
       |              ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:28:14: Unsupported: property port 'local'
-   28 |   property p(local input int a);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:23:14: Unsupported: property port 'local'
+   23 |   property p(local input int a);
       |              ^~~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:31:15: Unsupported: property port 'local'
-   31 |   property p2(local int a);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:26:15: Unsupported: property port 'local'
+   26 |   property p2(local int a);
       |               ^~~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:36:9: Unsupported: Verilog 1995 gate primitive: rtran
-   36 |   rtran (a, b);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:31:9: Unsupported: Verilog 1995 gate primitive: rtran
+   31 |   rtran (a, b);
       |         ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:37:9: Unsupported: Verilog 1995 gate primitive: rcmos
-   37 |   rcmos (a, b, c, d);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:32:9: Unsupported: Verilog 1995 gate primitive: rcmos
+   32 |   rcmos (a, b, c, d);
       |         ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:38:11: Unsupported: Verilog 1995 gate primitive: tranif0
-   38 |   tranif0 (a, b, c);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:33:11: Unsupported: Verilog 1995 gate primitive: tranif0
+   33 |   tranif0 (a, b, c);
       |           ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:39:8: Unsupported: Verilog 1995 gate primitive: cmos
-   39 |   cmos (a, b, c, d);
+%Error-UNSUPPORTED: t/t_parse_unsup.v:34:8: Unsupported: Verilog 1995 gate primitive: cmos
+   34 |   cmos (a, b, c, d);
       |        ^
-%Error-UNSUPPORTED: t/t_parse_unsup.v:44:13: Unsupported: with[] stream expression
-   44 |     {>>{arr with [1]}} = x;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:39:13: Unsupported: with[] stream expression
+   39 |     {>>{arr with [1]}} = x;
       |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:45:13: Unsupported: with[] stream expression
-   45 |     {>>{arr with [1:2]}} = x;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:40:13: Unsupported: with[] stream expression
+   40 |     {>>{arr with [1:2]}} = x;
       |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:46:13: Unsupported: with[] stream expression
-   46 |     {>>{arr with [1+:2]}} = x;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:41:13: Unsupported: with[] stream expression
+   41 |     {>>{arr with [1+:2]}} = x;
       |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:47:13: Unsupported: with[] stream expression
-   47 |     {>>{arr with [3-:2]}} = x;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:42:13: Unsupported: with[] stream expression
+   42 |     {>>{arr with [3-:2]}} = x;
       |             ^~~~
-%Error-UNSUPPORTED: t/t_parse_unsup.v:48:9: Unsupported: repeat event control
-   48 |     x = repeat (2) @(posedge clk) 1;
+%Error-UNSUPPORTED: t/t_parse_unsup.v:43:9: Unsupported: repeat event control
+   43 |     x = repeat (2) @(posedge clk) 1;
       |         ^~~~~~
 %Error: Exiting due to

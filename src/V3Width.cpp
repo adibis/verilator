@@ -4689,6 +4689,17 @@ class WidthVisitor final : public VNVisitor {
         for (AstNode* const itemp : nodep->itemspList()) {
             VL_DO_DANGLING(userIterate(itemp, WidthVP{CONTEXT_DET, PRELIM}.p()), itemp);
         }
+        AstDistItem* defaultp = nullptr;
+        for (AstDistItem* ditemp = nodep->itemsp(); ditemp;) {
+            AstDistItem* const nextp = VN_AS(ditemp->nextp(), DistItem);
+            if (ditemp->isDefault() && defaultp) {
+                ditemp->v3error("Dist has more than one 'default' item (IEEE 1800-2023 18.5.3)");
+                VL_DO_DANGLING(pushDeletep(ditemp->unlinkFrBack()), ditemp);
+            } else if (ditemp->isDefault()) {
+                defaultp = ditemp;
+            }
+            ditemp = nextp;
+        }
 
         AstBasicDType* dtypep = VN_CAST(nodep->exprp()->dtypep(), BasicDType);
         AstNodeDType* subDTypep = nullptr;
@@ -4706,6 +4717,7 @@ class WidthVisitor final : public VNVisitor {
             int mwidth = nodep->exprp()->widthMin();
             bool isFourstate = nodep->exprp()->dtypep()->isFourstate();
             for (const AstDistItem* const itemp : nodep->itemspList()) {
+                if (itemp->isDefault()) continue;
                 const AstNodeExpr* const rangep = itemp->rangep();
                 width = std::max(width, rangep->width());
                 mwidth = std::max(mwidth, rangep->widthMin());
@@ -4718,6 +4730,7 @@ class WidthVisitor final : public VNVisitor {
         iterateCheck(nodep, "Dist expression", nodep->exprp(), CONTEXT_DET, FINAL, subDTypep,
                      EXTEND_EXP);
         for (AstDistItem* const ditemp : nodep->itemspList()) {
+            if (ditemp->isDefault()) continue;
             AstNode* const itemp = ditemp->rangep();
             if (VN_IS(itemp, InsideRange)) {
                 userIterate(itemp, WidthVP{subDTypep, FINAL}.p());
@@ -4732,7 +4745,7 @@ class WidthVisitor final : public VNVisitor {
         if (m_constraintp) {
             bool canLower = true;
             for (AstDistItem* const ditemp : nodep->itemspList()) {
-                if (VN_IS(ditemp->rangep(), InsideRange)) continue;
+                if (ditemp->isDefault() || VN_IS(ditemp->rangep(), InsideRange)) continue;
                 // An integral item is a plain equality on either path, so it may be
                 // non-constant.  Testing for AstConst here instead would silently drop
                 // the weights of a dist whose items are state variables.  Compound
@@ -4748,11 +4761,24 @@ class WidthVisitor final : public VNVisitor {
         }
 
         // Outside constraint: lower to inside (ignores weights)
+        // The default item holds the values no other item holds, so it is lowered last
+        if (defaultp) nodep->addItemsp(defaultp->unlinkFrBack());
         AstNodeExpr* newp = nullptr;
+        AstNodeExpr* listedp = nullptr;  // Value is in an item other than the default
         for (AstDistItem* const itemp : nodep->itemspList()) {
-            AstNodeExpr* inewp
-                = insideItem(nodep, nodep->exprp()->cloneTreePure(false), itemp->rangep());
-            if (!inewp) continue;
+            AstNodeExpr* inewp;
+            if (itemp != defaultp) {
+                inewp = insideItem(nodep, nodep->exprp()->cloneTreePure(false), itemp->rangep());
+                if (!inewp) continue;
+                if (defaultp) {
+                    AstNodeExpr* const copyp = inewp->cloneTreePure(false);
+                    listedp = listedp ? new AstLogOr{itemp->fileline(), listedp, copyp} : copyp;
+                }
+            } else if (listedp) {
+                inewp = new AstLogNot{itemp->fileline(), listedp};
+            } else {
+                inewp = new AstConst{itemp->fileline(), AstConst::BitTrue{}};
+            }
             AstNodeExpr* const cmpp
                 = new AstGt{itemp->fileline(), itemp->weightp()->unlinkFrBack(),
                             new AstConst{itemp->fileline(), 0}};

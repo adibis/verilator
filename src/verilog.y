@@ -8392,16 +8392,18 @@ dist_list<distItemp>:  // ==IEEE: dist_list
         ;
 
 dist_item<distItemp>:  // ==IEEE: dist_item + dist_weight
+        //                      // An unsupported value_range is nullptr, and makes no item
                 value_range
-                        { $$ = new AstDistItem{$1->fileline(), $1, new AstConst{$1->fileline(), 1}}; }
+                        { $$ = $1 ? new AstDistItem{$1->fileline(), $1, new AstConst{$1->fileline(), 1}} : nullptr; }
         |       value_range yP_COLONEQ  expr
-                        { $$ = new AstDistItem{$2, $1, $3}; }
+                        { $$ = $1 ? new AstDistItem{$2, $1, $3} : nullptr;
+                          if (!$$) DEL($3); }
         |       value_range yP_COLONDIV expr
-                        { $$ = new AstDistItem{$2, $1, $3}; $$->isWhole(true); }
+                        { $$ = $1 ? new AstDistItem{$2, $1, $3} : nullptr;
+                          if ($$) { $$->isWhole(true); } else { DEL($3); } }
         //                      // IEEE 1800-2023 added:
         |       yDEFAULT yP_COLONDIV expr
-                        { BBUNSUP($<fl>2, "Unsupported: 'default :/' constraint");
-                          $$ = nullptr; DEL($3); }
+                        { $$ = new AstDistItem{$1, nullptr, $3}; $$->isWhole(true); }
         ;
 
 extern_constraint_declaration<constraintp>:  // ==IEEE: extern_constraint_declaration

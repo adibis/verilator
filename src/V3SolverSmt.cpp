@@ -3413,7 +3413,7 @@ class SolverSmtLowering final : public V3SolverLowering {
     }
 
     struct DistBucket final {
-        AstNodeExpr* rangep;  // A single value or an InsideRange
+        AstNodeExpr* rangep;  // A single value, an InsideRange, or nullptr for the default item
         AstNodeExpr* weightExprp;  // Effective 64-bit weight (range weight scaled by size)
     };
 
@@ -3451,8 +3451,9 @@ class SolverSmtLowering final : public V3SolverLowering {
         return buckets;
     }
 
-    // Membership test for one bucket: a range comparison or an equality.
+    // Membership test for one bucket: a range comparison, an equality, or the default item's.
     static AstNodeExpr* newDistMembershipTerm(AstDist* distp, AstNodeExpr* rangep) {
+        if (!rangep) return newDistDefaultMembership(distp);
         if (const AstInsideRange* const irp = VN_CAST(rangep, InsideRange)) {
             return newDistRangeMembership(distp, irp);
         }
@@ -3462,6 +3463,26 @@ class SolverSmtLowering final : public V3SolverLowering {
         AstNodeExpr* const eqp = new AstEq{fl, eqExprp, rangep->cloneTreePure(false)};
         eqp->user1(true);
         return eqp;
+    }
+
+    // The default item holds every value that no other item holds (IEEE 1800-2023 18.5.3)
+    static AstNodeExpr* newDistDefaultMembership(AstDist* distp) {
+        FileLine* const fl = distp->fileline();
+        AstNodeExpr* listedp = nullptr;
+        for (AstDistItem* const ditemp : distp->itemspList()) {
+            if (ditemp->isDefault()) continue;
+            AstNodeExpr* const termp = newDistMembershipTerm(distp, ditemp->rangep());
+            if (listedp) {
+                listedp = new AstLogOr{fl, listedp, termp};
+                listedp->user1(true);
+            } else {
+                listedp = termp;
+            }
+        }
+        if (!listedp) return new AstConst{fl, AstConst::BitTrue{}};
+        AstNodeExpr* const notp = new AstLogNot{fl, listedp};
+        notp->user1(true);
+        return notp;
     }
 
     // Hard constraint that the dist value stays inside the union of its ranges
@@ -3706,6 +3727,8 @@ class SolverSmtLowering final : public V3SolverLowering {
                 constraintExprp = newDistRangeMembership(distp, irp);
             } else if (irp) {
                 constraintExprp = newUniformRangePick(distp, irp);
+            } else if (!buckets[i].rangep) {
+                constraintExprp = newDistDefaultMembership(distp);
             } else {
                 AstNodeExpr* const distExprCopyp = distp->exprp()->cloneTreePure(false);
                 distExprCopyp->user1(true);
