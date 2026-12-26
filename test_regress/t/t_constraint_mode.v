@@ -102,6 +102,18 @@ class item_t;
   constraint broken { value == 2; }
 endclass
 
+// constraint_mode() without an object, whose on_off argument is a bit
+class ConsModeArg;
+  rand int x;
+  constraint cons_x {x > 0;}
+  function void set_mode(int v);
+    constraint_mode(v);
+  endfunction
+  function void set_mode_real(real v);
+    constraint_mode(v);
+  endfunction
+endclass
+
 module t;
   item_t item = new;
   int result = 0;
@@ -173,6 +185,19 @@ module t;
     automatic int i = 1;
     wild[i] = new;
     `check_alias(wild[i])
+  end
+
+  // An integral value gives its least significant bit, and a real value is rounded first
+  initial begin
+    automatic ConsModeArg cm = new;
+    cm.set_mode(2);
+    `checkd(cm.cons_x.constraint_mode(), 0);
+    cm.set_mode(3);
+    `checkd(cm.cons_x.constraint_mode(), 1);
+    cm.set_mode_real(0.25);
+    `checkd(cm.cons_x.constraint_mode(), 0);
+    cm.set_mode_real(0.75);
+    `checkd(cm.cons_x.constraint_mode(), 1);
   end
 
   initial begin

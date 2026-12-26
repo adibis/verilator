@@ -9360,12 +9360,21 @@ class WidthVisitor final : public VNVisitor {
         AstWith* withp = nullptr;
         if (nodep->name() == "rand_mode" || nodep->name() == "constraint_mode") {
             v3Global.useRandomizeMethods(true);
-            // Width only a call, which needs its function resolved; widthing the other
-            // argument forms would add width warnings
-            for (const AstArg* const argp : nodep->argspList()) {
-                if (VN_IS(argp->exprp(), NodeFTaskRef)) {
-                    userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
+            // The on_off argument is a bit (IEEE 1800-2023 18.8, 18.9): the least significant
+            // bit of the value, after rounding a real. Widthed self-determined, so with no width
+            // warning, as is a call, which needs its function resolved
+            for (AstArg* const argp : nodep->argspList()) {
+                // A bit already, as a logical operator is, needs no widthing here
+                if (argp->exprp()->dtypep() && argp->exprp()->width() == 1) continue;
+                userIterate(argp->exprp(), WidthVP{SELF, BOTH}.p());
+                if (argp->exprp()->isDouble()) spliceCvtS(argp->exprp(), false, 32);
+                AstNodeExpr* const exprp = argp->exprp();
+                if (!exprp->dtypep()->skipRefp()->isIntegralOrPacked() || exprp->width() == 1) {
+                    continue;
                 }
+                VNRelinker relinker;
+                exprp->unlinkFrBack(&relinker);
+                relinker.relink(new AstSel{exprp->fileline(), exprp, 0, 1});
             }
             nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
             return;  // Handled in V3Randomize

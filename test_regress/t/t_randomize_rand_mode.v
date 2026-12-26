@@ -104,6 +104,17 @@ class Packet extends Base;
 
 endclass
 
+// rand_mode() without an object, whose on_off argument is a bit
+class ModeArg;
+  rand int m;
+  function void set_mode(int v);
+    rand_mode(v);
+  endfunction
+  function void set_mode_real(real v);
+    rand_mode(v);
+  endfunction
+endclass
+
 module t;
 
   Packet p;
@@ -160,6 +171,19 @@ module t;
       `checkh(idxw.size(), 0);
       `checkh(idxd.size(), 0);
       `checkh(idxq.size(), 0);
+    end
+
+    begin
+      // An integral value gives its least significant bit, and a real value is rounded first
+      automatic ModeArg ma = new;
+      ma.set_mode(2);
+      `checkh(ma.m.rand_mode(), 0);
+      ma.set_mode(3);
+      `checkh(ma.m.rand_mode(), 1);
+      ma.set_mode_real(0.25);
+      `checkh(ma.m.rand_mode(), 0);
+      ma.set_mode_real(0.75);
+      `checkh(ma.m.rand_mode(), 1);
     end
 
     $write("*-* All Finished *-*\n");
