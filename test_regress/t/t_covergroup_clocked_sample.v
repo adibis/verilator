@@ -29,7 +29,22 @@ module t;
 
   cg_ev cg_ev_inst = new;
 
+  // A covergroup variable samples only while it holds an instance (IEEE 1800-2023 19.4)
+  covergroup cg_late @(posedge clk);
+    cp_data: coverpoint data {
+      bins zero = {2'b00};
+      bins one = {2'b01};
+      bins two = {2'b10};
+      bins three = {2'b11};
+    }
+  endgroup
+
+  cg_late cg_late_inst;
+  cg_late cg_never_inst;
+
   int cyc = 0;
+
+  always @(negedge clk) if (cyc == 2) cg_late_inst = new;
 
   always @(posedge clk) begin
     cyc <= cyc + 1;

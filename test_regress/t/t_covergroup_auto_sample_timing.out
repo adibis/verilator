@@ -6,3 +6,7 @@ t.cg_ev.cp_data.one: 1
 t.cg_ev.cp_data.three: 0
 t.cg_ev.cp_data.two: 1
 t.cg_ev.cp_data.zero: 0
+t.cg_late.cp_data.one: 1
+t.cg_late.cp_data.three: 1
+t.cg_late.cp_data.two: 1
+t.cg_late.cp_data.zero: 0
