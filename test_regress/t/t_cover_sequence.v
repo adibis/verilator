@@ -112,6 +112,27 @@ module t;
   cover sequence (a [*MIN_N:$]) hit_consrep_unbounded_param++;
   cover sequence (a [*2] ##1 a [+]) hit_consrep_unbounded_param_expanded++;
 
+  // A disable or a dropped throughout guard ends the attempts waiting in an unbounded delay
+  // (IEEE 1800-2023 16.12, 16.9.9), and later attempts count each match. The attempt at 30 is
+  // disabled at 32 and the one at 33 matches at 35 and 37. The attempt at 40 ends where the
+  // guard drops at 43 and the one at 44 matches at 46 and 48. The attempt at 50 is disabled at
+  // 52.
+  wire wa1 = cyc == 30 || cyc == 33;
+  wire wb1 = cyc == 35 || cyc == 37;
+  wire wa2 = cyc == 40 || cyc == 44;
+  wire wb2 = cyc == 46 || cyc == 48;
+  int hit_wait_disable = 0;
+  int hit_wait_throughout = 0;
+  int hit_wait_disable_only = 0;
+  cover sequence (disable iff (cyc == 32) wa1 ##[1:$] wb1) hit_wait_disable++;
+  cover sequence ((cyc != 43) throughout (wa2 ##[1:$] wb2)) hit_wait_throughout++;
+  cover sequence (disable iff (cyc == 52) (cyc == 50) ##[1:$] (cyc == 55)) hit_wait_disable_only++;
+  final begin
+    `checkd(hit_wait_disable, 2);
+    `checkd(hit_wait_throughout, 2);
+    `checkd(hit_wait_disable_only, 0);
+  end
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc=%0d crc=%x a=%b b=%b c=%b d=%b e=%b\n", $time, cyc, crc, a, b, c, d, e);

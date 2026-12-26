@@ -2036,7 +2036,7 @@ class SvaNfaLowering final {
     }
 
     // Phase 2b: In-place ring storage and registered ring metadata.
-    void emitDelayRingUpdates(LowerCtx& c) {
+    void emitDelayRingUpdates(LowerCtx& c, const bool countMatches) {
         const bool asyncDisable = isAsyncDisable(c.disableExprp);
         for (V3GraphVertex& vtxr : c.graph.m_graph.vertices()) {
             SvaStateVertex* const vtxp = static_cast<SvaStateVertex*>(&vtxr);
@@ -2157,6 +2157,14 @@ class SvaNfaLowering final {
             clearCountp->addNext(new AstAssignDly{c.flp,
                                                   new AstVarRef{c.flp, idxp, VAccess::WRITE},
                                                   newTypedConstp(c.flp, idxp->dtypep(), 0)});
+            if (size == 1 && countMatches) {
+                // The outgoing slot of a one-slot ring is valid on every tick. Property modes keep
+                // it, as clearing it there exposes their per-tick count of an unbounded delay
+                AstVar* const headVarp = vtxp->datap()->delayRingHeadVarp;
+                clearCountp->addNext(
+                    new AstAssignDly{c.flp, new AstVarRef{c.flp, headVarp, VAccess::WRITE},
+                                     newTypedConstp(c.flp, headVarp->dtypep(), 0)});
+            }
             updateBodyp = new AstIf{c.flp, clearCondp, clearCountp, updateBodyp};
 
             addStateAlways(c, updateBodyp, asyncDisable ? clearCountp->cloneTree(true) : nullptr);
@@ -2850,7 +2858,7 @@ public:
 
         // Phase 2/2b/2c: Emit NBA register updates and in-place delay-ring writes.
         emitStateRegisterNba(c);
-        emitDelayRingUpdates(c);
+        emitDelayRingUpdates(c, countMatches);
         emitAndCombinerDoneLatchNba(c);
         emitKillAckNba(c);
 
