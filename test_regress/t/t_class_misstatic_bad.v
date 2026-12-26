@@ -34,6 +34,8 @@ class Extends extends Cls;
   static function void extstatic();
     nonstatic();  // <--- bad static ref
     isst();
+    rand_mode(0);  // <--- bad static ref
+    constraint_mode(0);  // <--- bad static ref
   endfunction
   function new();
     Cls c = super.nonstatic_retcls();

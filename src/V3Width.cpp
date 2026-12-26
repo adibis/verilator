@@ -9364,6 +9364,10 @@ class WidthVisitor final : public VNVisitor {
         if (nodep->name() == "rand_mode" || nodep->name() == "constraint_mode") {
             v3Global.useRandomizeMethods(true);
             nodep->dtypep(nodep->findBasicDType(VBasicDTypeKwd::INT));
+            if (m_ftaskp && m_ftaskp->isStatic()) {
+                nodep->v3error("Cannot call non-static member function "
+                               << nodep->prettyNameQ() << " without object (IEEE 1800-2023 8.10)");
+            }
             return;  // Handled in V3Randomize
         } else if (nodep->name() == "randomize" || nodep->name() == "srandom"
                    || (!nodep->taskp()

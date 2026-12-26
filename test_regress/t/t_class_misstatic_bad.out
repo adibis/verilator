@@ -11,12 +11,20 @@
                                       : ... note: In instance 't'
    35 |     nonstatic();   
       |     ^~~~~~~~~
-%Error: t/t_class_misstatic_bad.v:45:10: Cannot call non-static member function 'nonstatic' without object (IEEE 1800-2023 8.10)
+%Error: t/t_class_misstatic_bad.v:37:5: Cannot call non-static member function 'rand_mode' without object (IEEE 1800-2023 8.10)
+                                      : ... note: In instance 't'
+   37 |     rand_mode(0);   
+      |     ^~~~~~~~~
+%Error: t/t_class_misstatic_bad.v:38:5: Cannot call non-static member function 'constraint_mode' without object (IEEE 1800-2023 8.10)
+                                      : ... note: In instance 't'
+   38 |     constraint_mode(0);   
+      |     ^~~~~~~~~~~~~~~
+%Error: t/t_class_misstatic_bad.v:47:10: Cannot call non-static member function 'nonstatic' without object (IEEE 1800-2023 8.10)
                                        : ... note: In instance 't'
-   45 |     Cls::nonstatic();   
+   47 |     Cls::nonstatic();   
       |          ^~~~~~~~~
-%Error: t/t_class_misstatic_bad.v:51:10: Cannot call non-static member function 'nonstatic' without object (IEEE 1800-2023 8.10)
+%Error: t/t_class_misstatic_bad.v:53:10: Cannot call non-static member function 'nonstatic' without object (IEEE 1800-2023 8.10)
                                        : ... note: In instance 't'
-   51 |     Cls::nonstatic();   
+   53 |     Cls::nonstatic();   
       |          ^~~~~~~~~
 %Error: Exiting due to
