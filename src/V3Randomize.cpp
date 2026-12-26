@@ -1558,7 +1558,8 @@ class RandomizeVisitor final : public VNVisitor {
                               bool inTask, AstNodeExpr* const startp = nullptr) {
         AstVar* const iterVarp = new AstVar{fl, VVarType::BLOCKTEMP, "i", lhsp->findUInt32DType()};
         iterVarp->funcLocal(inTask);
-        iterVarp->lifetime(VLifetime::AUTOMATIC_EXPLICIT);
+        // Static outside a task, like other temporaries; class static initializers have no object
+        iterVarp->lifetime(inTask ? VLifetime::AUTOMATIC_EXPLICIT : VLifetime::STATIC_EXPLICIT);
         AstCMethodHard* const sizep = new AstCMethodHard{fl, lhsp, VCMethod::DYN_SIZE, nullptr};
         sizep->dtypeSetUInt32();
         AstDynArraySel* const setp = new AstDynArraySel{

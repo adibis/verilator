@@ -66,6 +66,11 @@ class Qux;
   endfunction
 endclass
 
+class StaticInit;
+  static Bar bar = new;
+  static int res = bar.randomize(one);
+endclass
+
 class Boo extends Bar;
   rand int five;
 endclass
@@ -78,6 +83,11 @@ module t;
     automatic logic [2:0] ok = '0;
 
     bar.test;
+
+    if (StaticInit::res != 1) $stop;
+    if (StaticInit::bar.zero != 0) $stop;
+    if (StaticInit::bar.zero.rand_mode() != 1) $stop;
+    if (StaticInit::bar.one.rand_mode() != 1) $stop;
 
     bar.zero = 1000;
     bar.one = 2000;
