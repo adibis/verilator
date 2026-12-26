@@ -46,6 +46,20 @@ class Bar;
   }
 endclass
 
+// A sized queue of structs, one element's array member constrained
+typedef struct {
+  rand bit [7:0] x;
+  rand bit [7:0] g[2];
+} elem_arr_t;
+
+class QueueStructArr;
+  rand elem_arr_t sq[$];
+  constraint c {
+    sq.size() == 2;
+    sq[1].g[0] == 8'd6;
+  }
+endclass
+
 class Baz;
   rand Foo foo_arr[];
   constraint c_foo {
@@ -65,6 +79,15 @@ module t;
 
     `check_rand(bar, bar.q.size(), bar.q.size() > 2 && bar.q.size() < 10);
     `check_rand(bar, bar.q2.size(), bar.q2.size() < 7);
+
+    begin
+      automatic QueueStructArr qsa = new;
+      repeat (4) begin
+        if (qsa.randomize() != 1) $stop;
+        if (qsa.sq.size() != 2) $stop;
+        if (qsa.sq[1].g[0] != 8'd6) $stop;
+      end
+    end
 
     baz.foo_arr = new[4];
     for (int i = 0; i < 4; i++) baz.foo_arr[i] = new;

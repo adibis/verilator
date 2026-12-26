@@ -1216,7 +1216,8 @@ class ConstraintExprVisitor final : public VNVisitor {
             const AstVarRef* const baseRefp
                 = m_structSel ? VN_CAST(nodep->fromp()->baseFromp(true), VarRef) : nullptr;
             if (baseRefp && VN_IS(nodep->bitp(), Const)
-                && VN_IS(baseRefp->varp()->dtypep()->skipRefp(), DynArrayDType)
+                && (VN_IS(baseRefp->varp()->dtypep()->skipRefp(), DynArrayDType)
+                    || VN_IS(baseRefp->varp()->dtypep()->skipRefp(), QueueDType))
                 && m_prepareConstrainedArraysp) {
                 AstNodeExpr* const indexp = nodep->bitp()->cloneTreePure(false);
                 AstNodeExpr* const arrayp = nodep->fromp()->cloneTreePure(false);
