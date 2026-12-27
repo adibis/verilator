@@ -952,6 +952,7 @@ class ConstVisitor final : public VNVisitor {
     bool m_doV = false;  // Verilog, not C++ conversion
     bool m_doGenerate = false;  // Postpone width checking inside generate
     bool m_convertLogicToBit = false;  // Convert logical operators to bitwise
+    std::unordered_set<const AstSFormatF*> m_nestedFormatps;  // Spliced from their nest's top
     bool m_hasJumpDelay = false;  // JumpGo or Delay under this loop
     bool m_hasLoopTest = false;  // Contains AstLoopTest
     bool m_underRecFunc = false;  // Under a recursive function
@@ -4109,10 +4110,55 @@ class ConstVisitor final : public VNVisitor {
         // the name from the folded exprp() value and enum dtype instead.
         iterateAndNextNull(nodep->exprp());
     }
+    // Note the formats 'fmtp' prints with a plain %s that splice into it, or with 'outp', splice
+    // them and the formats they nest likewise into '*outp', moving other arguments to '*argspp'
+    void walkFormatNest(AstSFormatF* fmtp, string* outp = nullptr,
+                        AstNodeExpr** argspp = nullptr) {
+        AstNodeExpr* argp = fmtp->exprsp();
+        string fmt;
+        bool inPct = false;
+        for (const char ch : fmtp->text()) {
+            if (!inPct && ch == '%') {
+                inPct = true;
+                fmt = ch;
+            } else if (inPct && (std::isdigit(ch) || ch == '.' || ch == '-')) {
+                fmt += ch;
+            } else if (inPct) {
+                inPct = false;
+                fmt += ch;
+                if (!V3Number::displayedFmtHasArg(ch, false) || !argp) {
+                    if (outp) *outp += fmt;
+                    continue;
+                }
+                AstNodeExpr* const nextp = VN_AS(argp->nextp(), NodeExpr);
+                const AstSFormatArg* const fargp = VN_CAST(argp, SFormatArg);
+                AstNode* const subargp = fargp ? fargp->exprp() : argp;
+                if (std::tolower(ch) == 's' && fmt.size() == 2
+                    && operandsMergeableFormats(fmtp, subargp)) {
+                    if (!outp) {
+                        m_nestedFormatps.emplace(VN_AS(subargp, SFormatF));
+                    } else {
+                        walkFormatNest(VN_AS(subargp, SFormatF), outp, argspp);
+                        VL_DO_DANGLING(pushDeletep(argp->unlinkFrBack()), argp);
+                    }
+                } else if (outp) {
+                    *outp += fmt;
+                    *argspp = AstNode::addNext(*argspp, argp->unlinkFrBack());
+                }
+                argp = nextp;
+            } else if (outp) {
+                *outp += ch;
+            }
+        }
+    }
     void visit(AstSFormatF* nodep) override {
         // Substitute constants into displays.  The main point of this is to
         // simplify assertion methodologies which call functions with display's.
         // This eliminates a pile of wide temps, and makes the C a whole lot more readable.
+        // A nest of formats is spliced from its top once each level is folded, as splicing each
+        // level into the one above would copy the text of every level below it.
+        const bool nested = m_nestedFormatps.erase(nodep);
+        if (m_doNConst) walkFormatNest(nodep);
         iterateChildren(nodep);
         if (nodep->exprFormat()) {
             // Upconvert to text-based format?
@@ -4139,6 +4185,7 @@ class ConstVisitor final : public VNVisitor {
         }
         if (m_doNConst && foldable) {
             UINFO(9, "  Display in  " << nodep->text());
+            bool nests = false;  // Prints a format to splice
             string newFormat;
             string fmt;
             bool inPct = false;
@@ -4182,8 +4229,12 @@ class ConstVisitor final : public VNVisitor {
                                 fmt = VString::quotePercent(out);
                                 VL_DO_DANGLING(pushDeletep(argp->unlinkFrBack()), argp);
                             } else if (ch == 's' && fmt.size() == 2) {
-                                UINFO(9, "     DispSplice: " << fmt << " -> " << subargp);
-                                fmt = spliceString(nodep, VN_AS(argp, NodeExpr), argp);
+                                if (operandsMergeableFormats(nodep, subargp)) {
+                                    nests = true;
+                                } else {
+                                    UINFO(9, "     DispSplice: " << fmt << " -> " << subargp);
+                                    fmt = spliceString(nodep, VN_AS(argp, NodeExpr), argp);
+                                }
                             }
                             argp = nextp;
                         }
@@ -4198,7 +4249,15 @@ class ConstVisitor final : public VNVisitor {
                 nodep->text(newFormat);
                 UINFO(9, "  Display out " << nodep);
             }
+            if (nests && !nested) {
+                string text;
+                AstNodeExpr* argsp = nullptr;
+                walkFormatNest(nodep, &text, &argsp);
+                nodep->text(text);
+                if (argsp) nodep->addExprsp(argsp);
+            }
         }
+        if (nested) return;  // Spliced by the top of the nest
         if (!nodep->exprsp() && nodep->text().find('%') == string::npos && !nodep->hidden()) {
             // Just a simple constant string - the formatting is pointless
             UINFO(9, "replaceConstStr");

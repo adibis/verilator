@@ -145,6 +145,10 @@ module t (
     s = $sformatf("%p", structs[0]);
     `checks(s, "'{dummy:'h0}");
 
+    // Nested formats, with constants, a runtime value and percents at each level
+    s = $sformatf("<%s>", $sformatf("%0d%%-%s", 7, $sformatf("[%s]%s", empty_no_opt, "x%y")));
+    `checks(s, "<7%-[]x%y>");
+
     $write("*-* All Finished *-*\n");
     $finish;
   end
