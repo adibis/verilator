@@ -10,7 +10,51 @@
 `define checkp(gotv,expv_s) do begin string gotv_s; gotv_s = $sformatf("%p", gotv); if ((gotv_s) != (expv_s)) begin $write("%%Error: %s:%0d:  got='%s' exp='%s'\n", `__FILE__,`__LINE__, (gotv_s), (expv_s)); `stop; end end while(0);
 // verilog_format: on
 
+// Arrays reached through a scope, for methods called on their slices
+package array_method_pkg;
+  int pq[$] = '{1, 2, 3, 4};
+endpackage
+
+class ArrayMethodBase;
+  int bq[$] = '{1, 2, 3, 4};
+endclass
+
+class ArrayMethodDerived extends ArrayMethodBase;
+  static int sq[4] = '{1, 2, 3, 4};
+  bit [99:0] w[4] = '{100'd1, 100'd2, 100'd3, 100'd4};
+  function int via_super();
+    return super.bq[1:2].sum();
+  endfunction
+  function int via_this();
+    return this.bq[2:3].sum();
+  endfunction
+  function int own();
+    return bq[0:1].sum();
+  endfunction
+endclass
+
+class ArrayMethodParam #(
+    int W = 4
+);
+  static int sq[W];
+  function new();
+    foreach (sq[i]) sq[i] = i + 1;
+  endfunction
+endclass
+
+interface array_method_ifc;
+  int iq[$] = '{1, 2, 3, 4};
+endinterface
+
+module array_method_sub;
+  int hq[$] = '{1, 2, 3, 4};
+endmodule
+
 module t;
+  array_method_sub u_sub ();
+  array_method_ifc u_ifc ();
+  array_method_ifc u_ifcs[2] ();
+
   initial begin
     int q[5];
     int qv[$];  // Value returns
@@ -135,6 +179,61 @@ module t;
       `checkh($bits(q.sum()), 32'd4);
       `checkh(q.product(), 4'd1);
       `checkh(p, 4'd1);
+    end
+
+    // Methods that only read an array may be called on a slice of it (IEEE 1800-2023 7.12)
+    begin
+      automatic int fs[4] = '{1, 2, 3, 4};
+      automatic int fd[3:0] = '{4, 3, 2, 1};
+      automatic int f2[2][4] = '{'{1, 2, 3, 4}, '{5, 6, 7, 8}};
+      automatic int qs[$] = '{1, 2, 3, 4};
+      automatic int ds[] = '{1, 2, 3, 4};
+      automatic bit [99:0] ws[4] = '{100'd1, 100'd2, 100'd3, 100'd4};
+      int ri;
+      int rq[$];
+      automatic ArrayMethodDerived obj = new;
+      automatic ArrayMethodParam #(4) pobj = new;  // Sets the static array
+      `checkh(fs[1:2].sum(), 5);
+      `checkh(fs[1:2].sum() with (item * 10), 50);
+      `checkh(fs[1+:2].product(), 6);
+      `checkh(fs[3-:2].xor(), 3 ^ 4);
+      `checkh(fs[0:2].and(), 1 & 2 & 3);
+      `checkh(fs[0:2].or(), 1 | 2 | 3);
+      `checkh(fd[2:1].sum(), 5);
+      `checkh(f2[1][1:2].sum(), 13);
+      `checkh(ws[1:2].sum(), 100'd5);
+      rq = fs[0:2].max();
+      `checkp(rq, "'{'h3}");
+      rq = fs[1:3].find(x) with (x > 2);
+      `checkp(rq, "'{'h3, 'h4}");
+      `checkh(qs[1:2].sum(), 5);
+      `checkh(qs[1:2].sum() with (item * 10), 50);
+      `checkh(qs[1:$].sum(), 9);
+      `checkh(qs[1:2].size(), 2);
+      // A queue slice is a queue, indexed from 0 (IEEE 1800-2023 7.10.1)
+      ri = qs[1:2].sum(x) with (x.index);
+      `checkh(ri, 1);
+      rq = qs[1:3].find_first_index(x) with (x == 3);
+      `checkp(rq, "'{'h1}");
+      rq = qs[1:3].map(x) with (x * 2);
+      `checkp(rq, "'{'h4, 'h6, 'h8}");
+      rq = qs[0:2].min();
+      `checkp(rq, "'{'h1}");
+      `checkh(ds[1:2].sum(), 5);
+      `checkh(ds[1:2].sum() with (item * 10), 50);
+      rq = ds[0:3].unique();
+      `checkp(rq, "'{'h1, 'h2, 'h3, 'h4}");
+      `checkh(array_method_pkg::pq[1:2].sum(), 5);
+      `checkh(obj.via_super(), 5);
+      `checkh(obj.via_this(), 7);
+      `checkh(obj.own(), 3);
+      `checkh(obj.bq[1:2].sum(), 5);
+      `checkh(obj.w[1:2].sum(), 100'd5);
+      `checkh(ArrayMethodDerived::sq[0:1].sum(), 3);
+      `checkh(ArrayMethodParam#(4)::sq[1:2].sum(), 5);
+      `checkh(u_sub.hq[1:2].sum(), 5);
+      `checkh(u_ifc.iq[1:2].sum(), 5);
+      `checkh(u_ifcs[1].iq[2:3].sum(), 7);
     end
 
     $write("*-* All Finished *-*\n");

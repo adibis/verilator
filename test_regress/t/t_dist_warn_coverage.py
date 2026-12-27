@@ -41,7 +41,6 @@ for s in [
         'Running subcommands is not supported on this platform:',  # Only hit on e.g. wasm
         'Slices of arrays in assignments have different unpacked dimensions,',  # Instead V3Width error
         'Symbol matching',  # Earlier error or dead code
-        'Syntax error: Range \':\', \'+:\' etc are not allowed in the instance',  # Instead get syntax error
         'Thread scheduler is unable to provide requested',  # Earlier error or dead code
         'Unsupported RHS tristate construct:',  # Earlier error or dead code
         'Unsupported or syntax error: Unsized range in instance or other declaration',  # Earlier error or dead code

@@ -1,6 +1,43 @@
-%Error: t/t_array_method_bad.v:11:7: Unknown built-in array method 'mex'
+%Error: t/t_array_method_bad.v:13:7: Unknown built-in array method 'mex'
                                    : ... note: In instance 't'
-   11 |     q.mex;
+   13 |     q.mex;
       |       ^~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error-UNSUPPORTED: t/t_array_method_bad.v:16:12: Unsupported: Non-variable on LHS of built-in method 'sort'
+                                                : ... note: In instance 't'
+   16 |     q[1:2].sort;
+      |            ^~~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_array_method_bad.v:17:12: Unsupported: Non-variable on LHS of built-in method 'rsort'
+                                                : ... note: In instance 't'
+   17 |     q[1:2].rsort;
+      |            ^~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:18:12: Unsupported: Non-variable on LHS of built-in method 'reverse'
+                                                : ... note: In instance 't'
+   18 |     q[1:2].reverse;
+      |            ^~~~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:19:12: Unsupported: Non-variable on LHS of built-in method 'shuffle'
+                                                : ... note: In instance 't'
+   19 |     q[1:2].shuffle;
+      |            ^~~~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:20:13: Unsupported: Non-variable on LHS of built-in method 'sort'
+                                                : ... note: In instance 't'
+   20 |     qq[1:2].sort;
+      |             ^~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:21:13: Unsupported: Non-variable on LHS of built-in method 'push_back'
+                                                : ... note: In instance 't'
+   21 |     qq[1:2].push_back(1);
+      |             ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:22:19: Unsupported: Non-variable on LHS of built-in method 'pop_front'
+                                                : ... note: In instance 't'
+   22 |     void'(qq[1:2].pop_front());
+      |                   ^~~~~~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:23:13: Unsupported: Non-variable on LHS of built-in method 'delete'
+                                                : ... note: In instance 't'
+   23 |     qq[1:2].delete();
+      |             ^~~~~~
+%Error-UNSUPPORTED: t/t_array_method_bad.v:24:13: Unsupported: Non-variable on LHS of built-in method 'delete'
+                                                : ... note: In instance 't'
+   24 |     qd[1:2].delete();
+      |             ^~~~~~
 %Error: Exiting due to

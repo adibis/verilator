@@ -5985,6 +5985,25 @@ class WidthVisitor final : public VNVisitor {
         VL_DANGLING(index_exprp);  // May have been edited
         return nodep->argsp()->exprp();
     }
+    // The array that a slice selects from, or nullptr if not a slice
+    static AstNodeExpr* slicedArrayp(AstNode* nodep) {
+        if (AstSliceSel* const selp = VN_CAST(nodep, SliceSel)) return selp->fromp();
+        AstCMethodHard* const callp = VN_CAST(nodep, CMethodHard);
+        if (callp && callp->method().isDynSlice()) return callp->fromp();
+        return nullptr;
+    }
+    // True for the built-in array methods that only read the array: reduction, locator, map
+    // and size (IEEE 1800-2023 7.12), so may be called on a slice of it
+    static bool methodReadsArray(const AstMethodCall* nodep) {
+        // clang-format off
+        static const std::unordered_set<std::string> names{
+            "and", "or", "product", "sum", "xor",  // Reduction
+            "find", "find_first", "find_first_index", "find_index", "find_last",  // Locator
+            "find_last_index", "max", "min", "unique", "unique_index",
+            "map", "size"};
+        // clang-format on
+        return names.count(nodep->name());
+    }
     void methodCallLValueRecurse(AstMethodCall* nodep, AstNode* childp, const VAccess& access) {
         if (AstNodeVarRef* const varrefp = VN_CAST(childp, NodeVarRef)) {
             varrefp->access(access);
@@ -5995,6 +6014,10 @@ class WidthVisitor final : public VNVisitor {
             methodCallLValueRecurse(nodep, ichildp->fromp(), access);
         } else if (const AstNodeSel* const ichildp = VN_CAST(childp, NodeSel)) {
             methodCallLValueRecurse(nodep, ichildp->fromp(), access);
+        } else if (AstNodeExpr* const slicedp
+                   = methodReadsArray(nodep) ? slicedArrayp(childp) : nullptr) {
+            // A slice is an array (IEEE 1800-2023 7.4.5, 7.10.1)
+            methodCallLValueRecurse(nodep, slicedp, access);
         } else if (VN_IS(childp, LambdaArgRef) || VN_IS(childp, FuncRef)) {
             // NOP
         } else {
@@ -6532,12 +6555,20 @@ class WidthVisitor final : public VNVisitor {
                 // Historically we expand all vectors.
                 FileLine* const fl = nodep->fileline();
                 AstNodeStmt* tempsp = nullptr;
+                AstNodeExpr* arrayp = nodep->fromp()->unlinkFrBack();
+                int offset = 0;  // Of the first element in the selected array
+                if (AstSliceSel* const slicep = VN_CAST(arrayp, SliceSel)) {
+                    // The elements of a slice are selected from the array it slices
+                    offset = slicep->declRange().lo();
+                    arrayp = slicep->fromp()->unlinkFrBack();
+                    VL_DO_DANGLING(pushDeletep(slicep), slicep);
+                }
                 // Each element selects from the array, so evaluate it once if impure
-                AstNodeExpr* const fromp = makeTemp(nodep->fromp()->unlinkFrBack(), tempsp);
+                AstNodeExpr* const fromp = makeTemp(arrayp, tempsp);
                 AstNodeExpr* newp = nullptr;
                 for (int i = 0; i < adtypep->elementsConst(); ++i) {
                     AstNodeExpr* const arrayRefp = fromp->cloneTreePure(false);
-                    AstNodeExpr* const selectorp = new AstArraySel{fl, arrayRefp, i};
+                    AstNodeExpr* const selectorp = new AstArraySel{fl, arrayRefp, offset + i};
                     if (!newp) {
                         newp = selectorp;
                     } else {

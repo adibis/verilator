@@ -1180,6 +1180,10 @@ public:
     }
     // Return array method for given name
     static VCMethod arrayMethod(const string& name);
+    // True for a slice of a queue or dynamic array
+    bool isDynSlice() const VL_PURE {
+        return m_e == DYN_SLICE || m_e == DYN_SLICE_BACK_BACK || m_e == DYN_SLICE_FRONT_BACK;
+    }
 };
 constexpr bool operator==(const VCMethod& lhs, const VCMethod& rhs) { return lhs.m_e == rhs.m_e; }
 constexpr bool operator==(const VCMethod& lhs, VCMethod::en rhs) { return lhs.m_e == rhs; }

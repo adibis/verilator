@@ -6346,12 +6346,19 @@ class LinkDotResolveVisitor final : public VNVisitor {
         // Excludes simple AstSelBit, see above
         if (nodep->user3SetOnce()) return;
         LINKDOT_VISIT_START();
-        if (m_ds.m_dotPos == DP_SCOPE
-            || m_ds.m_dotPos
-                   == DP_FIRST) {  // Already under dot, so this is {modulepart} DOT {modulepart}
-            nodep->v3error("Syntax error: Range ':', '+:' etc are not allowed in the instance "
-                           "part of a dotted reference");
-            m_ds.m_dotErr = true;
+        if (m_ds.m_dotPos == DP_SCOPE || m_ds.m_dotPos == DP_FIRST) {
+            // Under a dot: a slice of a variable, before a method call as in q[a:b].sum()
+            // (IEEE 1800-2023 7.12), or else a range in the instance part
+            iterateAndNextNull(nodep->fromp());
+            if (m_ds.m_dotErr) return;  // Reported what it selects from
+            if (m_ds.m_dotPos == DP_SCOPE || m_ds.m_dotPos == DP_FIRST) {
+                nodep->v3error("Syntax error: Range ':', '+:' etc are not allowed in the "
+                               "instance part of a dotted reference");
+                m_ds.m_dotErr = true;
+                return;
+            }
+            symIterateNull(nodep->rhsp(), m_curSymp);
+            symIterateNull(nodep->thsp(), m_curSymp);
             return;
         }
         AstNodeDType* packedArrayDtp = nullptr;  // Datatype reference for packed array

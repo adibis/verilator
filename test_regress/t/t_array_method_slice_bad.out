@@ -1,0 +1,8 @@
+%Error: t/t_array_method_slice_bad.v:16:14: Syntax error: Range ':', '+:' etc are not allowed in the instance part of a dotted reference
+   16 |     r = u_arr[0:1].x;
+      |              ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.
+%Error: t/t_array_method_slice_bad.v:18:9: Can't find definition of scope/variable: 'nosuch'
+   18 |     r = nosuch[1:2].sum();
+      |         ^~~~~~
+%Error: Exiting due to

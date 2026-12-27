@@ -2687,6 +2687,13 @@ class ConstraintExprVisitor final : public VNVisitor {
                 nodep->v3fatalSrc("Method not handled in constraints? " << nodep);
                 return;
             }
+            const AstCMethodHard* const fromCallp = VN_CAST(nodep->fromp(), CMethodHard);
+            if (VN_IS(nodep->fromp(), SliceSel)
+                || (fromCallp && fromCallp->method().isDynSlice())) {
+                nodep->v3warn(E_UNSUPPORTED, "Unsupported: array reduction of an array slice "
+                                             "that the constraint solver evaluates");
+                return;
+            }
             if (!VN_IS(nodep->fromp(), VarRef)) {
                 // Non-dynamic subarrays and member arrays are handled in other parts of code
                 nodep->v3warn(CONSTRAINTIGN, "Unsupported: Array reduction constraint on dynamic "

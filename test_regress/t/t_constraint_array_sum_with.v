@@ -10,6 +10,42 @@
 `define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
+// Reductions of slices: of arrays that are not random, and of a random fixed-size array without
+// a 'with' clause
+class test_slice;
+  int sq[$];
+  int sf[5];
+  int sd[];
+  rand int fr[4];
+  rand int x, y, z, v, w;
+
+  constraint c {
+    x == sq[1:2].sum();
+    y == sf[1:3].sum() with (item * 2);
+    z == sd[0:1].product();
+    v == sq[0:2].sum() with (item + 1);
+    foreach (fr[i]) fr[i] inside {[0 : 9]};
+    w == fr[1:2].sum();
+  }
+
+  function new();
+    sq = '{1, 2, 3, 4};
+    sf = '{1, 2, 3, 4, 5};
+    sd = '{3, 4, 5};
+  endfunction
+
+  function void verify();
+    int i;
+    i = randomize();
+    `checkd(i, 1);
+    `checkd(x, 5);
+    `checkd(y, 18);
+    `checkd(z, 12);
+    `checkd(v, 9);
+    `checkd(w, fr[1] + fr[2]);
+  endfunction
+endclass
+
 class test_sum;
   rand byte array[5];
   rand byte repeated_value;
@@ -194,6 +230,13 @@ module t;
     sum_inst = new();
     repeat (20) sum_inst.verify();
     $display("sum test PASSED");
+
+    // Test slices
+    begin
+      automatic test_slice inst = new();
+      repeat (20) inst.verify();
+    end
+    $display("slice test PASSED");
 
     // Test product
     product_inst = new();

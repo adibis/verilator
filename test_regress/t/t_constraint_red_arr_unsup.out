@@ -30,4 +30,20 @@
 %Warning-CONSTRAINTIGN: t/t_constraint_red_arr_unsup.v:35:16: Unsupported: Array reduction constraint on dynamic array inside array or struct
    35 |     a + sc.arr.and() == 10;
       |                ^~~
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:53:17: Unsupported: array reduction of an array slice that the constraint solver evaluates
+   53 |     a == q[1:2].sum();
+      |                 ^~~
+                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:54:17: Unsupported: array reduction of an array slice that the constraint solver evaluates
+   54 |     a == d[0:1].product();
+      |                 ^~~~~~~
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:55:17: Unsupported: array reduction of an array slice that the constraint solver evaluates
+   55 |     a == q[0:1].xor() with (item + 1);
+      |                 ^~~
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:56:17: Unsupported: array reduction of an array slice that the constraint solver evaluates
+   56 |     a == f[1:2].sum() with (item * 2);
+      |                 ^~~
+%Error-UNSUPPORTED: t/t_constraint_red_arr_unsup.v:57:38: Unsupported: array reduction of an array slice that the constraint solver evaluates
+   57 |     a == q.sum() with (item + s[0:1].sum());
+      |                                      ^~~
 %Error: Exiting due to

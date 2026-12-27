@@ -36,9 +36,33 @@ class ReductionDynSubArr;
   }
 endclass : ReductionDynSubArr
 
+class ReductionSlice;
+  rand int q[$];
+  rand int d[];
+  rand int f[5];
+  rand int a;
+  int s[$];
+
+  function new();
+    q = '{1, 2, 3};
+    d = new[3];
+    s = '{1, 2};
+  endfunction
+
+  constraint red_slice {
+    a == q[1:2].sum();
+    a == d[0:1].product();
+    a == q[0:1].xor() with (item + 1);
+    a == f[1:2].sum() with (item * 2);
+    a == q.sum() with (item + s[0:1].sum());
+  }
+endclass : ReductionSlice
+
 module t;
   initial begin
     automatic ReductionDynSubArr sub = new();
+    automatic ReductionSlice slice = new();
     void'(sub.randomize());
+    void'(slice.randomize());
   end
 endmodule : t
