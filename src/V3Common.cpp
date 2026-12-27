@@ -130,7 +130,11 @@ static void makeToStringMiddle(AstClass* nodep) {
                 comma = ", ";
                 stmt += itemp->origNameProtect();
                 stmt += ":\" + ";
-                stmt += V3Common::makeToStringCall(itemp->dtypep(), itemp->nameProtect());
+                // A covergroup holds a ref formal argument as a pointer to the actual
+                const string value = varp->covergroupRefMember()
+                                         ? "(*" + itemp->nameProtect() + ")"
+                                         : itemp->nameProtect();
+                stmt += V3Common::makeToStringCall(itemp->dtypep(), value);
                 stmt += ";";
                 nodep->user1(true);  // So what we extend dumps this
                 stmtsp = AstNode::addNextNull(stmtsp, new AstCStmt{nodep->fileline(), stmt});

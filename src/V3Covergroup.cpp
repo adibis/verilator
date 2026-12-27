@@ -1001,6 +1001,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
             fl, VVarType::MEMBER,
             m_seqposNames.get(sanitizeGeneratedName(coverpointp->name() + "__" + binp->name())),
             VFlagBitPacked{}, width};
+        stateVarp->isInternal(true);
         m_covergroupp->addMembersp(stateVarp);
         m_constructorp->addStmtsp(
             new AstAssign{fl, new AstVarRef{fl, stateVarp, VAccess::WRITE},
@@ -1183,6 +1184,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         UASSERT_OBJ(m_constructorp, m_covergroupp, "Covergroup missing synthesized constructor");
         m_cgInstVarp = new AstVar{fl, VVarType::MEMBER, "__Vcg_inst",
                                   basicDType(fl, VBasicDTypeKwd::COVERGROUP_INSTHANDLE)};
+        m_cgInstVarp->isInternal(true);
         m_covergroupp->addMembersp(m_cgInstVarp);
 
         m_constructorp->addStmtsp(
@@ -2315,6 +2317,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         UINFO(6, "    Hit-list bound (max bin overlap) = " << hitBound);
         AstVar* const cpVarp = new AstVar{fl, VVarType::MEMBER, "__Vcp_" + coverpointp->name(),
                                           coverpointDType(fl, static_cast<uint32_t>(hitBound))};
+        cpVarp->isInternal(true);
         m_covergroupp->addMembersp(cpVarp);
         m_cpVarMap[coverpointp->name()] = cpVarp;
         m_cpBins.emplace(cpVarp, CoverpointBins{});
@@ -3926,6 +3929,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         AstVar* const cxVarp
             = new AstVar{fl, VVarType::MEMBER, "__Vcx_" + crossp->name(),
                          crossDType(fl, static_cast<uint32_t>(dims), layout, dynamic)};
+        cxVarp->isInternal(true);
         m_covergroupp->addMembersp(cxVarp);
         m_constructorp->addStmtsp(makeItemCreate(fl, cxVarp,
                                                  dynamic ? VCMethod::COVERGROUP_ADD_CROSS_DYN
@@ -4641,6 +4645,7 @@ class FunctionalCoverageVisitor final : public VNVisitor {
         v3Global.rootp()->typeTablep()->addTypesp(enclDTypep);
         AstVar* const handleVarp
             = new AstVar{fl, VVarType::MEMBER, "__Vcg_enclosingp", enclDTypep};
+        handleVarp->isInternal(true);
         m_covergroupp->addMembersp(handleVarp);
         AstVar* const argumentp = new AstVar{fl, VVarType::BLOCKTEMP, "__Vcg_parentp", enclDTypep};
         argumentp->direction(VDirection::INPUT);
