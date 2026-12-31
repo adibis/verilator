@@ -101,30 +101,36 @@ endclass
 module t;
   initial begin
     automatic Outer o = new;
+    int randomize_result;
     // randomize() succeeds while the constraint is off
     o.c.constraint_mode(0);
-    `checkd(o.randomize(), 1);
+    randomize_result = o.randomize();
+    `checkd(randomize_result, 1);
     begin
       // randomize() succeeds when a derived class overrides the constraint
       automatic Override v = new;
-      `checkd(v.randomize(), 1);
+      randomize_result = v.randomize();
+      `checkd(randomize_result, 1);
       `checkd(v.y, 3);
     end
     begin
       // randomize() succeeds for a foreach with no elements
       automatic Each e = new;
-      `checkd(e.randomize(), 1);
+      randomize_result = e.randomize();
+      `checkd(randomize_result, 1);
     end
     begin
       // randomize() succeeds with the dist in the branch not taken
       automatic Guard g = new;
-      `checkd(g.randomize(), 1);
+      randomize_result = g.randomize();
+      `checkd(randomize_result, 1);
       `checkd(g.r, 0);
     end
     begin
       // randomize() succeeds when every weight is zero
       automatic Zero z = new;
-      `checkd(z.randomize(), 1);
+      randomize_result = z.randomize();
+      `checkd(randomize_result, 1);
     end
     // randomize() with the constraint on reports unsupported
     o.c.constraint_mode(1);
