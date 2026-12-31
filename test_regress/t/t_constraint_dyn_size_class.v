@@ -369,10 +369,12 @@ module t;
 
     begin
       automatic FailElemDyn fd = new;
-      `checkd(fd.randomize(), 0);
+      randomize_result = fd.randomize();
+      `checkd(randomize_result, 0);
       `checkd(fd.d.size(), 0);
       fd.d = '{4'd4, 4'd5};
-      `checkd(fd.randomize(), 0);
+      randomize_result = fd.randomize();
+      `checkd(randomize_result, 0);
       `checkd(fd.d.size(), 2);
       `checkd(fd.d[0], 4'd4);
       `checkd(fd.d[1], 4'd5);
@@ -381,7 +383,8 @@ module t;
     begin
       automatic FailElemQueue fq = new;
       fq.q = '{8'd7};
-      `checkd(fq.randomize(), 0);
+      randomize_result = fq.randomize();
+      `checkd(randomize_result, 0);
       `checkd(fq.q.size(), 1);
       `checkd(fq.q[0], 8'd7);
     end
@@ -393,7 +396,8 @@ module t;
       item0.v = 4'd6;
       item1.v = 4'd9;
       fh.items = '{item0, item1};
-      `checkd(fh.randomize(), 0);
+      randomize_result = fh.randomize();
+      `checkd(randomize_result, 0);
       `checkd(fh.items.size(), 2);
       if (fh.items[0] != item0 || fh.items[1] != item1) `stop;
       `checkd(item0.v, 4'd6);
@@ -405,7 +409,8 @@ module t;
       fs.s = new[1];
       fs.s[0].a = 4'd7;
       fs.s[0].b = 4'd8;
-      `checkd(fs.randomize(), 0);
+      randomize_result = fs.randomize();
+      `checkd(randomize_result, 0);
       `checkd(fs.s.size(), 1);
       `checkd(fs.s[0].a, 4'd7);
       `checkd(fs.s[0].b, 4'd8);
